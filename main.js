@@ -1,11 +1,40 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const path = require('path');
 
 let win;
-const send = s => win && !win.isDestroyed() && win.webContents.send('update-status', s);
+let docPath = null;      // ruta del PDF abierto (null = sin ruta: Ctrl+S pedirá "Guardar como")
+let dirty = false, docName = 'documento.pdf';
+let force = false;       // true = cerrar sin preguntar (descartó cambios o se está instalando una actualización)
+let asking = false;
+let pendingOpen = null;  // PDF pedido por la línea de comandos antes de que la ventana esté lista
+
+const send = (c, ...a) => win && !win.isDestroyed() && win.webContents.send(c, ...a);
 const pdfFilter = [{ name: 'PDF', extensions: ['pdf'] }];
+
+// --- recientes (máx. 8) en userData/recientes.json ---
+const recFile = () => path.join(app.getPath('userData'), 'recientes.json');
+function leerRec() {
+  try { const a = JSON.parse(fs.readFileSync(recFile(), 'utf8')); return Array.isArray(a) ? a.filter(x => typeof x === 'string').slice(0, 8) : []; }
+  catch { return []; }
+}
+function guardarRec(a) {
+  try { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(recFile(), JSON.stringify(a)); } catch {}
+}
+const mismo = (a, b) => a.toLowerCase() === b.toLowerCase();   // Windows no distingue mayúsculas
+const addRec = p => guardarRec([p, ...leerRec().filter(x => !mismo(x, p))].slice(0, 8));
+const quitarRec = p => guardarRec(leerRec().filter(x => !mismo(x, p)));
+
+// primer argumento que sea un .pdf existente (sirve con "electron . x.pdf" y con la app instalada)
+function pdfDeArgv(argv, cwd) {
+  for (const a of argv.slice(1)) {
+    if (a.startsWith('-') || !/\.pdf$/i.test(a)) continue;
+    const p = path.resolve(cwd || process.cwd(), a);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -14,23 +43,94 @@ function createWindow() {
     backgroundColor: '#E4E7EC',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
+  win.webContents.setVisualZoomLevelLimits(1, 1);   // el zoom lo maneja la app, no el navegador
   win.loadFile('index.html');
+  win.on('close', e => {
+    if (force || !dirty) return;
+    e.preventDefault();
+    if (asking) return;
+    asking = true;
+    askUnsaved(docName).then(r => {
+      asking = false;
+      if (r === 'save') send('save-and-close');
+      else if (r === 'discard') { force = true; win.close(); }
+    });
+  });
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
-app.whenReady().then(createWindow);
+function askUnsaved(name) {
+  return dialog.showMessageBox(win, {
+    type: 'warning', buttons: ['Guardar', 'No guardar', 'Cancelar'], defaultId: 0, cancelId: 2, noLink: true, title: 'Mi PDF',
+    message: `¿Quieres guardar los cambios de «${name}»?`, detail: 'Si no los guardas, se perderán.'
+  }).then(r => ['save', 'discard', 'cancel'][r.response]);
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv, cwd) => {
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    const p = pdfDeArgv(argv, cwd);
+    if (!p) return;
+    if (win && !win.webContents.isLoading()) send('open-request', p); else pendingOpen = p;
+  });
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);                  // sin menú: sus atajos (zoom, recargar) chocarían con los de la app
+    pendingOpen = pdfDeArgv(process.argv);
+    createWindow();
+  });
+}
 app.on('window-all-closed', () => app.quit());
 
 ipcMain.handle('version', () => app.getVersion());
+ipcMain.handle('startup-file', () => { const p = pendingOpen; pendingOpen = null; return p; });
+
+// --- abrir ---
+const leer = p => ({ name: path.basename(p), path: p, data: new Uint8Array(fs.readFileSync(p)) });
 
 ipcMain.handle('open', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: pdfFilter });
   if (r.canceled) return null;
-  const p = r.filePaths[0];
-  return { name: path.basename(p), data: new Uint8Array(fs.readFileSync(p)) };
+  try { return leer(r.filePaths[0]); } catch { return null; }
 });
 
-ipcMain.handle('save', async (_e, data, name) => {
+ipcMain.handle('read', (_e, p) => {
+  const n = path.basename(String(p));
+  try {
+    if (!/\.pdf$/i.test(p)) throw new Error('no es un PDF');
+    return leer(p);
+  } catch (e) {
+    if (e.code === 'ENOENT') { quitarRec(p); return { error: `No encuentro «${n}». Puede que lo hayan movido o borrado; lo quité de recientes.` }; }
+    return { error: `No se pudo abrir «${n}». Comprueba que existe y que tienes permiso para leerlo.` };
+  }
+});
+
+ipcMain.handle('set-path', (_e, p) => { docPath = p || null; if (docPath) addRec(docPath); return true; });
+ipcMain.handle('recents', () => leerRec().map(p => ({ path: p, name: path.basename(p), dir: path.dirname(p) })));
+
+// --- guardar ---
+function escribir(p, data) {                        // escribe a un temporal y lo renombra: un fallo no deja el PDF a medias
+  const tmp = p + '.mipdf-tmp';
+  try {
+    fs.writeFileSync(tmp, Buffer.from(data));
+    fs.renameSync(tmp, p);
+    return { name: path.basename(p) };
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    return { error: `No se pudo guardar en «${path.basename(p)}». Cierra el archivo si está abierto en otro programa o usa «Guardar como».` };
+  }
+}
+async function guardarComo(data, name) {
+  const r = await dialog.showSaveDialog(win, { defaultPath: docPath || name, filters: pdfFilter });
+  if (r.canceled) return null;
+  const res = escribir(r.filePath, data);
+  if (!res.error) { docPath = r.filePath; addRec(docPath); }
+  return res;
+}
+ipcMain.handle('save-doc', (_e, data, name) => docPath ? escribir(docPath, data) : guardarComo(data, name));
+ipcMain.handle('save-doc-as', (_e, data, name) => guardarComo(data, name));
+
+ipcMain.handle('save', async (_e, data, name) => {  // copia suelta (extraer): no cambia el documento abierto
   const r = await dialog.showSaveDialog(win, { defaultPath: name, filters: pdfFilter });
   if (r.canceled) return null;
   fs.writeFileSync(r.filePath, Buffer.from(data));
@@ -44,21 +144,36 @@ ipcMain.handle('save-many', async (_e, files) => {
   return files.length;
 });
 
+// --- cambios sin guardar ---
+ipcMain.handle('set-dirty', (_e, d, name) => { dirty = !!d; docName = String(name || 'documento.pdf'); });
+ipcMain.handle('confirm-unsaved', (_e, name) => askUnsaved(String(name)));
+ipcMain.handle('close-now', () => { force = true; win && win.close(); });
+
 // --- actualizaciones (GitHub Releases) ---
 autoUpdater.autoDownload = false;
 autoUpdater.autoInstallOnAppQuit = false;
-autoUpdater.on('checking-for-update', () => send({ state: 'checking' }));
-autoUpdater.on('update-available', i => send({ state: 'available', version: i.version }));
-autoUpdater.on('update-not-available', () => send({ state: 'none' }));
-autoUpdater.on('download-progress', p => send({ state: 'downloading', percent: Math.round(p.percent) }));
-autoUpdater.on('update-downloaded', i => send({ state: 'ready', version: i.version }));
-autoUpdater.on('error', e => send({ state: 'error', msg: /404|latest\.yml|No published/i.test(String(e)) ? 'Aún no hay versiones publicadas.' : 'No se pudo buscar actualizaciones.' }));
+autoUpdater.on('checking-for-update', () => send('update-status', { state: 'checking' }));
+autoUpdater.on('update-available', i => send('update-status', { state: 'available', version: i.version }));
+autoUpdater.on('update-not-available', () => send('update-status', { state: 'none' }));
+autoUpdater.on('download-progress', p => send('update-status', { state: 'downloading', percent: Math.round(p.percent) }));
+autoUpdater.on('update-downloaded', i => send('update-status', { state: 'ready', version: i.version }));
+autoUpdater.on('error', e => send('update-status', { state: 'error', msg: /404|latest\.yml|No published/i.test(String(e)) ? 'Aún no hay versiones publicadas.' : 'No se pudo buscar actualizaciones.' }));
 
 ipcMain.handle('update-check', (_e, repo) => {
-  if (!app.isPackaged) return send({ state: 'error', msg: 'Solo funciona en la app instalada.' });
+  if (!app.isPackaged) return send('update-status', { state: 'error', msg: 'Solo funciona en la app instalada.' });
   const [owner, name] = String(repo || '').split('/');
   if (owner && name) autoUpdater.setFeedURL({ provider: 'github', owner, repo: name });
   autoUpdater.checkForUpdates().catch(() => {});
 });
 ipcMain.handle('update-download', () => autoUpdater.downloadUpdate().catch(() => {}));
-ipcMain.handle('update-install', () => autoUpdater.quitAndInstall());
+ipcMain.handle('update-install', () => {
+  // El instalador se lanza antes de salir: si queda una ventana viva dice "Mi PDF cannot be closed".
+  // Se salta el aviso de cambios (la ventana ya preguntó antes), se destruyen todas las ventanas y luego se instala.
+  force = true;
+  app.removeAllListeners('window-all-closed');
+  BrowserWindow.getAllWindows().forEach(w => w.destroy());
+  setImmediate(() => {
+    autoUpdater.quitAndInstall(true, true);
+    setTimeout(() => app.exit(0), 3000).unref();   // por si algo retiene el cierre: que no quede ningún proceso vivo
+  });
+});

@@ -22,8 +22,17 @@
       "main.js",
       "preload.js",
       "index.html",
+      "styles.css",
+      "app.js",
       "lib/**",
       "icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "Documento PDF",
+        "role": "Viewer"
+      }
     ],
     "win": {
       "target": "nsis",

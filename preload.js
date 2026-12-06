@@ -1,12 +1,29 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const inv = c => (...a) => ipcRenderer.invoke(c, ...a);
+const on = c => cb => ipcRenderer.on(c, (_e, ...a) => cb(...a));
 contextBridge.exposeInMainWorld('api', {
   version: inv('version'),
-  open: inv('open'),
-  save: inv('save'),
+  // abrir / guardar
+  open: inv('open'),                    // diálogo; devuelve {name, path, data} sin cambiar el documento actual
+  read: inv('read'),                    // lee una ruta; devuelve {name, path, data} o {error}
+  setPath: inv('set-path'),             // el documento abierto ahora es esta ruta (null = sin ruta); lo añade a recientes
+  recents: inv('recents'),
+  save: inv('save'),                    // "guardar una copia" con diálogo (extraer); no cambia el documento actual
+  saveDoc: inv('save-doc'),             // Ctrl+S: sobrescribe la ruta abierta o pide "Guardar como"
+  saveDocAs: inv('save-doc-as'),
   saveMany: inv('save-many'),
+  pathFor: f => webUtils.getPathForFile(f),
+  // cambios sin guardar
+  setDirty: inv('set-dirty'),
+  confirmUnsaved: inv('confirm-unsaved'),   // 'save' | 'discard' | 'cancel'
+  closeNow: inv('close-now'),
+  onSaveAndClose: on('save-and-close'),
+  // abrir desde fuera
+  startupFile: inv('startup-file'),
+  onOpenRequest: on('open-request'),
+  // actualizaciones
   updateCheck: inv('update-check'),
   updateDownload: inv('update-download'),
   updateInstall: inv('update-install'),
-  onUpdate: cb => ipcRenderer.on('update-status', (_e, s) => cb(s))
+  onUpdate: on('update-status')
 });
