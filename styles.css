@@ -141,7 +141,8 @@ input.sw-c::-webkit-color-swatch{border:1px solid #0004;border-radius:50%}
 body.over #empty .drop{border-color:var(--mark);background:#FFD23F22}
 body.loaded #empty{display:none}
 body:not(.loaded) #side header{visibility:hidden}
-body:not(.loaded) #tools,body:not(.loaded) #hint,body:not(.loaded) #nav,body:not(.loaded) #find{display:none}
+body.loaded #viewer{padding-left:112px}       /* hueco para la barra lateral de herramientas (#rail) */
+body:not(.loaded) #rail,body:not(.loaded) #opts,body:not(.loaded) #tools,body:not(.loaded) #hint,body:not(.loaded) #nav,body:not(.loaded) #find{display:none}
 #recent{width:min(460px,100%);text-align:left}
 #recent[hidden]{display:none}
 #recent h2{margin:0 0 6px 4px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}

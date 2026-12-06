@@ -86,7 +86,7 @@ api.version().then(v => $('ver').textContent = 'Mi PDF ' + v);
 let bytes, savedBytes, pdf, name = 'documento.pdf', scale = cfg.zoom / 100, tool = null, scripts = [], sucio = false, jsBytes = null;
 let sel = new Set(), last = -1, undo = [], curPage = 0, seq = 0;
 let pend = [], caja = null, colocar = null, busy = false, gestoAct = null;   // trazos sin aplicar, caja de firma/imagen, recurso a colocar, edición en curso, gesto en curso
-const cambios = () => !!bytes && (bytes !== savedBytes || sucio || pend.length > 0);   // mismo objeto que se guardó = sin cambios (también al deshacer)
+const cambios = () => !!bytes && (bytes !== savedBytes || sucio || pend.length > 0 || !!caja);   // mismo objeto que se guardó = sin cambios (también al deshacer)
 
 function toast(msg, act, fn) {
   $('tmsg').textContent = msg;
@@ -116,7 +116,8 @@ const TOOLS = {
   imagen: {btn: 'bimg', key: 'i', o: '', hint: 'Elige una imagen', click: (x, e) => crearCaja(x, e), enter: () => elegirImagen()}
 };
 function salirDeHerramienta() {
-  gestoAct && gestoAct(); cerrarPop(); caja = null; liberar(); pintarCaja(); aplicarPend();
+  gestoAct && gestoAct(); cerrarPop();
+  if (caja) aplicarTodo(); else { liberar(); aplicarPend(); }       // la firma/imagen ya colocada se aplica, no se tira
 }
 function setTool(t) {
   const nuevo = t && t !== tool ? t : null;
@@ -340,7 +341,7 @@ addEventListener('resize', () => { cerrarMenu(false); if (!$('opts').hidden) pin
 
 // ---------- acciones sobre el PDF ----------
 async function editar(fn, ok, o = {}) {
-  if (!o.sinPend) { if (!await aplicarPend()) return false; cancelarColocar(); }   // primero los trazos pendientes; una edición ajena cancela la caja
+  if (!o.sinPend) { if (!await aplicarTodo()) return false; cancelarColocar(); }   // primero lo pendiente (caja y trazos)
   busy = true;
   try {
     const doc = await PDFDocument.load(bytes);
@@ -404,7 +405,7 @@ $('bundo').onclick = deshacer;
 // ---------- guardar ----------
 async function guardar(como) {                        // true si el archivo quedó guardado
   if (!bytes) return false;
-  if (!await aplicarPend()) return false;
+  if (!await aplicarTodo()) return false;
   if (sucio && !await editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF')) return false;   // el JS editado se guarda con el archivo
   if (!como && !cambios()) { toast('No hay cambios que guardar'); return true; }
   const data = bytes;
@@ -418,7 +419,7 @@ async function guardar(como) {                        // true si el archivo qued
 $('bsave').onclick = () => guardar(false);
 $('bsaveas').onclick = () => guardar(true);
 async function confirmarCambios() {                   // true si se puede seguir (guardó o descartó)
-  await aplicarPend();
+  if (!await aplicarTodo()) return false;
   if (!cambios()) return true;
   const r = await api.confirmUnsaved(name);
   if (r === 'cancel') return false;
@@ -540,6 +541,10 @@ function pintarPend() {
     ov.querySelector('.pend').appendChild(svgEl('path', {d: trazoD(suave(it.pts), ov._k), fill: 'none', stroke: it.color, 'stroke-width': it.width * ov._k, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-opacity': it.opacity / 100}));
   }
 }
+async function aplicarTodo() {                        // caja de firma/imagen y trazos pendientes; true si todo quedó aplicado
+  if (caja && !await aplicarCaja()) return false;
+  return aplicarPend();
+}
 async function aplicarPend() {                        // true si no quedó nada pendiente o se aplicó bien
   if (!pend.length) return true;
   const items = pend, n = items.length; pend = []; pintarPend(); pintarSel();
@@ -547,7 +552,10 @@ async function aplicarPend() {                        // true si no quedó nada 
   if (!ok) { pend = items; pintarPend(); pintarSel(); titulo(); }
   return ok;
 }
-function descartarPend() { const n = pend.length; pend = []; pintarPend(); pintarSel(); titulo(); toast(n === 1 ? 'Trazo descartado' : `${n} trazos descartados`); }
+function descartarPend() {
+  const n = pend.length, items = pend; pend = []; pintarPend(); pintarSel(); titulo();
+  toast(n === 1 ? 'Trazo descartado' : `${n} trazos descartados`, 'Deshacer', () => { pend = items.concat(pend); pintarPend(); pintarSel(); titulo(); });
+}
 
 // resaltar el texto seleccionado (capa de texto)
 function haySel() {
@@ -603,7 +611,7 @@ function swatches(box, get, set) {                   // paleta corta + color lib
 }
 function pintarOpts() {
   const t = tool && TOOLS[tool], o = $('opts'), g = t ? t.o.split(' ').filter(Boolean) : [];
-  o.hidden = !g.length; $('hint').style.top = '';
+  o.hidden = !g.length; $('hint').style.top = ''; $('find').style.top = '';
   if (o.hidden) return;
   o.querySelectorAll('[data-g]').forEach(el => { el.hidden = !g.includes(el.dataset.g); });
   const a = A();
@@ -611,7 +619,7 @@ function pintarOpts() {
   $('o-w').value = a.width || 2; $('o-wv').textContent = (a.width || 2) + ' pt';
   $('o-o').value = a.opacity || 100; $('o-ov').textContent = (a.opacity || 100) + '%';
   o.querySelectorAll('[data-shape]').forEach(b => b.setAttribute('aria-pressed', b.dataset.shape === a.shape));
-  $('hint').style.top = o.offsetTop + o.offsetHeight + 8 + 'px';       // la pista va debajo de la barra de opciones, tenga una o dos filas
+  $('find').style.top = $('hint').style.top = o.offsetTop + o.offsetHeight + 8 + 'px';   // buscar y pista van debajo de las opciones       // la pista va debajo de la barra de opciones, tenga una o dos filas
   const n = pend.length;
   $('o-apply').textContent = n ? `Aplicar ${n === 1 ? '1 trazo' : n + ' trazos'}` : 'Aplicar'; $('o-apply').disabled = !n; $('o-disc').disabled = !n;
 }
@@ -738,6 +746,7 @@ function crearCaja(ctx, e) {
   pintarCaja(true); pintarSel();
 }
 function pintarCaja(foco) {
+  titulo();
   document.querySelectorAll('.caja').forEach(e => e.remove());
   const pg = caja && $('p' + caja.i); if (!pg) return;
   const b = document.createElement('div'); b.className = 'caja'; b.tabIndex = 0; b.setAttribute('role', 'group');
@@ -780,8 +789,8 @@ function pintarCaja(foco) {
   };
   pos(); pg.appendChild(b); if (foco) b.focus({preventScroll: true});
 }
-async function aplicarCaja() {
-  const B = caja, R = colocar; if (!B || !R) return;
+async function aplicarCaja() {                          // true si quedó aplicada
+  const B = caja, R = colocar; if (!B || !R) return true;
   const msg = R.kind === 'imagen' ? 'Imagen añadida' : R.kind === 'sello' ? 'Sello de fecha añadido' : 'Firma añadida';
   caja = null; pintarCaja();
   const vp = (await pdf.getPage(B.i + 1)).getViewport({scale: 1}), [ox, oy] = vp.convertToPdfPoint(B.x, B.y + B.h);   // esquina inferior izquierda tal como se ve
@@ -789,7 +798,9 @@ async function aplicarCaja() {
     const im = R.tipo === 'jpg' ? await d.embedJpg(R.bytes) : await d.embedPng(R.bytes);
     d.getPage(B.i).drawImage(im, {x: ox, y: oy, width: B.w, height: B.h, rotate: degrees(vp.rotation)});
   }, msg, {sinPend: true});
-  if (ok) { liberar(); setTool(null); } else { caja = B; pintarCaja(); }
+  if (ok) { if (colocar === R) liberar(); if (tool === 'firmar' || tool === 'imagen') setTool(null); }
+  else if (tool === 'firmar' || tool === 'imagen') { caja = B; pintarCaja(); }
+  return ok;
 }
 
 // ---------- insertar imagen ----------
@@ -925,7 +936,8 @@ function ponerZoom(s, ancla) {
 async function ajustar(modo) {
   if (!pdf) return;
   const vp = (await pdf.getPage(curPage + 1)).getViewport({scale: 1}), v = $('viewer');
-  const w = (Math.min(v.clientWidth, v.offsetWidth - 17) - 48) / vp.width;      // deja sitio a la barra de desplazamiento
+  const cs = getComputedStyle(v), margen = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);   // incluye el hueco de la barra de herramientas
+  const w = (Math.min(v.clientWidth, v.offsetWidth - 17) - margen) / vp.width;      // deja sitio a la barra de desplazamiento
   const h = (v.clientHeight - LECTURA - 72) / vp.height;
   ponerZoom(modo === 'ancho' ? w : Math.min(w, h), {i: curPage, f: 0});
   if (Math.abs((modo === 'ancho' ? w : Math.min(w, h)) - scale) < .001) irAPagina(curPage);
