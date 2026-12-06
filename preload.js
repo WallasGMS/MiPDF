@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   saveDoc: inv('save-doc'),             // Ctrl+S: sobrescribe la ruta abierta o pide "Guardar como"
   saveDocAs: inv('save-doc-as'),
   saveMany: inv('save-many'),
+  openImage: inv('open-image'),         // diálogo png/jpg; devuelve {name, type, data} o {error}
   pathFor: f => webUtils.getPathForFile(f),
   // cambios sin guardar
   setDirty: inv('set-dirty'),

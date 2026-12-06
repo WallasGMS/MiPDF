@@ -34,8 +34,35 @@
       <button class="btn" id="bsplit" title="Guardar cada página como un PDF aparte" aria-label="Dividir en PDF sueltos"><i data-i="scissors"></i><span class="t">Dividir</span></button>
       <button class="btn" id="bmerge" title="Añadir las páginas de otro PDF al final" aria-label="Unir otro PDF"><i data-i="plus"></i><span class="t">Unir</span></button>
       <span class="sep"></span>
-      <button class="btn" id="btext" title="Haz clic en la página para escribir" aria-label="Añadir texto" aria-pressed="false"><i data-i="text"></i><span class="t">Texto</span></button>
       <button class="btn" id="bundo" title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><i data-i="undo"></i></button>
+    </div>
+    <div id="rail" class="float" role="toolbar" aria-label="Herramientas de anotación" aria-orientation="vertical">
+      <button class="btn rb" id="bsel" title="Seleccionar texto (V)" aria-label="Seleccionar" aria-pressed="true"><i data-i="pointer"></i><span>Seleccionar</span></button>
+      <span class="sep"></span>
+      <button class="btn rb" id="bhl" title="Resaltar (H)" aria-label="Resaltar" aria-pressed="false"><i data-i="hl"></i><span>Resaltar</span></button>
+      <button class="btn rb" id="bdraw" title="Dibujar a mano (D)" aria-label="Dibujar" aria-pressed="false"><i data-i="pen"></i><span>Dibujar</span></button>
+      <button class="btn rb" id="bshape" title="Formas: rectángulo, elipse, línea, flecha (R)" aria-label="Formas" aria-pressed="false"><i data-i="shapes"></i><span>Formas</span></button>
+      <span class="sep"></span>
+      <button class="btn rb" id="btext" title="Añadir texto (T)" aria-label="Añadir texto" aria-pressed="false"><i data-i="text"></i><span>Texto</span></button>
+      <button class="btn rb" id="bnote" title="Nota adhesiva (N)" aria-label="Nota" aria-pressed="false"><i data-i="note"></i><span>Nota</span></button>
+      <span class="sep"></span>
+      <button class="btn rb" id="bsign" title="Firmar o poner sello de fecha (S)" aria-label="Firmar" aria-pressed="false"><i data-i="sign"></i><span>Firmar</span></button>
+      <button class="btn rb" id="bimg" title="Insertar imagen (I)" aria-label="Insertar imagen" aria-pressed="false"><i data-i="image"></i><span>Imagen</span></button>
+    </div>
+    <div id="opts" class="float" role="toolbar" aria-label="Opciones de la herramienta" hidden>
+      <div class="og" data-g="shape" role="group" aria-label="Forma">
+        <button class="btn ic" data-shape="rect" title="Rectángulo" aria-label="Rectángulo" aria-pressed="false"><i data-i="rect"></i></button>
+        <button class="btn ic" data-shape="ellipse" title="Elipse" aria-label="Elipse" aria-pressed="false"><i data-i="ellipse"></i></button>
+        <button class="btn ic" data-shape="line" title="Línea" aria-label="Línea" aria-pressed="false"><i data-i="line"></i></button>
+        <button class="btn ic" data-shape="arrow" title="Flecha" aria-label="Flecha" aria-pressed="false"><i data-i="arrow"></i></button>
+      </div>
+      <div class="og" data-g="color" id="o-sw" role="group" aria-label="Color"></div>
+      <label class="og rg" data-g="width"><span>Grosor</span><input type="range" id="o-w" min="1" max="12" step="1"><output id="o-wv"></output></label>
+      <label class="og rg" data-g="opacity"><span>Opacidad</span><input type="range" id="o-o" min="10" max="100" step="5"><output id="o-ov"></output></label>
+      <div class="og" data-g="draw">
+        <button class="btn solid" id="o-apply" disabled>Aplicar</button>
+        <button class="btn" id="o-disc" disabled title="Descartar los trazos sin aplicar (Esc)">Descartar</button>
+      </div>
     </div>
     <div id="find" class="float" role="search" hidden>
       <input type="text" id="fq" placeholder="Buscar en el documento" aria-label="Buscar en el documento" autocomplete="off" spellcheck="false">
@@ -83,6 +110,7 @@
   </aside>
 </div>
 
+<button id="selbar" class="btn solid" hidden><i data-i="hl"></i>Resaltar selección</button>
 <div id="ctx" role="menu" aria-label="Acciones de la página" hidden></div>
 <div id="toast" role="status"><span id="tmsg"></span><button id="tact"></button></div>
 
@@ -101,6 +129,28 @@
   <h2 id="ktit">Atajos de teclado</h2>
   <div id="kbody"></div>
   <footer><span>Pulsa <kbd>?</kbd> para abrir esta lista</span><button class="btn solid" id="kclose">Listo</button></footer>
+</dialog>
+
+<dialog id="dsign" aria-labelledby="stit">
+  <h2 id="stit">Firma</h2>
+  <div id="smine" hidden><h3>Mis firmas</h3><div id="slist"></div></div>
+  <div class="tabs" role="tablist" aria-label="Cómo crear la firma">
+    <button role="tab" id="tab-d" aria-selected="true" aria-controls="pane-d" type="button">Dibujar</button>
+    <button role="tab" id="tab-e" aria-selected="false" aria-controls="pane-e" type="button" tabindex="-1">Escribir</button>
+  </div>
+  <div id="pane-d" role="tabpanel" aria-labelledby="tab-d">
+    <canvas id="spad" aria-label="Recuadro para dibujar tu firma"></canvas>
+    <button class="btn" id="sclear" type="button">Borrar</button>
+  </div>
+  <div id="pane-e" role="tabpanel" aria-labelledby="tab-e" hidden>
+    <input type="text" id="stext" placeholder="Escribe tu nombre" aria-label="Tu nombre" autocomplete="off" spellcheck="false">
+    <div id="sfonts" role="radiogroup" aria-label="Tipo de letra"></div>
+    <canvas id="sprev" aria-hidden="true"></canvas>
+  </div>
+  <div class="srow"><span>Color de la tinta</span><div class="og" id="sink" role="group" aria-label="Color de la tinta"></div></div>
+  <label class="srow"><span>Guardarla para usarla otra vez (hasta 5)</span><input type="checkbox" id="ssave" checked></label>
+  <p id="serr" role="alert"></p>
+  <footer><button class="btn" id="sdate" type="button"><i data-i="calendar"></i>Sello de fecha</button><span class="fa"><button class="btn" id="scancel" type="button">Cancelar</button><button class="btn solid" id="suse" type="button">Usar firma</button></span></footer>
 </dialog>
 
 <script src="lib/pdf.min.js"></script>

@@ -148,8 +148,25 @@ ipcMain.handle('save', async (_e, data, name) => {  // copia suelta (extraer): n
 ipcMain.handle('save-many', async (_e, files) => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Elige la carpeta donde guardar' });
   if (r.canceled) return 0;
-  for (const f of files) fs.writeFileSync(path.join(r.filePaths[0], f.name), Buffer.from(f.data));
-  return files.length;
+  let n = 0;
+  for (const f of files) {
+    const nombre = path.basename(String(f.name));          // solo el nombre: nada de rutas ni ".."
+    if (!/\.pdf$/i.test(nombre)) continue;
+    fs.writeFileSync(path.join(r.filePaths[0], nombre), Buffer.from(f.data)); n++;
+  }
+  return n;
+});
+
+// --- imágenes para insertar ---
+ipcMain.handle('open-image', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg'] }] });
+  if (r.canceled) return null;
+  const p = r.filePaths[0], ext = path.extname(p).slice(1).toLowerCase();
+  if (!['png', 'jpg', 'jpeg'].includes(ext)) return { error: 'Elige una imagen PNG o JPG.' };
+  try {
+    if (fs.statSync(p).size > 40 * 1024 * 1024) return { error: 'La imagen pesa más de 40 MB. Elige una más pequeña.' };
+    return { name: path.basename(p), type: ext === 'png' ? 'png' : 'jpg', data: new Uint8Array(fs.readFileSync(p)) };
+  } catch { return { error: `No se pudo leer «${path.basename(p)}».` }; }
 });
 
 // --- cambios sin guardar ---
