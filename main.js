@@ -86,7 +86,8 @@ ipcMain.handle('version', () => app.getVersion());
 ipcMain.handle('startup-file', () => { const p = pendingOpen; pendingOpen = null; return p; });
 
 // --- abrir ---
-const leer = p => ({ name: path.basename(p), path: p, data: new Uint8Array(fs.readFileSync(p)) });
+const entregadas = new Set();   // rutas que el proceso principal ya dio al renderer (diálogo, lectura): solo esas pueden ser el documento abierto
+const leer = p => (entregadas.add(p), { name: path.basename(p), path: p, data: new Uint8Array(fs.readFileSync(p)) });
 
 ipcMain.handle('open', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: pdfFilter });
@@ -105,11 +106,17 @@ ipcMain.handle('read', (_e, p) => {
   }
 });
 
-ipcMain.handle('set-path', (_e, p) => { docPath = p || null; if (docPath) addRec(docPath); return true; });
+ipcMain.handle('set-path', (_e, p) => {
+  const ok = typeof p === 'string' && /\.pdf$/i.test(p) && (entregadas.has(p) || leerRec().some(r => mismo(r, p)));
+  docPath = ok ? p : null;
+  if (docPath) addRec(docPath);
+  return ok || !p;
+});
 ipcMain.handle('recents', () => leerRec().map(p => ({ path: p, name: path.basename(p), dir: path.dirname(p) })));
 
 // --- guardar ---
-function escribir(p, data) {                        // escribe a un temporal y lo renombra: un fallo no deja el PDF a medias
+function escribir(p, data) {
+  if (!/\.pdf$/i.test(p)) return { error: 'Solo se pueden guardar archivos con extensión .pdf. Cambia el nombre y vuelve a guardar.' };                        // escribe a un temporal y lo renombra: un fallo no deja el PDF a medias
   const tmp = p + '.mipdf-tmp';
   try {
     fs.writeFileSync(tmp, Buffer.from(data));
@@ -123,8 +130,9 @@ function escribir(p, data) {                        // escribe a un temporal y l
 async function guardarComo(data, name) {
   const r = await dialog.showSaveDialog(win, { defaultPath: docPath || name, filters: pdfFilter });
   if (r.canceled) return null;
-  const res = escribir(r.filePath, data);
-  if (!res.error) { docPath = r.filePath; addRec(docPath); }
+  const dest = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf';
+  const res = escribir(dest, data);
+  if (!res.error) { docPath = dest; entregadas.add(dest); addRec(dest); }
   return res;
 }
 ipcMain.handle('save-doc', (_e, data, name) => docPath ? escribir(docPath, data) : guardarComo(data, name));

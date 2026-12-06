@@ -86,6 +86,7 @@ body[data-tool] .textLayer{pointer-events:none}
 #fcount{min-width:78px;text-align:center;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #fcount.none{color:var(--danger)}
 [data-theme=dark] #fcount.none{color:#FF8A80}
+#find:not([hidden]) ~ #hint{display:none}
 #hint{position:absolute;top:66px;left:50%;transform:translateX(-50%);z-index:4;color:var(--muted);font-size:12.5px;pointer-events:none;white-space:nowrap}
 
 /* empty state */
@@ -95,6 +96,7 @@ body[data-tool] .textLayer{pointer-events:none}
 #empty .drop{padding:38px 56px;border:2px dashed var(--line);border-radius:18px;display:flex;flex-direction:column;align-items:center;gap:14px}
 body.over #empty .drop{border-color:var(--mark);background:#FFD23F22}
 body.loaded #empty{display:none}
+body:not(.loaded) #side header{visibility:hidden}
 body:not(.loaded) #tools,body:not(.loaded) #hint,body:not(.loaded) #nav,body:not(.loaded) #find{display:none}
 #recent{width:min(460px,100%);text-align:left}
 #recent[hidden]{display:none}

@@ -62,7 +62,7 @@ api.version().then(v => $('ver').textContent = 'Mi PDF ' + v);
 // ---------- estado ----------
 let bytes, savedBytes, pdf, name = 'documento.pdf', scale = cfg.zoom / 100, tool = null, scripts = [], sucio = false, jsBytes = null;
 let sel = new Set(), last = -1, undo = [], curPage = 0, seq = 0;
-const cambios = () => !!bytes && bytes !== savedBytes;   // mismo objeto que se guardó = sin cambios (también al deshacer)
+const cambios = () => !!bytes && (bytes !== savedBytes || sucio);   // mismo objeto que se guardó = sin cambios (también al deshacer)
 
 function toast(msg, act, fn) {
   $('tmsg').textContent = msg;
@@ -132,16 +132,22 @@ function restaurar(a) {
   if (pg) v.scrollTop = pg.offsetTop + a.f * pg.offsetHeight - LECTURA;
 }
 
+let anclaPend = null;                                  // 'inicio' hasta que termine de dibujarse un documento recién abierto
 async function cargar(b, o = {}) {
-  const antes = bytes;
+  // Un documento nuevo fija su estado AQUÍ, antes del primer await: así ninguna recarga (zoom, edición)
+  // que lo releve a medias puede dejarlo "modificado" ni conservar el deshacer del documento anterior.
+  const antes = {bytes, name, savedBytes, undo, sel, last};
   bytes = b; if (o.nombre) name = o.nombre;
-  const ancla = o.ancla || anclaActual(), my = ++seq;
+  if (o.nuevo) { undo = []; sel = new Set(); last = -1; savedBytes = b; sucio = false; anclaPend = 'inicio'; }
+  const ancla = anclaPend || o.ancla || anclaActual(), my = ++seq;
   let doc;
-  try { doc = await pdfjsLib.getDocument({data: b.slice()}).promise; }
-  catch (e) { bytes = antes; throw e; }
+  try { doc = await pdfjsLib.getDocument({data: b.slice(), isEvalSupported: false}).promise; }
+  catch (e) {                                          // no se pudo abrir: volver al documento anterior tal cual
+    if (bytes === b) { ({bytes, name, savedBytes, undo, sel, last} = antes); if (o.nuevo) anclaPend = null; }
+    throw e;
+  }
   if (my !== seq) { doc.destroy(); return; }
   const prev = pdf; pdf = doc; prev && prev.destroy().catch(() => {});
-  if (o.nuevo) { undo = []; sel = new Set(); last = -1; savedBytes = b; }
   sel = new Set([...sel].filter(i => i < doc.numPages));
   $('viewer').innerHTML = ''; $('thumbs').innerHTML = '';
   for (let n = 1; n <= doc.numPages; n++) {
@@ -153,7 +159,7 @@ async function cargar(b, o = {}) {
     $('viewer').appendChild(pg);
     $('thumbs').appendChild(miniatura(doc, p, n, i));
   }
-  restaurar(ancla);
+  restaurar(ancla); anclaPend = null;
   document.body.classList.add('loaded');
   titulo(); pintarSel(); actualizarPagina();
   if (!$('find').hidden) buscar(false);
@@ -177,7 +183,7 @@ function elegir(i, e) {
   last = i; pintarSel();
   if (!e.ctrlKey && !e.shiftKey) $('p' + i).scrollIntoView({block: 'start'});
 }
-$('ball').onclick = () => { sel = sel.size === pdf.numPages ? new Set() : new Set([...Array(pdf.numPages).keys()]); pintarSel(); };
+$('ball').onclick = () => { if (!pdf) return; sel = sel.size === pdf.numPages ? new Set() : new Set([...Array(pdf.numPages).keys()]); pintarSel(); };
 
 // ---------- miniaturas: arrastrar para ordenar, menú, teclado ----------
 let arrastre = null;                                  // índices que se están moviendo
@@ -350,6 +356,7 @@ $('bundo').onclick = deshacer;
 // ---------- guardar ----------
 async function guardar(como) {                        // true si el archivo quedó guardado
   if (!bytes) return false;
+  if (sucio && !await editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF')) return false;   // el JS editado se guarda con el archivo
   if (!como && !cambios()) { toast('No hay cambios que guardar'); return true; }
   const data = bytes;
   const r = await (como ? api.saveDocAs(data, name) : api.saveDoc(data, name));
@@ -443,11 +450,11 @@ $('pgin').onblur = () => { $('pgin').value = curPage + 1; };
 
 // ---------- buscar (Ctrl+F) ----------
 const S = {matches: [], cur: -1};
-let bt = 0, tc = {b: null, p: []};
+let bt = 0, tc = {doc: null, p: []};
 const fold = s => { let o = ''; for (let i = 0; i < s.length; i++) o += s[i].normalize('NFD')[0].toLowerCase()[0]; return o; };  // sin mayúsculas ni tildes, misma longitud
 
-function textoPagina(doc, n) {                        // texto y medidas de cada página, guardados mientras el PDF no cambie
-  if (tc.b !== bytes) tc = {b: bytes, p: []};
+function textoPagina(doc, n) {                        // texto y medidas de cada página, guardados mientras sea el mismo documento
+  if (tc.doc !== doc) tc = {doc, p: []};            // clave = el documento de pdf.js: al recargarse se destruye y sus promesas no resolverían
   return tc.p[n] ??= doc.getPage(n).then(async p => ({vp: p.getViewport({scale: 1}), items: (await p.getTextContent()).items.filter(it => it.str !== undefined)}));
 }
 const medir = (() => { const x = document.createElement('canvas').getContext('2d'); x.font = '100px Arial, Helvetica, sans-serif'; return str => x.measureText(str).width; })();
@@ -590,9 +597,9 @@ function quitarTodoJS(doc) {                     // además: acciones de página
 
 async function cargarJS() {
   try { scripts = leerJS(await PDFDocument.load(bytes, {ignoreEncryption: true})); } catch { scripts = []; }
-  sucio = false; pintarJS();
+  sucio = false; pintarJS(); titulo();
 }
-function marcar() { sucio = true; $('jsapply').disabled = false; }
+function marcar() { sucio = true; $('jsapply').disabled = false; titulo(); }
 function pintarJS() {
   const box = $('jslist'); box.innerHTML = '';
   if (!scripts.length) box.innerHTML = '<p class="vacio">Este PDF no lleva JavaScript. Pulsa «Añadir script» para ponerle uno.</p>';
