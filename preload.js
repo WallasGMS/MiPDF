@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('api', {
   saveDocAs: inv('save-doc-as'),
   saveMany: inv('save-many'),
   openImage: inv('open-image'),         // diálogo png/jpg; devuelve {name, type, data} o {error}
+  openImages: inv('open-images'),       // varias imágenes: {files:[{name,type,data}], errors:[texto]} o null si cancela
+  saveImages: inv('save-images'),       // [{name:'x_p1.png', data}] -> pide carpeta; devuelve cuántas guardó
   pathFor: f => webUtils.getPathForFile(f),
   // cambios sin guardar
   setDirty: inv('set-dirty'),

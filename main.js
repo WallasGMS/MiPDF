@@ -169,6 +169,37 @@ ipcMain.handle('open-image', async () => {
   } catch { return { error: `No se pudo leer «${path.basename(p)}».` }; }
 });
 
+const tipoImg = b => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47 ? 'png' : b[0] === 0xFF && b[1] === 0xD8 ? 'jpg' : null;   // por los primeros bytes, no por la extensión
+ipcMain.handle('open-images', async () => {            // varias imágenes a la vez; las que no sirven se cuentan en errors
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg'] }] });
+  if (r.canceled) return null;
+  const files = [], errors = [];
+  for (const p of r.filePaths) {
+    const n = path.basename(p);
+    try {
+      if (!['png', 'jpg', 'jpeg'].includes(path.extname(p).slice(1).toLowerCase())) { errors.push(`«${n}» no es PNG ni JPG`); continue; }
+      if (fs.statSync(p).size > 40 * 1024 * 1024) { errors.push(`«${n}» pesa más de 40 MB`); continue; }
+      const data = new Uint8Array(fs.readFileSync(p)), type = tipoImg(data);
+      if (!type) { errors.push(`«${n}» no es un PNG ni un JPG válido`); continue; }
+      files.push({ name: n, type, data });
+    } catch { errors.push(`«${n}» no se pudo leer`); }
+  }
+  return { files, errors };
+});
+
+ipcMain.handle('save-images', async (_e, files) => {   // como save-many, pero solo .png
+  if (!Array.isArray(files) || !files.length) return 0;
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Elige la carpeta donde guardar las imágenes' });
+  if (r.canceled) return 0;
+  let n = 0;
+  for (const f of files) {
+    const nombre = path.basename(String(f && f.name));
+    if (!/\.png$/i.test(nombre) || !f.data) continue;
+    fs.writeFileSync(path.join(r.filePaths[0], nombre), Buffer.from(f.data)); n++;
+  }
+  return n;
+});
+
 // --- cambios sin guardar ---
 ipcMain.handle('set-dirty', (_e, d, name) => { dirty = !!d; docName = String(name || 'documento.pdf'); });
 ipcMain.handle('confirm-unsaved', (_e, name) => askUnsaved(String(name)));

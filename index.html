@@ -10,6 +10,7 @@
 <header id="top">
   <div class="logo"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 14h8"/></svg><span>Mi PDF</span></div>
   <div id="fname"><span id="dot" hidden title="Tiene cambios sin guardar" role="img" aria-label="Cambios sin guardar"></span><span id="fn"></span></div>
+  <button class="btn" id="bherr" title="Herramientas del documento (Ctrl+K)" aria-label="Herramientas" aria-haspopup="menu" aria-expanded="false" aria-controls="herr"><i data-i="toolbox"></i><span class="t">Herramientas</span></button>
   <button class="btn" id="bjs" title="Ver el JavaScript que lleva el PDF por dentro" aria-label="Ver JavaScript"><i data-i="code"></i><span class="t">Ver JS</span></button>
   <button class="btn" id="bsave" title="Guardar (Ctrl+S)" aria-label="Guardar"><i data-i="save"></i><span class="t">Guardar</span></button>
   <button class="btn" id="bsaveas" title="Guardar como… (Ctrl+Mayús+S)" aria-label="Guardar como"><i data-i="saveas"></i><span class="t">Guardar como</span></button>
@@ -48,6 +49,8 @@
       <span class="sep"></span>
       <button class="btn rb" id="bsign" title="Firmar o poner sello de fecha (S)" aria-label="Firmar" aria-pressed="false"><i data-i="sign"></i><span>Firmar</span></button>
       <button class="btn rb" id="bimg" title="Insertar imagen (I)" aria-label="Insertar imagen" aria-pressed="false"><i data-i="image"></i><span>Imagen</span></button>
+      <span class="sep"></span>
+      <button class="btn rb" id="bred" title="Ocultar información: tapar zonas de verdad (O)" aria-label="Ocultar información" aria-pressed="false"><i data-i="redact"></i><span>Ocultar</span></button>
     </div>
     <div id="opts" class="float" role="toolbar" aria-label="Opciones de la herramienta" hidden>
       <div class="og" data-g="shape" role="group" aria-label="Forma">
@@ -63,6 +66,10 @@
         <button class="btn solid" id="o-apply" disabled>Aplicar</button>
         <button class="btn" id="o-disc" disabled title="Descartar los trazos sin aplicar (Esc)">Descartar</button>
       </div>
+      <div class="og" data-g="red">
+        <button class="btn solid" id="o-rapply" disabled>Aplicar redacción</button>
+        <button class="btn" id="o-rdisc" disabled title="Quitar todas las zonas marcadas">Quitar marcas</button>
+      </div>
     </div>
     <div id="find" class="float" role="search" hidden>
       <input type="text" id="fq" placeholder="Buscar en el documento" aria-label="Buscar en el documento" autocomplete="off" spellcheck="false">
@@ -71,6 +78,7 @@
       <button class="btn ic" id="fnext" title="Siguiente (Enter)" aria-label="Coincidencia siguiente"><i data-i="down"></i></button>
       <button class="btn ic" id="fclose" title="Cerrar (Esc)" aria-label="Cerrar la búsqueda"><i data-i="close"></i></button>
     </div>
+    <div id="formbar" class="float" hidden><span>Este PDF tiene un formulario</span><button class="btn solid" id="bform">Rellenar</button><button class="btn ic" id="bformx" title="Ocultar este aviso" aria-label="Ocultar este aviso"><i data-i="close"></i></button></div>
     <div id="hint"></div>
     <div id="viewer"></div>
     <div id="nav" class="float" role="group" aria-label="Navegación y zoom">
@@ -99,7 +107,15 @@
       </div>
     </div>
   </section>
-  <aside id="jsp">
+  <aside id="fp" class="drawer" aria-label="Rellenar formulario">
+    <header><span>Rellenar formulario <small id="fpn"></small></span><button class="btn ic" id="fpx" aria-label="Cerrar panel" title="Cerrar panel"><i data-i="close"></i></button></header>
+    <div id="fplist"></div>
+    <div id="fpfoot">
+      <label class="rad"><input type="checkbox" id="fpflat"> Aplanar (ya no se podrá editar)</label>
+      <button class="btn solid" id="fpapply">Aplicar al PDF</button>
+    </div>
+  </aside>
+  <aside id="jsp" class="drawer">
     <header><span>JavaScript del PDF</span><button class="btn" id="bjsx" aria-label="Cerrar panel">✕</button></header>
     <div id="jslist"></div>
     <div id="jsfoot">
@@ -112,6 +128,7 @@
 
 <button id="selbar" class="btn solid" hidden><i data-i="hl"></i>Resaltar selección</button>
 <div id="ctx" role="menu" aria-label="Acciones de la página" hidden></div>
+<div id="herr" role="menu" aria-label="Herramientas del documento" hidden></div>
 <div id="toast" role="status"><span id="tmsg"></span><button id="tact"></button></div>
 
 <dialog id="dset">
@@ -123,6 +140,15 @@
   <div class="row"><div>Buscar actualizaciones al abrir<small>Avisa si hay una versión nueva</small></div><input type="checkbox" id="s-auto"></div>
   <div class="row"><div>Repositorio de actualizaciones<small>usuario/repositorio en GitHub</small></div><input type="text" id="s-repo" spellcheck="false"></div>
   <footer><span id="ver"></span><button class="btn solid" id="sclose">Listo</button></footer>
+</dialog>
+
+<dialog id="dtool" aria-labelledby="ttit">
+  <h2 id="ttit"></h2>
+  <form id="tform">
+    <div id="tbody"></div>
+    <p id="terr" role="alert"></p>
+    <footer><button type="button" class="btn" id="tcancel">Cancelar</button><button type="submit" class="btn solid" id="tok"></button></footer>
+  </form>
 </dialog>
 
 <dialog id="dkeys" aria-labelledby="ktit">
