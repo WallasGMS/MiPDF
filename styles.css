@@ -306,3 +306,5 @@ body:not(.loaded) #formbar,body[data-tool] #formbar{display:none}
 .ffield legend{padding:0;margin-bottom:4px}
 #fpfoot{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 @media (max-width:760px){#tbody.cols{grid-template-columns:1fr}.tprev{display:none}}
+.xfa{margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
+.xfa[hidden]{display:none}
