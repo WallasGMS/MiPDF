@@ -1645,7 +1645,8 @@ function buscarFugas(nd, terminos, crudos) {            // primer término (o te
       const s = textoStream(o) ?? '', up = s.toUpperCase();
       const r = terminos.find(t => s.includes(t) || up.includes(h8(t)) || up.includes(h16(t)));
       if (r) return {t: r};
-      const b = crudos.find(t => s.includes(t) || up.includes(h8(t)));
+      const ops = new Set(); operandos(s, ops);          // también literales con escapes () y hex, ya decodificados
+      const b = crudos.find(t => ops.has(t) || s.includes(t) || up.includes(h8(t)));
       if (b) return {t: b, crudo: true};
     } else { const r = ver(o); if (r) return {t: r}; }
   }
@@ -1762,6 +1763,15 @@ async function aplicarRed() {
       }
       const vistos = new Set();
       nd.getPages().forEach((q, i) => { if (!pgs.includes(i)) podarRecursos(q.node, contenidoPag(q.node), vistos); });
+      nd.getPages().forEach((q, i) => {                  // apariencias /AP de las anotaciones conservadas: pueden compartir el /Resources de la página tapada
+        if (pgs.includes(i)) return;
+        const an = q.node.lookupMaybe(N('Annots'), PDFArray); if (!an) return;
+        const ap = (o, nivel = 0) => {
+          if (o instanceof PDFStream) podarRecursos(o.dict, textoStream(o), vistos);
+          else if (o instanceof PDFDict && nivel < 2) for (const [, v] of o.entries()) ap(o.context.lookup(v), nivel + 1);
+        };
+        for (let k = 0; k < an.size(); k++) { const a = an.lookupMaybe(k, PDFDict), apd = a && a.lookupMaybe(N('AP'), PDFDict); if (apd) for (const [, v] of apd.entries()) ap(apd.context.lookup(v)); }
+      });
       if (js.length) ponerJS(nd, js);
       limpiarHuerfanos(nd);                             // lo que ya nadie usa (recursos compartidos, campos) no se guarda
       const vivas = new Set(nd.getPages().map(q => q.ref));   // ninguna página vieja puede haberse colado en el archivo nuevo
