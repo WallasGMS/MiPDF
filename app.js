@@ -1634,11 +1634,15 @@ function buscarFugas(nd, terminos, crudos) {            // primer término (o te
     if (o instanceof PDFDict) { for (const [, v] of o.entries()) { const r = ver(v); if (r) return r; } }
     else if (o instanceof PDFArray) { for (const v of o.asArray()) { const r = ver(v); if (r) return r; } }
   };
-  for (const [, o] of nd.context.enumerateIndirectObjects()) {
+  const info = nd.context.trailerInfo.Info;            // Título/Autor/...: ya se muestran en el aviso para que el usuario los revise
+  for (const [ref, o] of nd.context.enumerateIndirectObjects()) {
+    if (ref === info) continue;
     if (o instanceof PDFStream) {
       const r0 = ver(o.dict); if (r0) return {t: r0};
-      if (String(o.dict.get(N('Subtype'))) === '/Image') continue;   // píxeles: no llevan texto
-      const s = (o instanceof PDFRawStream ? textoStream(o) : textoStream(o)) ?? '', up = s.toUpperCase();
+      // solo streams que pueden llevar texto visible: Forms (incluye las apariencias de anotaciones) y patrones de mosaico. No el contenido de las
+      // páginas (es lo que se conserva), ni fuentes, ICC, XMP ni imágenes (sus tablas llevan licencias y nombres que coinciden por azar).
+      if (String(o.dict.get(N('Subtype'))) !== '/Form' && !o.dict.has(N('PatternType'))) continue;
+      const s = textoStream(o) ?? '', up = s.toUpperCase();
       const r = terminos.find(t => s.includes(t) || up.includes(h8(t)) || up.includes(h16(t)));
       if (r) return {t: r};
       const b = crudos.find(t => s.includes(t) || up.includes(h8(t)));
@@ -1659,9 +1663,9 @@ async function terminosTapados(pgs, total, d) {         // textos de las página
     if (pgs.includes(i)) s.forEach(x => { x = x.trim(); if (x.length > 4) tapados.add(x); if (x.length >= 8) lineas.add(x); x.split(/\s+/).forEach(w => w.length > 4 && tapados.add(w)); }); else resto.push(...s);
     if (d) operandosPagina(d.getPage(i).node, pgs.includes(i) ? crudosT : crudosL);
   }
-  const rest = resto.join('\n');
+  const rest = resto.join('\n'), unionL = [...crudosL].join('\u0000');   // un fragmento tapado que es parte de un texto conservado no cuenta
   const repetidos = []; for (const t of lineas) { const k = porPag.findIndex((s, i) => !pgs.includes(i) && s.includes(t)); if (k >= 0) repetidos.push({t, pagina: k + 1}); }
-  return {terminos: [...tapados].filter(t => !rest.includes(t)).slice(0, 3000), repetidos, crudos: [...crudosT].filter(t => !crudosL.has(t)).slice(0, 4000)};
+  return {terminos: [...tapados].filter(t => !rest.includes(t)).slice(0, 3000), repetidos, crudos: [...crudosT].filter(t => !unionL.includes(t)).slice(0, 4000)};
 }
 function limpiarAnotaciones(pg) {                       // quita lo que arrastraría páginas o campos de otras páginas
   const an = pg.node.lookupMaybe(N('Annots'), PDFArray); if (!an) return;
