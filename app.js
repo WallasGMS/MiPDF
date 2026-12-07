@@ -1546,42 +1546,86 @@ function sinSaltos(pg) {                              // un enlace interno hacia
     if (acc && String(acc.lookup(N('S'))) === '/GoTo') a.delete(N('A'));
   }
 }
-// Fugas posibles al copiar páginas "limpias": /Resources compartidos (arrastran XObjects de la página tapada), campos de formulario
-// (el /Parent del widget lleva a los /Kids de la tapada) y enlaces internos. Se corta cada vía y al final se BUSCA el texto tapado.
+// Fugas posibles al copiar páginas "limpias": /Resources compartidos (arrastran XObjects, patrones, etc. de la página tapada), campos de
+// formulario (el /Parent del widget lleva a los /Kids de la tapada) y enlaces internos. Se corta cada vía y al final se BUSCA el texto tapado.
 const textoStream = o => {                              // null si no se puede leer: entonces no se poda nada (mejor conservar de más que perder contenido)
   try { const u = o instanceof PDFRawStream ? decodePDFRawStream(o).decode() : o.getUnencodedContents(); return new TextDecoder('latin1').decode(u); } catch { return null; }
 };
 const nomPdf = s => s.replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-const nombresDo = s => { const u = new Set(); for (const m of s.matchAll(/\/([^\s/\[\]<>()]+)\s+Do\b/g)) u.add(nomPdf(m[1])); return u; };
+const CATS = {XObject: ['Do'], Pattern: ['scn', 'SCN', 'sc', 'SC'], ExtGState: ['gs'], Shading: ['sh'], Properties: ['BDC', 'DP']};   // categoría de /Resources -> operadores que usan sus nombres
+const nombresUsados = s => {
+  const u = {};
+  for (const [c, ops] of Object.entries(CATS)) {
+    u[c] = new Set();
+    for (const m of s.matchAll(new RegExp('/([^\\s/\\[\\]<>()]+)\\s+(?:' + ops.join('|') + ')(?![A-Za-z*\'"])', 'g'))) u[c].add(nomPdf(m[1]));
+  }
+  return u;
+};
 function contenidoPag(node) {
   const c = node.lookup(N('Contents')), partes = c instanceof PDFArray ? c.asArray().map((_, k) => c.lookup(k)) : [c];
   let s = '';
   for (const x of partes) { if (!(x instanceof PDFStream)) continue; const t = textoStream(x); if (t === null) return null; s += t + '\n'; }
   return s;
 }
-function podarRecursos(holder, contenido, vistos) {   // holder = página o diccionario de un Form XObject: recursos propios y sin los XObject que no usa
+function podarRecursos(holder, contenido, vistos) {   // holder = página o diccionario de un Form XObject / patrón de mosaico: recursos propios y sin lo que no usa
   if (vistos.has(holder) || contenido === null) return; vistos.add(holder);   // sin contenido legible no se toca nada
   const res = holder.lookupMaybe(N('Resources'), PDFDict); if (!res) return;
+  const usados = nombresUsados(contenido);
+  for (let hecho = false; !hecho;) {                     // un Form o patrón sin /Resources propios usa los de quien lo llama: sus nombres cuentan aquí
+    hecho = true;
+    for (const c of ['XObject', 'Pattern']) {
+      const sub = res.lookupMaybe(N(c), PDFDict); if (!sub) continue;
+      for (const nom of [...usados[c]]) {
+        const o = sub.lookup(N(nom));
+        if (!(o instanceof PDFStream) || o.dict.has(N('Resources')) || vistos.has(o)) continue;
+        vistos.add(o); const t = textoStream(o); if (t === null) return;   // no se puede saber qué usa: se deja todo
+        const u2 = nombresUsados(t); hecho = false;
+        for (const k of Object.keys(CATS)) u2[k].forEach(n => usados[k].add(n));
+      }
+    }
+  }
   const nueva = holder.context.obj({});
   for (const [k, v] of res.entries()) nueva.set(k, v);   // copia propia: el diccionario original puede ser de varias páginas
-  const xo = res.lookupMaybe(N('XObject'), PDFDict);
-  if (xo) {
-    const usados = nombresDo(contenido), cola = [...usados], propio = holder.context.obj({});
-    for (let q = 0; q < cola.length; q++) {                // un Form sin /Resources usa los del que lo llama: sus nombres cuentan aquí
-      const o = xo.lookup(N(cola[q]));
-      if (o instanceof PDFStream && !o.dict.has(N('Resources'))) for (const n of nombresDo(textoStream(o) ?? '')) if (!usados.has(n)) { usados.add(n); cola.push(n); }
-    }
-    for (const [k, v] of xo.entries()) {
-      if (!usados.has(k.decodeText())) continue;
+  for (const c of Object.keys(CATS)) {
+    const sub = res.lookupMaybe(N(c), PDFDict); if (!sub) continue;
+    const propio = holder.context.obj({});
+    for (const [k, v] of sub.entries()) {
+      if (!usados[c].has(k.decodeText())) continue;
       propio.set(k, v);
-      const o = xo.lookup(k);
-      if (o instanceof PDFStream && o.dict.has(N('Resources'))) podarRecursos(o.dict, textoStream(o), vistos);
+      const o = sub.lookup(k);
+      if ((c === 'XObject' || c === 'Pattern') && o instanceof PDFStream && o.dict.has(N('Resources'))) podarRecursos(o.dict, textoStream(o), vistos);
     }
-    nueva.set(N('XObject'), propio);
+    nueva.set(N(c), propio);
   }
   holder.set(N('Resources'), nueva);
 }
-function buscarFugas(nd, terminos) {                  // primer término que aparezca en alguna cadena o stream (descomprimido) del documento
+// Operandos de texto en bruto (Tj/TJ): cadenas ( ) y < > tal como están en el contenido, sin depender de la codificación de la fuente (Identity-H, /Differences…)
+function operandos(s, out) {
+  for (const m of s.matchAll(/\(((?:\\[\s\S]|[^\\()])*)\)|<([0-9A-Fa-f\s]+)>/g)) {
+    let t;
+    if (m[2] !== undefined) { const h = m[2].replace(/\s+/g, ''); t = h.length % 2 ? '' : h.replace(/../g, x => String.fromCharCode(parseInt(x, 16))); }
+    else t = m[1].replace(/\\([0-7]{1,3}|[\s\S])/g, (_, e) => /^[0-7]/.test(e) ? String.fromCharCode(parseInt(e, 8) & 255) : ({n: '\n', r: '\r', t: '\t', b: '\b', f: '\f'}[e] ?? e));
+    if (t.length >= 4) out.add(t);
+  }
+}
+function operandosPagina(node, out, vistos = new Set()) {   // de la página y de los Form/patrones que usa (recursivo)
+  const c = contenidoPag(node); if (c === null) return;
+  const rec = (cont, res) => {
+    operandos(cont, out);
+    if (!res) return;
+    const u = nombresUsados(cont);
+    for (const cat of ['XObject', 'Pattern']) {
+      const sub = res.lookupMaybe(N(cat), PDFDict); if (!sub) continue;
+      for (const n of u[cat]) {
+        const o = sub.lookup(N(n)); if (!(o instanceof PDFStream) || vistos.has(o)) continue;
+        vistos.add(o); const t = textoStream(o); if (t === null) continue;
+        rec(t, o.dict.lookupMaybe(N('Resources'), PDFDict) || res);
+      }
+    }
+  };
+  rec(c, node.lookupMaybe(N('Resources'), PDFDict));
+}
+function buscarFugas(nd, terminos, crudos) {            // primer término (o texto en bruto) que aparezca en alguna cadena o stream (descomprimido); null si no hay
   const hex = s => [...s].map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('').toUpperCase();
   const h8 = s => hex(s).replace(/(..)(..)/g, (_, a, b) => b), h16 = s => 'FEFF' + hex(s);
   const enCadena = s => terminos.find(t => s.includes(t));
@@ -1592,25 +1636,32 @@ function buscarFugas(nd, terminos) {                  // primer término que apa
   };
   for (const [, o] of nd.context.enumerateIndirectObjects()) {
     if (o instanceof PDFStream) {
-      const r0 = ver(o.dict); if (r0) return r0;
+      const r0 = ver(o.dict); if (r0) return {t: r0};
       if (String(o.dict.get(N('Subtype'))) === '/Image') continue;   // píxeles: no llevan texto
-      const s = (o instanceof PDFRawStream ? textoStream(o) : '') ?? '', up = s.toUpperCase();
+      const s = (o instanceof PDFRawStream ? textoStream(o) : textoStream(o)) ?? '', up = s.toUpperCase();
       const r = terminos.find(t => s.includes(t) || up.includes(h8(t)) || up.includes(h16(t)));
-      if (r) return r;
-    } else { const r = ver(o); if (r) return r; }
+      if (r) return {t: r};
+      const b = crudos.find(t => s.includes(t) || up.includes(h8(t)));
+      if (b) return {t: b, crudo: true};
+    } else { const r = ver(o); if (r) return {t: r}; }
   }
   return null;
 }
-async function terminosTapados(pgs, total) {            // textos de las páginas tapadas que NO aparecen en las demás (un encabezado repetido no cuenta)
+async function terminosTapados(pgs, total, d) {         // textos de las páginas tapadas que NO aparecen en las demás (un encabezado repetido no cuenta)
   const strs = async i => {
     const p = await pdf.getPage(i + 1), out = (await p.getTextContent()).items.map(t => t.str);
     for (const a of await p.getAnnotations()) for (const v of [a.fieldValue, a.contents, a.contentsObj && a.contentsObj.str, a.alternativeText].flat()) if (typeof v === 'string') out.push(v);
     return out;
   };
-  const tapados = new Set(), resto = [];
-  for (let i = 0; i < total; i++) { const s = await strs(i); if (pgs.includes(i)) s.forEach(x => { x = x.trim(); if (x.length > 4) tapados.add(x); x.split(/\s+/).forEach(w => w.length > 4 && tapados.add(w)); }); else resto.push(...s); }
+  const tapados = new Set(), lineas = new Set(), resto = [], porPag = [], crudosT = new Set(), crudosL = new Set();
+  for (let i = 0; i < total; i++) {
+    const s = await strs(i); porPag.push(s.join('\n'));
+    if (pgs.includes(i)) s.forEach(x => { x = x.trim(); if (x.length > 4) tapados.add(x); if (x.length >= 8) lineas.add(x); x.split(/\s+/).forEach(w => w.length > 4 && tapados.add(w)); }); else resto.push(...s);
+    if (d) operandosPagina(d.getPage(i).node, pgs.includes(i) ? crudosT : crudosL);
+  }
   const rest = resto.join('\n');
-  return [...tapados].filter(t => !rest.includes(t)).slice(0, 3000);
+  const repetidos = []; for (const t of lineas) { const k = porPag.findIndex((s, i) => !pgs.includes(i) && s.includes(t)); if (k >= 0) repetidos.push({t, pagina: k + 1}); }
+  return {terminos: [...tapados].filter(t => !rest.includes(t)).slice(0, 3000), repetidos, crudos: [...crudosT].filter(t => !crudosL.has(t)).slice(0, 4000)};
 }
 function limpiarAnotaciones(pg) {                       // quita lo que arrastraría páginas o campos de otras páginas
   const an = pg.node.lookupMaybe(N('Annots'), PDFArray); if (!an) return;
@@ -1625,31 +1676,72 @@ function quitarWidgets(pg) {
   const an = pg.node.lookupMaybe(N('Annots'), PDFArray); if (!an) return;
   for (let k = an.size() - 1; k >= 0; k--) { const a = an.lookupMaybe(k, PDFDict); if (a && String(a.lookup(N('Subtype'))) === '/Widget') an.remove(k); }
 }
+function quitarOcultos(d, form) {                       // flatten() de pdf-lib ignora /F Hidden (2) y NoView (32) y los dibujaría: se quitan antes
+  const oculto = w => { const F = w.dict.lookup(N('F')), v = F && F.asNumber ? F.asNumber() : 0; return !!(v & 2) || !!(v & 32); };
+  for (const f of form.getFields()) {
+    const ws = f.acroField.getWidgets(), malos = ws.filter(oculto);
+    if (!malos.length) continue;
+    if (malos.length === ws.length) { form.removeField(f); continue; }
+    for (const w of malos) {
+      f.acroField.removeWidget(f.acroField.getWidgets().indexOf(w));
+      for (const p of d.getPages()) { const an = p.node.lookupMaybe(N('Annots'), PDFArray); if (an) for (let k = an.size() - 1; k >= 0; k--) if (an.lookup(k) === w.dict) an.remove(k); }
+    }
+  }
+}
+// Aplana el formulario para que ningún widget arrastre su /Parent. Devuelve {d, nivel, malos}: nivel 'ok' | 'parcial' (algunos campos no se
+// pudieron dibujar y se quitaron: malos) | 'perdido' (los valores de todas las páginas se pierden). Cada intento parte de un documento recién cargado.
+async function aplanarForm(bytesDoc, d0) {
+  if (!d0.catalog.lookupMaybe(N('AcroForm'), PDFDict)) return {d: d0, nivel: 'ok', malos: []};
+  try { quitarOcultos(d0, d0.getForm()); d0.getForm().flatten({updateFieldAppearances: true}); return {d: d0, nivel: 'ok', malos: []}; } catch {}
+  const d1 = await PDFDocument.load(bytesDoc, {ignoreEncryption: true}), malos = [];
+  try {
+    const form = d1.getForm(), font = await d1.embedFont(StandardFonts.Helvetica);
+    quitarOcultos(d1, form);
+    for (const f of form.getFields()) { try { if (f.needsAppearancesUpdate()) f.defaultUpdateAppearances(font); } catch { malos.push(f.getName()); try { form.removeField(f); } catch {} } }
+    form.flatten({updateFieldAppearances: false});
+    return {d: d1, nivel: malos.length ? 'parcial' : 'ok', malos};
+  } catch {}
+  const d2 = await PDFDocument.load(bytesDoc, {ignoreEncryption: true});
+  d2.getPages().forEach(quitarWidgets);
+  return {d: d2, nivel: 'perdido', malos: []};
+}
 async function aplicarRed() {
   const pgs = [...new Set(red.map(m => m.i))].sort((a, b) => a - b);
   if (!pgs.length) return;
-  const perd = [], meta = []; let info = null;
-  try {                                                 // qué se pierde en este documento concreto
+  const perd = [], meta = [], extra = []; let rep = [];
+  try {                                                 // qué se pierde en este documento concreto (se prueba todo sobre una copia)
     const src = await PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true}), cat = src.catalog, nm = cat.lookupMaybe(N('Names'), PDFDict);
     for (const [k, t] of [['Outlines', 'marcadores'], ['PageLabels', 'etiquetas de página'], ['Metadata', 'metadatos XMP'], ['OCProperties', 'capas (las que estaban ocultas pasarán a verse)'], ['AcroForm', 'campos de formulario (se aplanan: quedan como texto fijo)']]) if (cat.has(N(k))) perd.push(t);
     if (nm && nm.has(N('EmbeddedFiles'))) perd.push('archivos adjuntos');
     for (const [t, v] of [['Título', src.getTitle()], ['Autor', src.getAuthor()], ['Asunto', src.getSubject()], ['Palabras clave', src.getKeywords()]]) if (v) meta.push(`${t}: «${v.length > 60 ? v.slice(0, 60) + '…' : v}»`);
+    if (cat.has(N('AcroForm'))) {
+      const r = await aplanarForm(bytes, await PDFDocument.load(bytes, {ignoreEncryption: true}));
+      if (r.nivel === 'perdido') extra.push('No se pueden aplanar los campos de este PDF: los valores de los campos de las páginas no tapadas se perderán.');
+      else if (r.malos.length) extra.push('Estos campos no se pueden aplanar y se perderán: ' + r.malos.join(', ') + '.');
+    }
+    rep = (await terminosTapados(pgs, src.getPageCount(), src)).repetidos;
   } catch {}
   dialogo({titulo: 'Ocultar información', verbo: 'Aplicar redacción', peligro: true, cuerpo: box => {
     campos(box, `<p class="warn"><b>Las páginas marcadas se convertirán en imagen:</b> el texto de esas páginas dejará de poder seleccionarse o buscarse. No se puede deshacer después de guardar.</p>
-      <p id="r-n"></p><p class="note" id="r-p"></p><p class="note" id="r-m"></p>`);
+      <p id="r-n"></p><p class="note" id="r-p"></p><p class="note" id="r-m"></p><p class="note" id="r-x"></p><p class="note" id="r-r"></p>`);
     $('r-n').textContent = `${red.length === 1 ? '1 zona' : red.length + ' zonas'} en ${pgs.length === 1 ? 'la página' : 'las páginas'} ${pgs.map(i => i + 1).join(', ')}.`;
     $('r-p').textContent = 'También se quitan las anotaciones de esas páginas. En el documento se pierde: ' + (perd.length ? perd.join(', ') : 'nada más que las anotaciones') + '. El JavaScript del PDF se conserva.';
     $('r-m').textContent = meta.length ? 'Se conservan estos datos del archivo; revísalos por si dicen algo privado. ' + meta.join(' · ') : '';
+    $('r-x').textContent = extra.join(' ');
+    const pp = [...new Set(rep.map(r => r.pagina))];
+    $('r-r').textContent = pp.length ? `Parte del texto tapado aparece también en ${pp.length === 1 ? 'la página' : 'las páginas'} ${pp.slice(0, 5).join(', ')} (por ejemplo «${rep[0].t.slice(0, 40)}»). Si debe ocultarse, tapa también esa parte.` : '';
   }, ok: async () => {
     const marcas = red.slice(), n = pgs.length;
-    const hecho = await editar(async d => {
-      const total = d.getPageCount(), nd = await PDFDocument.create(), limpias = [...Array(total).keys()].filter(i => !pgs.includes(i));
-      const terminos = await terminosTapados(pgs, total), js = leerJS(d);
-      for (const [f, g] of [['Title', 'getTitle'], ['Author', 'getAuthor'], ['Subject', 'getSubject'], ['Keywords', 'getKeywords']]) { const v = d[g](); if (v) ponerInfo(nd, f, v); }
-      if (d.catalog.lookupMaybe(N('AcroForm'), PDFDict)) {  // un widget arrastraría su /Parent y con él los /Kids (y el valor) de la página tapada
-        try { d.getForm().flatten({updateFieldAppearances: false}); } catch { limpias.forEach(i => quitarWidgets(d.getPage(i))); }
-      }
+    let aviso = '';
+    const hecho = await editar(async d0 => {
+      const total = d0.getPageCount(), nd = await PDFDocument.create(), limpias = [...Array(total).keys()].filter(i => !pgs.includes(i));
+      const js = leerJS(d0);
+      const infoV = [['Title', d0.getTitle()], ['Author', d0.getAuthor()], ['Subject', d0.getSubject()], ['Keywords', d0.getKeywords()]];
+      const T = await terminosTapados(pgs, total, d0);   // antes de aplanar: lee las páginas tal como están
+      for (const [f, v] of infoV) if (v) ponerInfo(nd, f, v);
+      const fo = await aplanarForm(bytes, d0), d = fo.d;   // un widget arrastraría su /Parent y con él los /Kids (y el valor) de la página tapada
+      if (fo.nivel === 'perdido') aviso = ' Los valores de los campos de las páginas no tapadas se han perdido.';
+      else if (fo.malos.length) aviso = ' Estos campos no se pudieron aplanar y se quitaron: ' + fo.malos.join(', ') + '.';
       limpias.forEach(i => { sinSaltos(d.getPage(i)); limpiarAnotaciones(d.getPage(i)); });
       const copias = await nd.copyPages(d, limpias); let c = 0;
       for (let i = 0; i < total; i++) {
@@ -1669,9 +1761,10 @@ async function aplicarRed() {
       if (js.length) ponerJS(nd, js);
       limpiarHuerfanos(nd);                             // lo que ya nadie usa (recursos compartidos, campos) no se guarda
       const vivas = new Set(nd.getPages().map(q => q.ref));   // ninguna página vieja puede haberse colado en el archivo nuevo
-      for (const [ref, o] of nd.context.enumerateIndirectObjects()) if (o instanceof PDFDict && String(o.get(N('Type'))) === '/Page' && !vivas.has(ref)) throw new Error('el archivo conservaría una copia de una página tapada, así que no apliqué nada. Aplana el formulario o quita los enlaces y campos que conectan esa página con las demás');
-      const fuga = buscarFugas(nd, terminos);
-      if (fuga) throw new Error(`el texto «${fuga.slice(0, 40)}» de una página tapada seguiría dentro del archivo (en un formulario, una capa o un recurso compartido). No apliqué nada. Aplana el formulario antes, o quita esa página y vuelve a intentarlo`);
+      const pista = 'Prueba a aplanar el formulario, a borrar las notas o anotaciones que se refieren a esa página, o a tapar también las páginas que repiten ese contenido.';
+      for (const [ref, o] of nd.context.enumerateIndirectObjects()) if (o instanceof PDFDict && String(o.get(N('Type'))) === '/Page' && !vivas.has(ref)) throw new Error('el archivo conservaría una copia de una página tapada (por un enlace, un campo o una anotación), así que no apliqué nada. ' + pista);
+      const fuga = buscarFugas(nd, T.terminos, T.crudos);
+      if (fuga) throw new Error(`el texto ${fuga.crudo ? 'de una página tapada' : '«' + fuga.t.slice(0, 40) + '» de una página tapada'} seguiría dentro del archivo (en un formulario, una anotación, una capa o un recurso compartido). No apliqué nada. ${pista}`);
       const out = await nd.save({updateFieldAppearances: false});
       const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false}).promise;   // comprobación: esas páginas ya no tienen texto
       try {
@@ -1683,6 +1776,7 @@ async function aplicarRed() {
     }, n === 1 ? 'Información oculta en 1 página' : `Información oculta en ${n} páginas`, {redaccion: true});
     if (!hecho) { if (!red.length) red = marcas; return editar.err || 'No se pudo aplicar la redacción.'; }
     pintarRed(); pintarSel(); titulo(); if (tool === 'ocultar') setTool(null);
+    if (aviso) toast((n === 1 ? 'Información oculta en 1 página.' : `Información oculta en ${n} páginas.`) + aviso, 'Deshacer', deshacer);
   }});
 }
 
