@@ -105,10 +105,11 @@ let pend = [], caja = null, colocar = null, busy = false, gestoAct = null;   // 
 let red = [], formN = 0;                              // zonas marcadas en "Ocultar" (sin aplicar), campos rellenables del PDF
 // formularios: valores escritos sin aplicar (fv) y su pila de deshacer, valores iniciales del PDF (fini), widgets del documento (fcampos), controles vivos (fctl)
 let fv = new Map(), fvPila = [], fini = new Map(), fcampos = new Map(), fctl = new Map(), fSel = null, fSelPend = null, fFocoPend = false, fTipo = 'texto', fpend = null;
-let frlab = new Map(), fextra = new Map();                                 // grupos de radio con /Opt: los nombres de estado (0,1…) no son lo que ve el usuario
+let fbtn = new Map(), fbsel = new Map(), fgrp = new Map(), fextra = new Map();   // casillas y radios leídos con pdf-lib: estado de cada widget, estado elegido de cada campo, widgets por campo
 let formAviso = '';
 let modoCanvas = false, formJS = false, formXfa = false, avisadoForm = false;
-const cambios = () => !!bytes && (bytes !== savedBytes || sucio || pend.length > 0 || !!caja || red.length > 0 || fv.size > 0 || !!fpend);   // mismo objeto que se guardó = sin cambios (también al deshacer)
+const hayValores = () => { for (const [n, v] of fv) if (!mismoValor(v, fini.get(n))) return true; return false; };   // solo cuenta lo que de verdad difiere del PDF
+const cambios = () => !!bytes && (bytes !== savedBytes || sucio || pend.length > 0 || !!caja || red.length > 0 || hayValores() || !!fpend);   // mismo objeto que se guardó = sin cambios (también al deshacer)
 
 function toast(msg, act, fn) {
   $('tmsg').textContent = msg;
@@ -1499,8 +1500,7 @@ const modoForms = () => formN > 0 && tool !== 'formulario';          // true = e
 // ----- valores escritos -----
 function valorIni(a) {
   const t = tipoDe(a), v = a.fieldValue;
-  if (t === 'casilla') return !!v && v !== 'Off';
-  if (t === 'radio') return v && v !== 'Off' ? String(v) : '';
+  if (t === 'casilla' || t === 'radio') { const e = fbsel.get(a.fieldName); return e != null ? e : v && v !== 'Off' ? '/' + v : ''; }   // estado elegido ('/Casado') o '' = ninguno
   if (t === 'lista') return [].concat(v ?? []).map(String).filter(Boolean);
   if (t === 'desplegable') return Array.isArray(v) ? String(v[0] ?? '') : String(v ?? '');
   return Array.isArray(v) ? v.join('\n') : String(v ?? '');
@@ -1527,32 +1527,35 @@ async function formInfo(doc) {
   try {
     const f = await doc.getFieldObjects(); if (!f) return {n: 0, js: false};
     const todos = Object.values(f).flat();
-    return {n: todos.filter(x => ['text', 'checkbox', 'radiobutton', 'combobox', 'listbox'].includes(x.type)).length,
+    return {n: Object.values(f).filter(g => g.some(x => ['text', 'checkbox', 'radiobutton', 'combobox', 'listbox'].includes(x.type) && !x.hidden)).length,   // campos (no widgets) con algún widget visible
       js: todos.some(x => x.actions && ['Calculate', 'Format', 'Keystroke', 'Validate'].some(k => x.actions[k] && x.actions[k].length))};
   } catch { return {n: 0, js: false}; }
 }
 async function cargarWidgets(doc, my) {
-  const pgs = [...$('viewer').children], campos = new Map(), ini = new Map();
+  const pgs = [...$('viewer').children], campos = new Map(), ini = new Map(), grp = new Map();
   if (formN || tool === 'formulario') {
     for (let i = 0; i < pgs.length; i++) {
       const p = await doc.getPage(i + 1), an = (await p.getAnnotations()).filter(a => a.subtype === 'Widget' && tipoDe(a));
       if (doc !== pdf || my !== seq) return;
       pgs[i]._w = an; pgs[i]._vp1 = p.getViewport({scale: 1});
       for (const a of an) {
-        campos.set(a.id, {a, i});
-        const v = valorIni(a);
-        if (!ini.has(a.fieldName) || (!esVacio(v) && esVacio(ini.get(a.fieldName)))) ini.set(a.fieldName, v);
+        campos.set(a.id, {a, i}); grp.set(a.fieldName, (grp.get(a.fieldName) || 0) + 1);
       }
     }
   } else pgs.forEach(pg => { pg._w = []; });
-  fcampos = campos; fini = ini;
-  for (const n of [...fv.keys()]) if (!ini.has(n)) fv.delete(n);        // un campo que ya no existe
+  fcampos = campos; fgrp = grp;
+  await leerForm(doc, my); if (doc !== pdf || my !== seq) return;           // antes de los valores iniciales: el estado de casillas y radios sale de aquí
+  for (const {a} of campos.values()) {
+    const v = valorIni(a);
+    if (!ini.has(a.fieldName) || (!esVacio(v) && esVacio(ini.get(a.fieldName)))) ini.set(a.fieldName, v);
+  }
+  fini = ini;
+  for (const [n, v] of [...fv]) if (!ini.has(n) || mismoValor(v, ini.get(n))) fv.delete(n);        // un campo que ya no existe, o un valor que ya es el del PDF
   if (fSelPend) {
     const m = [...campos].filter(([, v]) => v.a.fieldName === fSelPend).pop(); fSelPend = null;
     if (m) { fSel = m[0]; fFocoPend = true; }
   }
   if (fSel && !campos.has(fSel)) fSel = null;
-  await leerExtra(doc, my); if (doc !== pdf || my !== seq) return;
   repintarForm(); pintarProps(); pintarFormBar();
 }
 function repintarForm() {
@@ -1561,16 +1564,28 @@ function repintarForm() {
   resaltarSel();
   if (fFocoPend && fSel) { fFocoPend = false; cajaDe(fSel)?.focus({preventScroll: true}); }
 }
-const etqRadio = a => { const l = frlab.get(a.fieldName); return l && l[+a.buttonValue] != null ? l[+a.buttonValue] : String(a.buttonValue ?? ''); };
-async function leerExtra(doc, my) {                                         // solo el editor lo necesita: lo que pdf.js no da tal cual (tamaño de letra fijo o automático, etiquetas de radio)
-  frlab = new Map(); fextra = new Map();
-  if (tool !== 'formulario' || !fcampos.size) return;
+const btnInfo = a => fbtn.get(a.id) || {on: '/' + (a.checkBox ? a.exportValue : a.buttonValue), lab: String((a.checkBox ? a.exportValue : a.buttonValue) ?? '')};   // sin lectura de pdf-lib: lo que dice pdf.js
+const btnLab = a => btnInfo(a).lab;
+function etqEstado(n) {                                                      // PDFName -> texto legible: UTF-8 si lo es, si no latin1 (los PDF antiguos escriben los bytes sueltos)
+  const b = [...n.asString().slice(1).matchAll(/#([0-9A-Fa-f]{2})|([^#])/g)].map(m => m[1] ? parseInt(m[1], 16) : m[2].charCodeAt(0));
+  try { return new TextDecoder('utf-8', {fatal: true}).decode(new Uint8Array(b)); } catch { return String.fromCharCode(...b); }
+}
+async function leerForm(doc, my) {                                          // lo que pdf.js no da fiable: estado de casillas y radios (con los PDFName crudos, la misma fuente con la que se escribe) y, en el editor, el tamaño de letra real
+  fbtn = new Map(); fbsel = new Map(); fextra = new Map();
+  const hayBtn = [...fcampos.values()].some(v => { const t = tipoDe(v.a); return t === 'casilla' || t === 'radio'; }), edit = tool === 'formulario';
+  if (!fcampos.size || (!hayBtn && !edit)) return;
   try {
     const d = await PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true});
     for (const f of d.getForm().getFields()) {
-      if (f instanceof PDFRadioGroup && f.acroField.dict.has(N('Opt'))) frlab.set(f.getName(), f.getOptions());
-      const fs = fsActual(f) || 0;
-      for (const w of f.acroField.getWidgets()) { const r = d.context.getObjectRef(w.dict); if (r) fextra.set(r.objectNumber + 'R' + (r.generationNumber || ''), {fs}); }
+      const ws = f.acroField.getWidgets(), ref = w => { const r = d.context.getObjectRef(w.dict); return r && r.objectNumber + 'R' + (r.generationNumber || ''); };
+      if (f instanceof PDFCheckBox || f instanceof PDFRadioGroup) {
+        const chk = f instanceof PDFCheckBox, ons = ws.map((w, i) => onDeW(w, i, chk)); let labs = []; try { labs = chk ? [] : f.getOptions(); } catch {}
+        const V = f.acroField.getValue().asString(); let sel = ons.some(o => o.asString() === V) ? V : '';
+        if (!sel) { const k = ws.findIndex((w, i) => { const as = w.getAppearanceState(); return as && as.asString() !== '/Off' && as.asString() === ons[i].asString(); }); if (k >= 0) sel = ons[k].asString(); }
+        fbsel.set(f.getName(), sel);
+        ws.forEach((w, i) => { const id = ref(w); if (id) fbtn.set(id, {on: ons[i].asString(), lab: labs[i] != null ? labs[i] : etqEstado(ons[i])}); });
+      }
+      if (edit) { const fs = fsActual(f) || 0; for (const w of ws) { const id = ref(w); if (id) fextra.set(id, {fs}); } }
     }
   } catch {}
 }
@@ -1609,13 +1624,15 @@ function ctlRelleno(a, g, k) {
     };
     el.onchange = () => { if (!mismoValor(el._antes, valor(n))) { recordar(n, el._antes); el._antes = valor(n); } };
   } else if (t === 'casilla') {
+    const on = btnInfo(a).on;                                               // el valor es el estado marcado ('/Casado'): dos casillas con el mismo nombre y distinto valor no se marcan a la vez
     el = nodo('input', {className: 'fc cb', type: 'checkbox'});
-    poner = v => { el.checked = !!v; el.classList.toggle('vacio', !v); };
-    el.onchange = () => { const antes = valor(n); ponerValor(n, el.checked); recordar(n, antes); sincro(n, el); el.classList.toggle('vacio', !el.checked); };
+    poner = v => { el.checked = v === on; el.classList.toggle('vacio', !el.checked); };
+    el.onchange = () => { const antes = valor(n); ponerValor(n, el.checked ? on : ''); recordar(n, antes); sincro(n, el); el.classList.toggle('vacio', !el.checked); };
   } else if (t === 'radio') {
-    el = nodo('input', {className: 'fc rd', type: 'radio', name: 'r:' + n, value: a.buttonValue ?? ''});
-    poner = v => { el.checked = v === (a.buttonValue ?? ''); el.classList.toggle('vacio', !v); };
-    el.onchange = () => { if (!el.checked) return; const antes = valor(n); ponerValor(n, a.buttonValue ?? ''); recordar(n, antes); sincro(n, el); };
+    const on = btnInfo(a).on;
+    el = nodo('input', {className: 'fc rd', type: 'radio', name: 'r:' + n, value: on});
+    poner = v => { el.checked = v === on; el.classList.toggle('vacio', !v); };
+    el.onchange = () => { if (!el.checked) return; const antes = valor(n); ponerValor(n, on); recordar(n, antes); sincro(n, el); };
   } else {                                                                  // desplegable o lista
     const multi = !!a.multiSelect; el = nodo('select', {className: 'fc', multiple: multi});
     if (t === 'lista') el.size = Math.max(2, Math.floor(g.h / (fsz * k * 1.45)));
@@ -1638,7 +1655,7 @@ function ctlRelleno(a, g, k) {
     el.style.border = bc && bw > 0 ? `${Math.max(1, bw * k)}px solid ${bc}` : cb ? '1px solid #7a8394' : '0';
     el.style.setProperty('--bg', hexDe(a.backgroundColor) || (cb ? '#fff' : 'transparent'));
     el.style.fontSize = fsz * k + 'px'; if (dap.fontColor) el.style.color = hexDe(dap.fontColor);
-    el.setAttribute('aria-label', (a.alternativeText || n) + (t === 'radio' ? ': ' + (a.buttonValue ?? '') : ''));
+    el.setAttribute('aria-label', (a.alternativeText || n) + (cb && fgrp.get(n) > 1 ? ': ' + btnLab(a) : ''));
     if (a.required) el.setAttribute('aria-required', 'true');
     if (ro) { el.disabled = true; el.classList.add('ro'); }
     (fctl.get(n) ?? fctl.set(n, []).get(n)).push({el, poner}); poner(valor(n));
@@ -1647,12 +1664,14 @@ function ctlRelleno(a, g, k) {
 }
 
 // ----- editor: cajas seleccionables -----
+const esOculto = a => !!(a.hidden || (a.annotationFlags & 34));
+const nombreCaja = a => a.fieldName + ((tipoDe(a) === 'radio' || tipoDe(a) === 'casilla') && fgrp.get(a.fieldName) > 1 ? ' · ' + btnLab(a) : '');   // cada botón de un grupo con su valor
 function cajaEdicion(a, g) {
-  const t = tipoDe(a), b = nodo('div', {className: 'fb t-' + t, tabIndex: 0});
+  const t = tipoDe(a), oc = esOculto(a), b = nodo('div', {className: 'fb t-' + t + (oc ? ' oc' : ''), tabIndex: 0});
   b.dataset.id = a.id; b.setAttribute('role', 'button');
-  b.setAttribute('aria-label', `Campo ${a.fieldName}, ${TIPOS[t].n}. Flechas para mover, Supr para borrar, Ctrl+D para duplicar`);
+  b.setAttribute('aria-label', `Campo ${nombreCaja(a)}, ${TIPOS[t].n}${oc ? ', oculto' : ''}. Flechas para mover, Supr para borrar, Ctrl+D para duplicar`);
   Object.assign(b.style, {left: g.l + 'px', top: g.t + 'px', width: g.w + 'px', height: g.h + 'px'});
-  b.appendChild(nodo('span', {className: 'fbl', textContent: a.fieldName}));
+  b.appendChild(nodo('span', {className: 'fbl', textContent: nombreCaja(a) + (oc ? ' (oculto)' : '')}));
   b.onpointerdown = e => arrastrarCaja(b, a, e, '');
   b.onfocus = () => seleccionarCampo(a.id);
   b.onkeydown = e => teclasCampo(a, e);
@@ -1667,7 +1686,8 @@ function seleccionarCampo(id, foco) {
 function resaltarSel() {
   document.querySelectorAll('.fb').forEach(b => {
     const on = b.dataset.id === fSel; b.classList.toggle('sel', on); b.querySelectorAll('.fh').forEach(x => x.remove());
-    if (on) for (const d of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) { const s = nodo('span', {className: 'fh ' + d}); s.onpointerdown = e => arrastrarCaja(b, fcampos.get(fSel).a, e, d); b.appendChild(s); }
+    const peq = b.offsetWidth < 48 || b.offsetHeight < 48; b.classList.toggle('peq', peq);      // campo pequeño: solo las 4 esquinas y asas menores, para que no tapen el campo
+    if (on) for (const d of peq ? ['nw', 'ne', 'se', 'sw'] : ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) { const s = nodo('span', {className: 'fh ' + d}); s.onpointerdown = e => arrastrarCaja(b, fcampos.get(fSel).a, e, d); b.appendChild(s); }
   });
 }
 const MINF = 6;
@@ -1739,10 +1759,37 @@ function fsActual(f) {                                                      // t
 function tamLetra(f, fs) {
   for (const dd of [...f.acroField.getWidgets().map(w => w.dict), f.acroField.dict]) { const da = dd.get(N('DA')); if (da && da.decodeText) dd.set(N('DA'), PDFString.of(da.decodeText().replace(/[\d.]+(\s+Tf)/, fs + '$1'))); }
 }
+function fuenteDR(d, font) {                                                 // el /DA de los campos nuevos pide la fuente por nombre (/Helvetica): tiene que estar en /AcroForm /DR /Font
+  const af = d.getForm().acroForm.dict;
+  let dr = af.lookupMaybe(N('DR'), PDFDict); if (!dr) af.set(N('DR'), dr = d.context.obj({}));
+  let fo = dr.lookupMaybe(N('Font'), PDFDict); if (!fo) dr.set(N('Font'), fo = d.context.obj({}));
+  if (!fo.has(N(font.name))) fo.set(N(font.name), font.ref);
+}
 function actualizarAp(f, font, fs) {                                         // pdf-lib escribe en el /DA el tamaño que calculó: si era automático se vuelve a dejar en 0
   const fs0 = fs === undefined ? fsActual(f) : fs;
-  f.defaultUpdateAppearances(font);
+  f.defaultUpdateAppearances(font); fuenteDR(f.doc, font);
   if (fs0 === 0) tamLetra(f, 0);
+}
+// Casillas y radios: el valor es el NOMBRE DEL ESTADO tal como está en el PDF ('/Casado', '/Visa#20Cuotas'), no un sí/no: así dos casillas con el mismo nombre
+// y distinto valor no se confunden y los nombres raros funcionan (se lee y se escribe con los mismos PDFName de pdf-lib, no con lo que decodifica pdf.js). /V y /AS se escriben a mano.
+const onDeW = (w, i, chk) => w.getOnValue() || N(chk ? 'Yes' : String(i));       // estado "marcado" de un widget (sin dibujo propio: el de por defecto)
+function escribirBtn(f, font, est) {                                          // est = estado a marcar o '' para ninguno
+  const chk = f instanceof PDFCheckBox, ws = f.acroField.getWidgets(), ons = ws.map((w, i) => onDeW(w, i, chk));
+  const k = est ? ons.findIndex(o => o.asString() === est) : -1;
+  if (est && k < 0) throw new Error('estado desconocido');
+  const sel = k < 0 ? N('Off') : ons[k];
+  f.acroField.dict.set(N('V'), sel);
+  ws.forEach((w, i) => w.dict.set(N('AS'), k >= 0 && ons[i].asString() === sel.asString() ? ons[i] : N('Off')));
+  if (ws.some(w => !w.getOnValue())) actualizarAp(f, font);                      // sin dibujo propio: lo crea pdf-lib
+}
+function escribirCh(f, font, vals) {                                          // desplegable o lista: vals = valores de EXPORTACIÓN; el dibujo usa el texto visible
+  const ac = f.acroField, ctx = f.doc.context, ops = ac.getOptions(), por = v => ops.find(o => o.value.decodeText() === v);
+  if (!vals.length) { f.clear(); actualizarAp(f, font); return; }
+  const exp = vals.map(v => por(v)?.value ?? PDFHexString.fromText(v)), dis = vals.map(v => { const o = por(v); return o ? o.display || o.value : PDFHexString.fromText(v); });
+  const poner = xs => ac.dict.set(N('V'), xs.length === 1 ? xs[0] : ctx.obj(xs));
+  poner(dis); actualizarAp(f, font); poner(exp);                              // se dibuja con el texto visible y se guarda el valor de exportación
+  const idx = ops.map((o, i) => vals.includes(o.value.decodeText()) ? i : -1).filter(i => i >= 0);
+  idx.length ? ac.dict.set(N('I'), ctx.obj(idx)) : ac.dict.delete(N('I'));
 }
 const sinCampo = () => new Error('no encuentro ese campo dentro del PDF. Recarga el documento e inténtalo otra vez');
 async function cambiarGeom(id, r, redim) {
@@ -1763,8 +1810,14 @@ function borrarCampo(id) {
     const ws = f.acroField.getWidgets();
     if (ws.length <= 1) form.removeField(f);
     else {                                                                   // un botón de un grupo: se quita solo ese
-      f.acroField.removeWidget(ws.findIndex(x => x.dict === loc.w));
-      for (const p of d.getPages()) { const an = p.node.lookupMaybe(N('Annots'), PDFArray); for (let k = an ? an.size() - 1 : -1; k >= 0; k--) if (an.get(k) === loc.ref) an.remove(k); }
+      const k = ws.findIndex(x => x.dict === loc.w), dict = f.acroField.dict, chk = f instanceof PDFCheckBox;
+      const ons = ws.map((w, i) => onDeW(w, i, chk)), opt = dict.lookupMaybe(N('Opt'), PDFArray), V = dict.get(N('V'));
+      const eraElegido = V instanceof PDFName && V.asString() === ons[k].asString() && ons.every((o, i) => i === k || o.asString() !== V.asString());
+      f.acroField.removeWidget(k);
+      if (opt && opt.size() === ws.length) opt.remove(k);                    // /Opt va por posición: si no se quita, pdf-lib ya no encuentra el botón elegido
+      if (eraElegido) dict.set(N('V'), N('Off'));
+      if (!chk && ons.every((o, i) => o.asString() === '/' + i)) for (let j = k + 1; j < ws.length; j++) renombrarExport(ws[j].dict, f, ons[j], N(String(j - 1)));   // estados 0,1,2…: se cierra el hueco para que el siguiente botón nuevo no repita nombre
+      for (const p of d.getPages()) { const an = p.node.lookupMaybe(N('Annots'), PDFArray); for (let q = an ? an.size() - 1 : -1; q >= 0; q--) if (an.get(q) === loc.ref) an.remove(q); }
       d.context.delete(loc.ref);
     }
   }, 'Campo borrado');
@@ -1779,7 +1832,7 @@ function validarNombre(v, a) {
   return '';
 }
 async function crearCampo(d, s) {                                           // s = {tipo, nombre, i, rect (PDF), rot, ...opciones}
-  const form = d.getForm(), pg = d.getPage(s.i), font = await d.embedFont(StandardFonts.Helvetica), [x1, y1, x2, y2] = s.rect;
+  const form = d.getForm(), pg = d.getPage(s.i), font = await d.embedFont(StandardFonts.Helvetica), [x1, y1, x2, y2] = s.rect; fuenteDR(d, font);
   const col = c => c ? rgb(c[0] / 255, c[1] / 255, c[2] / 255) : undefined, bc = s.bc === undefined ? [90, 100, 115] : s.bc;
   // pdf-lib da (x, y, ancho, alto) en la orientación PROPIA del campo (girado alrededor de (x, y)) y le suma el borde: se pasa del rect que queremos en la página a eso
   const rot = ((s.rot || 0) % 360 + 360) % 360, bw = bc ? 1 : 0, l = bw / 2, giro = rot % 180 !== 0, fw = Math.max(1, (giro ? y2 - y1 : x2 - x1) - bw), fh = Math.max(1, (giro ? x2 - x1 : y2 - y1) - bw);
@@ -1843,36 +1896,42 @@ function duplicarCampo() {
   const l = Math.min(Math.max(r.l + dx, 0), vp1.width - w), tp = Math.min(Math.max(r.t + dy, 0), vp1.height - h);
   const s = Object.assign(especDe(a, i), {rect: rectPdf(vp1, {l, t: tp, r: l + w, b: tp + h})});
   if (t === 'radio') {
-    const ops = [...fcampos.values()].filter(v => v.a.fieldName === a.fieldName).map(v => etqRadio(v.a)); let n = ops.length + 1;
+    const ops = [...fcampos.values()].filter(v => v.a.fieldName === a.fieldName).map(v => btnLab(v.a)); let n = ops.length + 1;
     while (ops.includes('Opcion' + n)) n++;
     Object.assign(s, {nombre: a.fieldName, grupo: true, opcion: 'Opcion' + n}); fSelPend = a.fieldName;
   } else { s.nombre = nombreLibre(a.fieldName.replace(/\d+$/, '').replace(/_$/, '') + '_'); fSelPend = s.nombre; }
   fFocoPend = true;
   return editar(d => crearCampo(d, s), t === 'radio' ? 'Botón añadido al grupo' : 'Campo duplicado').then(ok => { if (!ok) fSelPend = null; return ok; });
 }
-function renombrarExport(w, f, viejo, nuevo) {
+function renombrarExport(w, f, viejo, nuevo) {                              // viejo y nuevo son PDFName
   const ap = w.lookupMaybe(N('AP'), PDFDict);
-  for (const k of ['N', 'D']) { const dd = ap && ap.lookupMaybe(N(k), PDFDict); if (dd && dd.has(N(viejo))) { const v = dd.get(N(viejo)); dd.delete(N(viejo)); dd.set(N(nuevo), v); } }
-  for (const dict of [w, f.acroField.dict]) for (const k of ['AS', 'V']) { const x = dict.get(N(k)); if (x instanceof PDFName && x.decodeText() === viejo) dict.set(N(k), N(nuevo)); }
+  for (const k of ['N', 'D']) { const dd = ap && ap.lookupMaybe(N(k), PDFDict); if (dd && dd.has(viejo)) { const v = dd.get(viejo); dd.delete(viejo); dd.set(nuevo, v); } }
+  for (const dict of [w, f.acroField.dict]) for (const k of ['AS', 'V']) { const x = dict.get(N(k)); if (x instanceof PDFName && x.asString() === viejo.asString()) dict.set(N(k), nuevo); }
 }
+const REDIBUJA = new Set(['valor', 'opciones', 'fs', 'align', 'max', 'multi', 'borde', 'fondo', 'export']);   // el resto (nombre, obligatorio, solo lectura) no toca el dibujo del campo
 function cambiarProp(id, clave, v) {                                         // una propiedad del campo seleccionado; una sola edición (se puede deshacer)
   const info = fcampos.get(id); if (!info) return false;
-  const t = tipoDe(info.a), vieja = t === 'casilla' ? info.a.exportValue : info.a.buttonValue;
+  const t = tipoDe(info.a);
   return editar(async d => {
     const form = d.getForm(), loc = widgetPorId(d, id), f = loc && campoDeWidget(form, loc.w); if (!f) throw sinCampo();
-    const font = await d.embedFont(StandardFonts.Helvetica), aw = f.acroField.getWidgets().find(x => x.dict === loc.w), dict = f.acroField.dict;
+    const font = await d.embedFont(StandardFonts.Helvetica), ws = f.acroField.getWidgets(), k = ws.findIndex(x => x.dict === loc.w), aw = ws[k], dict = f.acroField.dict;
+    let redibuja = REDIBUJA.has(clave);
     switch (clave) {
       case 'nombre': f.acroField.setPartialName(v.trim()); break;
       case 'valor':
-        if (t === 'casilla') v ? f.check() : f.uncheck();
-        else if (t === 'radio') v ? f.select(opcionRadio(f, v)) : f.clear();
-        else if (t === 'desplegable' || t === 'lista') v ? f.select(v) : f.clear();
+        if (t === 'casilla') { escribirBtn(f, font, v ? onDeW(aw, k, true).asString() : ''); redibuja = false; }
+        else if (t === 'radio') { escribirBtn(f, font, v); redibuja = false; }
+        else if (t === 'desplegable' || t === 'lista') { escribirCh(f, font, v ? [v] : []); redibuja = false; }
         else { v ? (f.setText(v), dict.set(N('DV'), PDFHexString.fromText(v))) : (f.setText(undefined), dict.delete(N('DV'))); }
         break;
-      case 'opciones': { const sel = f.getSelected(); f.setOptions(v); const keep = sel.filter(x => v.includes(x)); keep.length ? f.select(keep) : f.clear(); break; }
+      case 'opciones': {                                                     // las opciones que ya existían conservan su valor de exportación
+        const ac = f.acroField, ops = ac.getOptions(), sel = ac.getValues().map(x => x.decodeText());
+        ac.setOptions(v.map(x => ops.find(o => (o.display || o.value).decodeText() === x) || {value: PDFHexString.fromText(x), display: PDFHexString.fromText(x)}));
+        const nuevas = ac.getOptions(); escribirCh(f, font, sel.filter(x => nuevas.some(o => o.value.decodeText() === x))); redibuja = false; break;
+      }
       case 'export': {
         const opt = t === 'radio' ? dict.lookupMaybe(N('Opt'), PDFArray) : null;
-        if (opt) opt.set(+vieja, PDFHexString.fromText(v)); else renombrarExport(loc.w, f, vieja, v);
+        if (opt && opt.size() === ws.length) opt.set(k, PDFHexString.fromText(v)); else renombrarExport(aw.dict, f, onDeW(aw, k, t === 'casilla'), N(v));
         break;
       }
       case 'req': v ? f.enableRequired() : f.disableRequired(); break;
@@ -1884,7 +1943,7 @@ function cambiarProp(id, clave, v) {                                         // 
       case 'borde': { aw.getOrCreateAppearanceCharacteristics().setBorderColor(v ? rgbDe(v).map(x => x / 255) : []); aw.getOrCreateBorderStyle().setWidth(v ? 1 : 0); break; }
       case 'fondo': aw.getOrCreateAppearanceCharacteristics().setBackgroundColor(v ? rgbDe(v).map(x => x / 255) : []); break;
     }
-    if (t !== 'firma' && t !== 'boton') actualizarAp(f, font, clave === 'fs' ? v || 0 : undefined);
+    if (redibuja && t !== 'firma' && t !== 'boton') actualizarAp(f, font, clave === 'fs' ? v || 0 : undefined);
   }, 'Campo actualizado');
 }
 
@@ -1904,14 +1963,14 @@ function pintarProps() {
   const box = $('fprops'); if (!box) return;
   const act = document.activeElement, foco = act && box.contains(act) ? act.dataset.p : null;
   box.replaceChildren();
-  const n = fcampos.size; $('fpn').textContent = n === 1 ? '1 campo' : n + ' campos';
+  const n = new Set([...fcampos.values()].map(v => v.a.fieldName)).size; $('fpn').textContent = n === 1 ? '1 campo' : n + ' campos';   // campos, no widgets: un grupo de radio es un campo
   const info = fSel && fcampos.get(fSel);
   if (!info) {
     box.appendChild(nodo('p', {className: 'note', textContent: n ? 'Haz clic en un campo de la página para cambiarlo, o elige un tipo y arrastra para crear uno nuevo.' : 'Este PDF no tiene campos todavía. Elige un tipo arriba y arrastra sobre la página para crear el primero.'}));
     if (n) {
       const ul = nodo('ul', {className: 'flist'});
       for (const [id, v] of fcampos) {
-        const b = nodo('button', {type: 'button', className: 'btn', innerHTML: icono(TIPOS[tipoDe(v.a)].ic)}); b.append(nodo('span', {textContent: v.a.fieldName}), nodo('small', {textContent: ` · pág. ${v.i + 1}`}));
+        const b = nodo('button', {type: 'button', className: 'btn', innerHTML: icono(TIPOS[tipoDe(v.a)].ic)}); b.append(nodo('span', {textContent: nombreCaja(v.a)}), nodo('small', {textContent: ` · pág. ${v.i + 1}${esOculto(v.a) ? ' · oculto' : ''}`}));
         b.onclick = () => { seleccionarCampo(id, true); cajaDe(id)?.scrollIntoView({block: 'center'}); };
         ul.appendChild(nodo('li', {}, b));
       }
@@ -1930,12 +1989,12 @@ function pintarProps() {
     v.onchange = () => cambia('valor', v.value); box.appendChild(fila('Valor por defecto', v));
   }
   if (t === 'casilla') {
-    const c = nodo('input', {type: 'checkbox', checked: !!ini, dp: 'valor'}); c.onchange = () => cambia('valor', c.checked); box.appendChild(filaChk('Marcada por defecto', c));
+    const c = nodo('input', {type: 'checkbox', checked: ini === btnInfo(a).on, dp: 'valor'}); c.onchange = () => cambia('valor', c.checked); box.appendChild(filaChk('Marcada por defecto', c));
   }
   if (t === 'casilla' || t === 'radio') {
-    const actual = t === 'casilla' ? a.exportValue : etqRadio(a), x = nodo('input', {type: 'text', value: actual ?? '', dp: 'export', autocomplete: 'off'}), e2 = nodo('small', {className: 'ferr', role: 'alert'});
+    const actual = btnLab(a), x = nodo('input', {type: 'text', value: actual ?? '', dp: 'export', autocomplete: 'off'}), e2 = nodo('small', {className: 'ferr', role: 'alert'});
     x.onchange = () => {
-      const otros = [...fcampos.values()].filter(q => q.a.fieldName === nombre && q.a.id !== a.id).map(q => etqRadio(q.a)), val = x.value.trim();
+      const otros = [...fcampos.values()].filter(q => q.a.fieldName === nombre && q.a.id !== a.id).map(q => btnLab(q.a)), val = x.value.trim();
       const e = !val ? 'Escribe un valor.' : /[\s/#()<>[\]{}%]/.test(val) ? 'Usa solo letras, números y guiones, sin espacios.' : otros.includes(val) ? `Ya hay otro botón con el valor «${val}».` : '';
       e2.textContent = e; x.setAttribute('aria-invalid', !!e); if (!e && val !== actual) cambia('export', val);
     };
@@ -1943,7 +2002,7 @@ function pintarProps() {
   }
   if (t === 'radio') {
     const ops = [...fcampos.values()].filter(q => q.a.fieldName === nombre).map(q => q.a), s = nodo('select', {dp: 'valor'});
-    s.append(new Option('Ninguno', '')); for (const o of ops) s.append(new Option(etqRadio(o), o.buttonValue));
+    s.append(new Option('Ninguno', '')); for (const o of ops) s.append(new Option(btnLab(o), btnInfo(o).on));
     s.value = ini; s.onchange = () => cambia('valor', s.value); box.appendChild(fila('Marcado por defecto', s));
     const mas = nodo('button', {type: 'button', className: 'btn', innerHTML: icono('plus')}); mas.append('Añadir otro botón al grupo'); mas.onclick = duplicarCampo; box.appendChild(mas);
   }
@@ -1954,7 +2013,7 @@ function pintarProps() {
       e3.textContent = e; ta.setAttribute('aria-invalid', !!e); if (!e) cambia('opciones', l);
     };
     box.append(fila('Opciones', ta, 'Una por línea.'), e3);
-    const s = nodo('select', {dp: 'valor'}); s.append(new Option('Ninguna', '')); for (const o of a.options || []) s.append(new Option(o.displayValue ?? o.exportValue, o.displayValue ?? o.exportValue));
+    const s = nodo('select', {dp: 'valor'}); s.append(new Option('Ninguna', '')); for (const o of a.options || []) s.append(new Option(o.displayValue ?? o.exportValue, o.exportValue));
     s.value = [].concat(ini)[0] ?? ''; s.onchange = () => cambia('valor', s.value); box.appendChild(fila('Valor por defecto', s));
   }
   if (t !== 'boton') {
@@ -1992,7 +2051,7 @@ function cambioModoForm() {                                                  // 
 }
 function pintarFormBar() {
   $('formbar').hidden = !(formN && tool !== 'formulario');
-  $('fbn').textContent = formN === 1 ? 'Formulario · 1 campo' : `Formulario · ${formN} campos`;
+  $('fbn').replaceChildren(nodo('span', {className: 't', textContent: 'Formulario · '}), formN === 1 ? '1 campo' : `${formN} campos`);
   $('fpxfa').hidden = !formXfa;
 }
 function aplicarFhl() { document.body.classList.toggle('fhl', !!cfg.fhl); $('bfhl').classList.toggle('on', !!cfg.fhl); $('bfhl').setAttribute('aria-pressed', !!cfg.fhl); }
@@ -2014,37 +2073,34 @@ async function revisarForm() {                                               // 
 }
 
 // ----- escribir los valores en el PDF -----
-function opcionRadio(f, estado) {                                           // pdf.js da el nombre de estado; con /Opt pdf-lib usa la etiqueta de esa posición
-  const opt = f.acroField.dict.has(N('Opt')) ? f.getOptions() : null;
-  return opt && opt[+estado] != null ? opt[+estado] : estado;
-}
 async function aplicarVals() {                                               // true si no quedó nada sin escribir
   if (!fv.size) return true;
-  const items = [...fv], fallos = [], quitados = [], ops = {};
-  for (const {a} of fcampos.values()) if (a.options) ops[a.fieldName] ||= a.options;
+  const items = [...fv], fallos = [], quitados = [], hechos = new Set(), porNombre = new Map();
+  for (const [id, v] of fcampos) if (!porNombre.has(v.a.fieldName)) porNombre.set(v.a.fieldName, id);
   const ok = await editar(async d => {
-    const form = d.getForm(), font = await d.embedFont(StandardFonts.Helvetica);
+    const form = d.getForm(), font = await d.embedFont(StandardFonts.Helvetica), todos = form.getFields(), deWidget = new Map();
+    for (const f of todos) for (const w of f.acroField.getWidgets()) deWidget.set(w.dict, f);
     for (const [n, v] of items) {
       try {
-        const f = form.getFieldMaybe(n); if (!f) throw new Error('sin campo');
+        const loc = widgetPorId(d, porNombre.get(n)), f = (loc && deWidget.get(loc.w)) || form.getFieldMaybe(n); if (!f) throw new Error('sin campo');   // el campo se busca por su widget, no por el texto del nombre
         if (f instanceof PDFTextField) {
           let t = String(v); if (!WINANSI.test(t)) { t = [...t].filter(c => WINANSI.test(c)).join(''); quitados.push(n); }
-          f.setText(t || undefined);
-        } else if (f instanceof PDFCheckBox) v ? f.check() : f.uncheck();
-        else if (f instanceof PDFRadioGroup) v ? f.select(opcionRadio(f, v)) : f.clear();
-        else if (f instanceof PDFDropdown || f instanceof PDFOptionList) {
-          const vis = [].concat(v).filter(Boolean).map(x => (ops[n] || []).find(o => o.exportValue === x)?.displayValue ?? x);
-          vis.length ? f.select(f instanceof PDFDropdown ? vis[0] : vis) : f.clear();
-        } else continue;
-        actualizarAp(f, font);
+          f.setText(t || undefined); actualizarAp(f, font);
+        } else if (f instanceof PDFCheckBox || f instanceof PDFRadioGroup) escribirBtn(f, font, String(v || ''));
+        else if (f instanceof PDFDropdown || f instanceof PDFOptionList) escribirCh(f, font, [].concat(v).filter(Boolean).map(String));
+        else continue;
+        hechos.add(n);
       } catch { fallos.push(n); }
     }
+    if (fallos.length && !hechos.size) throw new Error('escribir ' + fallos.map(x => '«' + x + '»').join(', ') + ' en este PDF. Tu elección sigue en pantalla: vuelve a elegirla o quítala con Ctrl+Z');
     return d.save({updateFieldAppearances: false});                          // la apariencia se hizo campo a campo: uno roto no frena a los demás
   }, 'Formulario rellenado', {sinPend: true});
   if (!ok) return false;
-  fv = new Map(); fvPila = []; titulo(); pintarSel();
+  for (const n of hechos) fv.delete(n);                                      // lo que falló se queda: la elección no se pierde ni se guarda a medias sin avisar
+  fvPila = fvPila.filter(u => !hechos.has(u.n)); titulo(); pintarSel();
   formAviso = '';
-  if (fallos.length || quitados.length) toast(formAviso = (fallos.length ? 'Formulario rellenado, pero no se pudo escribir: ' + fallos.join(', ') + '. ' : 'Formulario rellenado. ') + (quitados.length ? 'Se quitaron caracteres que el PDF no admite en: ' + quitados.join(', ') + '.' : ''), 'Deshacer', deshacer);
+  if (fallos.length) { toast('No se pudo guardar ' + fallos.map(x => '«' + x + '»').join(', ') + ' en este PDF. El resto sí. Tu elección sigue en pantalla: vuelve a elegirla o quítala con Ctrl+Z.'); return false; }
+  if (quitados.length) toast(formAviso = 'Se quitaron caracteres que el PDF no admite en: ' + quitados.join(', ') + '.', 'Deshacer', deshacer);
   return true;
 }
 function borrarFormulario() {
@@ -2058,7 +2114,8 @@ function borrarFormulario() {
       for (const f of form.getFields()) {
         try {
           if (f.isReadOnly()) continue;
-          if (f instanceof PDFTextField) f.setText(undefined); else if (f instanceof PDFCheckBox) f.uncheck(); else if (f instanceof PDFRadioGroup || f instanceof PDFDropdown || f instanceof PDFOptionList) f.clear(); else continue;
+          if (f instanceof PDFCheckBox || f instanceof PDFRadioGroup) { escribirBtn(f, font, ''); continue; }
+          if (f instanceof PDFTextField) f.setText(undefined); else if (f instanceof PDFDropdown || f instanceof PDFOptionList) f.clear(); else continue;
           actualizarAp(f, font);
         } catch {}
       }

@@ -130,7 +130,7 @@ input.sw-c::-webkit-color-swatch{border:1px solid #0004;border-radius:50%}
 #fcount.none{color:var(--danger)}
 [data-theme=dark] #fcount.none{color:#FF8A80}
 #find:not([hidden]) ~ #hint{display:none}
-#hint{position:absolute;top:66px;left:50%;transform:translateX(-50%);z-index:4;color:var(--muted);font-size:12.5px;pointer-events:none;white-space:nowrap;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:1px 10px;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+#hint{position:absolute;top:66px;left:116px;right:24px;width:fit-content;margin-inline:auto;text-align:center;z-index:4;color:var(--muted);font-size:12.5px;line-height:1.4;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:2px 12px}
 #hint:empty{display:none}
 
 /* empty state */
@@ -288,12 +288,11 @@ fieldset.fs legend{padding:0;margin-bottom:4px}
 .ilist li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ilist .btn.ic{width:30px;height:30px}
 .ilist .btn svg.i{width:15px;height:15px}
-#formbar{top:104px;right:30px;gap:6px;padding:5px 5px 5px 14px;z-index:4}
+#formbar{display:flex;align-items:center;gap:2px}
 #formbar[hidden]{display:none}
-#fbn{font-weight:600;margin-right:4px}
-#find:not([hidden]) ~ #formbar{display:none}
+#fbn{font-weight:600;margin:0 6px 0 2px;white-space:nowrap}
 body:not(.loaded) #formbar,body[data-tool] #formbar{display:none}
-@container (max-width:760px){#formbar .t{display:none}}
+@container (max-width:640px){#fbn{display:none}}
 #fp{width:360px}
 #fp header small{color:var(--muted);font-weight:400;margin-left:6px}
 #fpbody{flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:14px}
@@ -346,6 +345,7 @@ body[data-tool=formulario] .fb{pointer-events:auto}
 .fb:hover{background:#2F6FEB33}
 .fb:focus-visible{outline:2px solid #18202C;outline-offset:2px}
 .fb.sel{border-style:solid;border-width:2px;background:#FFD23F55;z-index:2}
+.fb.oc{border-style:dotted;background:repeating-linear-gradient(45deg,#2F6FEB14 0 4px,#2F6FEB05 4px 8px)}
 .fbl{position:absolute;left:-2px;bottom:calc(100% + 3px);padding:1px 7px;border-radius:6px;background:#18202C;color:#fff;font:600 11px/1.5 var(--ui);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none}
 .fb.sel .fbl,.fb:hover .fbl{display:block}
 .fh{position:absolute;width:10px;height:10px;background:#fff;border:2px solid #2F6FEB;border-radius:3px;z-index:3}
@@ -353,3 +353,5 @@ body[data-tool=formulario] .fb{pointer-events:auto}
 .fh.ne{right:-6px;top:-6px;cursor:nesw-resize}.fh.sw{left:-6px;bottom:-6px;cursor:nesw-resize}
 .fh.n{left:calc(50% - 5px);top:-6px;cursor:ns-resize}.fh.s{left:calc(50% - 5px);bottom:-6px;cursor:ns-resize}
 .fh.e{right:-6px;top:calc(50% - 5px);cursor:ew-resize}.fh.w{left:-6px;top:calc(50% - 5px);cursor:ew-resize}
+.fb.peq .fh{width:7px;height:7px;border-width:1.5px;border-radius:2px}
+.fb.peq .fh.nw{left:-7px;top:-7px}.fb.peq .fh.se{right:-7px;bottom:-7px}.fb.peq .fh.ne{right:-7px;top:-7px}.fb.peq .fh.sw{left:-7px;bottom:-7px}
