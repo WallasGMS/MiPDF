@@ -51,6 +51,8 @@
       <button class="btn rb" id="bimg" title="Insertar imagen (I)" aria-label="Insertar imagen" aria-pressed="false"><i data-i="image"></i><span>Imagen</span></button>
       <span class="sep"></span>
       <button class="btn rb" id="bred" title="Ocultar información: tapar zonas de verdad (O)" aria-label="Ocultar información" aria-pressed="false"><i data-i="redact"></i><span>Ocultar</span></button>
+      <span class="sep"></span>
+      <button class="btn rb" id="bform2" title="Editar formulario: crear y cambiar campos (F)" aria-label="Editar formulario" aria-pressed="false"><i data-i="form"></i><span>Campos</span></button>
     </div>
     <div id="opts" class="float" role="toolbar" aria-label="Opciones de la herramienta" hidden>
       <div class="og" data-g="shape" role="group" aria-label="Forma">
@@ -78,7 +80,11 @@
       <button class="btn ic" id="fnext" title="Siguiente (Enter)" aria-label="Coincidencia siguiente"><i data-i="down"></i></button>
       <button class="btn ic" id="fclose" title="Cerrar (Esc)" aria-label="Cerrar la búsqueda"><i data-i="close"></i></button>
     </div>
-    <div id="formbar" class="float" hidden><span>Este PDF tiene un formulario</span><button class="btn solid" id="bform">Rellenar</button><button class="btn ic" id="bformx" title="Ocultar este aviso" aria-label="Ocultar este aviso"><i data-i="close"></i></button></div>
+    <div id="formbar" class="float" role="group" aria-label="Formulario del PDF" hidden>
+      <span id="fbn"></span>
+      <button class="btn" id="bfhl" aria-pressed="true" title="Resalta los campos del formulario que aún están vacíos"><i data-i="hl"></i><span class="t">Resaltar campos</span></button>
+      <button class="btn" id="bfclr" title="Vacía todos los campos del formulario" aria-label="Borrar formulario"><i data-i="trash"></i><span class="t">Borrar formulario</span></button>
+    </div>
     <div id="hint"></div>
     <div id="viewer"></div>
     <div id="nav" class="float" role="group" aria-label="Navegación y zoom">
@@ -107,14 +113,14 @@
       </div>
     </div>
   </section>
-  <aside id="fp" class="drawer" aria-label="Rellenar formulario">
-    <header><span>Rellenar formulario <small id="fpn"></small></span><button class="btn ic" id="fpx" aria-label="Cerrar panel" title="Cerrar panel"><i data-i="close"></i></button></header>
+  <aside id="fp" class="drawer" aria-label="Editar formulario">
+    <header><span>Editar formulario <small id="fpn"></small></span><button class="btn ic" id="fpx" aria-label="Salir del editor de formularios" title="Salir del editor (Esc)"><i data-i="close"></i></button></header>
     <p id="fpxfa" class="note xfa" hidden>Este formulario es de tipo XFA; se guardará como formulario normal.</p>
-    <div id="fplist"></div>
-    <div id="fpfoot">
-      <label class="rad"><input type="checkbox" id="fpflat"> Aplanar (ya no se podrá editar)</label>
-      <button class="btn solid" id="fpapply">Aplicar al PDF</button>
+    <div id="fpbody">
+      <fieldset class="fpalf"><legend>Campo nuevo</legend><div id="fpal" role="group" aria-label="Tipo de campo que se crea al arrastrar"></div></fieldset>
+      <div id="fprops"></div>
     </div>
+    <div id="fpfoot"><span class="note">Los cambios se pueden deshacer con Ctrl+Z.</span><button class="btn solid" id="fpdone">Listo</button></div>
   </aside>
   <aside id="jsp" class="drawer">
     <header><span>JavaScript del PDF</span><button class="btn" id="bjsx" aria-label="Cerrar panel">✕</button></header>
