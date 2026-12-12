@@ -49,4 +49,25 @@ Meta: acercar Mi PDF a las funciones de pago de Acrobat que se pueden hacer bien
 8. Comprimir/optimizar (object streams de pdf-lib; avisar que el ahorro es limitado).
 
 ## Fuera de alcance (no se puede bien en local sin librerías pesadas)
-- Cifrar con contraseña, OCR, convertir a Word/Excel, editar el texto original del PDF.
+- OCR, convertir a Word/Excel, editar el texto original del PDF.
+
+## Versión 1.3.0 (hecha)
+**Tanda A — visor completo**: contraseña al abrir (diálogo propio, reintento, cancelar), imprimir (Ctrl+P: todo, página o rango; 150/200 ppp),
+enlaces del PDF (internos y externos con confirmación), pestaña Marcadores, cabecera limpia (Ver JS en Herramientas, Actualizar en Ajustes)
+y Ctrl+K con buscador de acciones.
+**Tanda B — protección y Unicode**: qpdf 12 (WebAssembly, en un worker de main) para abrir y editar PDF cifrados, «Proteger con contraseña»
+(AES-256, permisos) y «Quitar la protección»; al guardar un PDF que tenía contraseña se pregunta si mantenerla. Noto Sans incrustada
+(subconjunto) para texto, marca de agua, números de página y campos de formulario.
+**Tanda C — pulido**: formularios coherentes al borrar, duplicar, extraer, dividir y unir; recortar y ajustar a A4/Carta; página y zoom
+recordados por archivo; recientes con miniatura, buscador y «Quitar de la lista»; búsqueda con filtros y panel de resultados; vistas de lectura
+(papel oscuro, sepia, alto contraste, grises); F11; abrir imágenes como PDF; y optimización de memoria y arranque.
+
+### Cómo añadir una acción a Ctrl+K
+Una entrada en `CMD` (app.js): `g` sección, `t` título, `d` descripción, `k` atajo, `kw` palabras extra, `edita` (no sirve en solo lectura),
+`libre` (no necesita PDF abierto), `ok()`/`no` (condición y motivo).
+
+### Límites conocidos
+- Un PDF cifrado se edita descifrado y se vuelve a cifrar al guardar; la contraseña de propietario se genera nueva (los permisos siguen).
+- Campos de formulario con Unicode: la apariencia usa Noto, pero el `/DA` del campo sigue siendo Helvetica: otro programa que regenere el campo puede perder los caracteres no WinAnsi.
+- Recortar solo oculta (CropBox); no borra el contenido. Los marcadores que apuntan a páginas borradas no se limpian.
+- Imprimir rasteriza cada página (JPEG): se pierde el texto vectorial en el papel a cambio de poder usar el diálogo del sistema.

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
@@ -11,7 +11,10 @@ let asking = false;
 let pendingOpen = null;  // PDF pedido por la línea de comandos antes de que la ventana esté lista
 
 const send = (c, ...a) => win && !win.isDestroyed() && win.webContents.send(c, ...a);
-const pdfFilter = [{ name: 'PDF', extensions: ['pdf'] }];
+const pdfFilter = [{ name: 'Documentos PDF', extensions: ['pdf'] }, { name: 'Todos los archivos', extensions: ['*'] }];
+const IMG_EXT = ['png', 'jpg', 'jpeg'];
+const tipoImg = b => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47 ? 'png' : b[0] === 0xFF && b[1] === 0xD8 ? 'jpg' : null;   // por los primeros bytes, no por la extensión
+const abrirFiltros = [{ name: 'PDF e imágenes', extensions: ['pdf', ...IMG_EXT] }, { name: 'Documentos PDF', extensions: ['pdf'] }, { name: 'Imágenes (PNG, JPG)', extensions: IMG_EXT }, { name: 'Todos los archivos', extensions: ['*'] }];
 
 // --- recientes (máx. 8) en userData/recientes.json ---
 const recFile = () => path.join(app.getPath('userData'), 'recientes.json');
@@ -40,9 +43,12 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 840, minWidth: 900, minHeight: 600,
     title: 'Mi PDF', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
-    backgroundColor: '#E4E7EC',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
+    show: false, backgroundColor: temaFondo(),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false }
   });
+  win.on('enter-full-screen', () => send('fullscreen-changed', true)); win.on('leave-full-screen', () => send('fullscreen-changed', false));
+  win.once('ready-to-show', () => win.show());          // sin ventana en blanco: se muestra cuando ya hay algo pintado
+  setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible()) win.show(); }, 4000).unref();
   win.webContents.setVisualZoomLevelLimits(1, 1);   // el zoom lo maneja la app, no el navegador
   win.loadFile('index.html');
   win.on('close', e => {
@@ -89,10 +95,20 @@ ipcMain.handle('startup-file', () => { const p = pendingOpen; pendingOpen = null
 const entregadas = new Set();   // rutas que el proceso principal ya dio al renderer (diálogo, lectura): solo esas pueden ser el documento abierto
 const leer = p => (entregadas.add(p), { name: path.basename(p), path: p, data: new Uint8Array(fs.readFileSync(p)) });
 
-ipcMain.handle('open', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: pdfFilter });
+// {soloPdf} = para unir/añadir: solo PDF. Si elige una imagen, vuelve {imagen:true, data, name} (el renderer la convierte en un PDF nuevo, sin ruta).
+ipcMain.handle('open', async (_e, o) => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: o && o.soloPdf ? pdfFilter : abrirFiltros });
   if (r.canceled) return null;
-  try { return leer(r.filePaths[0]); } catch { return null; }
+  const p = r.filePaths[0], n = path.basename(p);
+  try {
+    if (IMG_EXT.includes(path.extname(p).slice(1).toLowerCase())) {
+      if (fs.statSync(p).size > 40 * 1024 * 1024) return { error: `«${n}» pesa más de 40 MB. Elige una imagen más pequeña.` };
+      const data = new Uint8Array(fs.readFileSync(p));
+      if (!tipoImg(data)) return { error: `«${n}» no es un PNG ni un JPG válido.` };
+      return { imagen: true, name: n, data, type: tipoImg(data) };
+    }
+    return leer(p);
+  } catch { return { error: `No se pudo abrir «${n}». Comprueba que existe y que tienes permiso para leerlo.` }; }
 });
 
 ipcMain.handle('read', (_e, p) => {
@@ -113,6 +129,12 @@ ipcMain.handle('set-path', (_e, p) => {
   return ok || !p;
 });
 ipcMain.handle('recents', () => leerRec().map(p => ({ path: p, name: path.basename(p), dir: path.dirname(p) })));
+ipcMain.handle('recents-remove', (_e, p) => { quitarRec(String(p)); return true; });
+ipcMain.handle('fullscreen', (_e, on) => { if (win && !win.isDestroyed()) win.setFullScreen(typeof on === 'boolean' ? on : !win.isFullScreen()); return win ? win.isFullScreen() : false; });
+// el tema elegido se guarda para pintar el fondo de la ventana del color correcto antes de que cargue la página (sin destello)
+const temaFile = () => path.join(app.getPath('userData'), 'tema.json');
+ipcMain.handle('set-theme', (_e, t) => { if (t !== 'dark' && t !== 'light') return false; try { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(temaFile(), JSON.stringify({ t })); } catch {} return true; });
+function temaFondo() { let t; try { t = JSON.parse(fs.readFileSync(temaFile(), 'utf8')).t; } catch {} if (t !== 'dark' && t !== 'light') t = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'; return t === 'dark' ? '#101318' : '#E4E7EC'; }
 
 // --- guardar ---
 function escribir(p, data) {
@@ -169,7 +191,6 @@ ipcMain.handle('open-image', async () => {
   } catch { return { error: `No se pudo leer «${path.basename(p)}».` }; }
 });
 
-const tipoImg = b => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47 ? 'png' : b[0] === 0xFF && b[1] === 0xD8 ? 'jpg' : null;   // por los primeros bytes, no por la extensión
 ipcMain.handle('open-images', async () => {            // varias imágenes a la vez; las que no sirven se cuentan en errors
   const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg'] }] });
   if (r.canceled) return null;

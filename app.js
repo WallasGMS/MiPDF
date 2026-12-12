@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 
 // pdf-lib (y fontkit) pesan casi 1,3 MB: se cargan la primera vez que algo los necesita, no al arrancar.
 // Abrir, leer, buscar, imprimir o seguir enlaces no los usan; todo lo que edita pasa por leerPdf() o cargarPL().
-let PDFDocument, StandardFonts, degrees, rgb, BlendMode, LineCapStyle, PDFRef, PDFString, PDFName, PDFDict, PDFArray, PDFHexString, PDFRawStream, decodePDFRawStream;
+let PDFDocument, StandardFonts, degrees, rgb, BlendMode, LineCapStyle, PDFRef, PDFString, PDFName, PDFDict, PDFArray, PDFHexString, PDFRawStream, PDFNumber, decodePDFRawStream;
 let PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFStream;
 const cargarScript = src => new Promise((ok, no) => {
   const s = document.createElement('script'); s.src = src; s.onload = ok;
@@ -14,7 +14,7 @@ const cargarScript = src => new Promise((ok, no) => {
 let plP = null;
 function cargarPL() {
   return plP ||= cargarScript('lib/pdf-lib.min.js').then(() => {
-    ({PDFDocument, StandardFonts, degrees, rgb, BlendMode, LineCapStyle, PDFRef, PDFString, PDFName, PDFDict, PDFArray, PDFHexString, PDFRawStream, decodePDFRawStream,
+    ({PDFDocument, StandardFonts, degrees, rgb, BlendMode, LineCapStyle, PDFRef, PDFString, PDFName, PDFDict, PDFArray, PDFHexString, PDFRawStream, PDFNumber, decodePDFRawStream,
       PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFStream} = PDFLib);
   }).catch(e => { plP = null; throw e; });
 }
@@ -76,6 +76,7 @@ const ICONS = {
   fdrop:'<rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="m14 11.5 2.5 2.5 2.5-2.5"/>',
   flist:'<rect x="4" y="3" width="16" height="18" rx="1.5"/><rect x="6.5" y="5.5" width="11" height="4" fill="currentColor"/><path d="M7 13.5h10M7 17.5h6"/>',
   imgplus:'<path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="m3 17 5-5 4 4M17 3v6M14 6h6"/>',
+  list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   printer:'<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
   eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   bookmark:'<path d="M6 3h12v18l-6-4-6 4z"/>',
@@ -89,10 +90,12 @@ const icono = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON
 document.querySelectorAll('i[data-i]').forEach(el => { el.outerHTML = icono(el.dataset.i); });
 
 // ---------- ajustes ----------
-const DEF = {theme:'system', zoom:130, size:14, auto:true, repo:'WallasGMS/MiPDF', fhl:true};
+const DEF = {theme:'system', zoom:130, size:14, auto:true, repo:'WallasGMS/MiPDF', fhl:true, vista:'normal', busca:{caso:false, palabra:false, tildes:true}};
 const cfg = Object.assign({}, DEF, JSON.parse(localStorage.getItem('mipdf') || '{}'));
 const ANN0 = {resaltar:{color:'#FFD23F', opacity:55}, dibujar:{color:'#2F6FEB', width:3, opacity:100}, forma:{color:'#E5484D', width:3, opacity:100, shape:'rect'},
   texto:{color:'#000000'}, nota:{color:'#FFD23F'}, firmar:{color:'#2F6FEB'}, ocultar:{color:'#000000'}};
+cfg.busca = Object.assign({}, DEF.busca, cfg.busca);
+if (!['normal', 'oscuro', 'sepia', 'contraste', 'gris'].includes(cfg.vista)) cfg.vista = 'normal';
 cfg.ann = Object.fromEntries(Object.entries(ANN0).map(([t, d]) => {      // última elección por herramienta, validada
   const s = Object.assign({}, d, (cfg.ann || {})[t]);
   if (!/^#[0-9a-f]{6}$/i.test(s.color)) s.color = d.color;
@@ -104,7 +107,8 @@ cfg.ann = Object.fromEntries(Object.entries(ANN0).map(([t, d]) => {      // últ
 const saveCfg = () => localStorage.setItem('mipdf', JSON.stringify(cfg));
 const dark = matchMedia('(prefers-color-scheme: dark)');
 function aplicarTema() {
-  document.documentElement.dataset.theme = cfg.theme === 'system' ? (dark.matches ? 'dark' : 'light') : cfg.theme;
+  const t = cfg.theme === 'system' ? (dark.matches ? 'dark' : 'light') : cfg.theme;
+  document.documentElement.dataset.theme = t; api.setTheme(t);          // main lo recuerda para el fondo de la ventana al arrancar
 }
 dark.onchange = aplicarTema; aplicarTema();
 
@@ -117,7 +121,7 @@ const bind = (id, key, num) => {
     saveCfg(); aplicarTema();
   };
 };
-bind('s-theme', 'theme'); bind('s-zoom', 'zoom', 1); bind('s-size', 'size', 1); bind('s-auto', 'auto'); bind('s-repo', 'repo');
+bind('s-vista', 'vista'); bind('s-theme', 'theme'); bind('s-zoom', 'zoom', 1); bind('s-size', 'size', 1); bind('s-auto', 'auto'); bind('s-repo', 'repo');
 $('bset').onclick = () => $('dset').showModal();
 $('sclose').onclick = () => $('dset').close();
 api.version().then(v => $('ver').textContent = 'Mi PDF ' + v);
@@ -526,17 +530,68 @@ async function crearPdf() { await cargarPL(); return PDFDocument.create(); }
 const hacer = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.userMsg || e.completo ? e.message : 'No se pudo: ' + e.message); } };   // para los botones que no pasan por editar()
 const orden = () => [...sel].sort((a, b) => a - b);
 function rotar() { return editar(d => orden().forEach(i => { const p = d.getPage(i); p.setRotation(degrees((p.getRotation().angle + 90) % 360)); }), 'Páginas rotadas'); }
+// ---- formularios coherentes al borrar, copiar o unir páginas ----
+// pdf-lib mueve las páginas pero no el formulario: tras borrar quedan campos sin página, y las páginas copiadas traen sus casillas sin darlas de alta
+// en el /AcroForm del documento de destino (otros programas no las verían o duplicarían nombres). Estas tres funciones lo dejan consistente.
+const esWidget = o => o instanceof PDFDict && String(o.get(N('Subtype'))) === '/Widget';
+function widgetsDe(pg) {
+  const an = pg.node.Annots(), out = []; if (!an) return out;
+  for (let i = 0; i < an.size(); i++) { const r = an.get(i); if (r instanceof PDFRef && esWidget(pg.doc.context.lookup(r))) out.push(r); }
+  return out;
+}
+function raizCampo(d, ref) {                          // el campo de más arriba al que pertenece un widget
+  let r = ref;
+  for (let n = 0; n < 40; n++) { const p = d.context.lookup(r, PDFDict)?.get(N('Parent')); if (!(p instanceof PDFRef) || !d.context.lookup(p, PDFDict)) break; r = p; }
+  return r;
+}
+function limpiarCampos(d) {                           // quita del formulario lo que ya no tiene página; devuelve cuántos campos quitó
+  const af = d.catalog.lookupMaybe(N('AcroForm'), PDFDict), fields = af && af.lookupMaybe(N('Fields'), PDFArray); if (!fields) return 0;
+  const vivos = new Set();                            // widgets de las páginas que siguen en el árbol (d.getPages() guarda en caché las ya borradas)
+  d.catalog.Pages().traverse(n => {
+    if (String(n.get(N('Type'))) !== '/Page') return;
+    const an = n.Annots(); if (!an) return;
+    for (let i = 0; i < an.size(); i++) { const r = an.get(i); if (r instanceof PDFRef) vivos.add(r.tag); }
+  });
+  let quitados = 0;
+  const viva = ref => {                               // poda los hijos muertos y dice si el nodo conserva algo
+    const o = d.context.lookup(ref, PDFDict); if (!o) return false;
+    const kids = o.lookupMaybe(N('Kids'), PDFArray);
+    if (kids) { for (let i = kids.size() - 1; i >= 0; i--) { const k = kids.get(i); if (!(k instanceof PDFRef) || !viva(k)) kids.remove(i); } return kids.size() > 0; }
+    return esWidget(o) ? vivos.has(ref.tag) : true;   // un campo sin widget propio (p. ej. oculto) se respeta
+  };
+  for (let i = fields.size() - 1; i >= 0; i--) { const r = fields.get(i); if (!(r instanceof PDFRef) || !viva(r)) { fields.remove(i); quitados++; } }
+  return quitados;
+}
+function unirCampos(d, pags) {                        // da de alta los campos de las páginas copiadas; si el nombre ya existe, el nuevo pasa a nombre_2, nombre_3…
+  const raices = new Map();
+  for (const pg of pags) for (const w of widgetsDe(pg)) { const r = raizCampo(d, w); raices.set(r.tag, r); }
+  if (!raices.size) return;
+  let af = d.catalog.lookupMaybe(N('AcroForm'), PDFDict);
+  if (!af) { af = d.context.obj({Fields: []}); d.catalog.set(N('AcroForm'), af); }
+  let fields = af.lookupMaybe(N('Fields'), PDFArray); if (!fields) af.set(N('Fields'), fields = d.context.obj([]));
+  const ya = new Set(), nombres = new Set();
+  for (let i = 0; i < fields.size(); i++) { const r = fields.get(i); if (r instanceof PDFRef) ya.add(r.tag); const t = fields.lookup(i, PDFDict)?.lookup(N('T')); if (t) nombres.add(txt(t)); }
+  for (const [tag, ref] of raices) {
+    if (ya.has(tag)) continue;
+    const o = d.context.lookup(ref, PDFDict), t = o.lookup(N('T'));
+    if (t) { const orig = txt(t); let nm = orig, k = 2; while (nombres.has(nm)) nm = `${orig}_${k++}`; if (nm !== orig) o.set(N('T'), PDFHexString.fromText(nm)); nombres.add(nm); }
+    fields.push(ref);
+  }
+}
+function sinPaginaEnWidgets(doc) {                    // antes de copiar páginas: el /P de un widget arrastraría una copia de la página de origen
+  for (const pg of doc.getPages()) for (const w of widgetsDe(pg)) doc.context.lookup(w, PDFDict).delete(N('P'));
+}
 function borrar() {
   if (sel.size >= pdf.numPages) return toast('Deja al menos una página en el documento');
   const idx = orden().reverse(), n = idx.length; sel = new Set();
-  return editar(d => idx.forEach(i => d.removePage(i)), n === 1 ? 'Página borrada' : `${n} páginas borradas`);
+  return editar(d => { idx.forEach(i => d.removePage(i)); limpiarCampos(d); }, n === 1 ? 'Página borrada' : `${n} páginas borradas`);
 }
 function duplicar() {
   const idx = orden(), n = idx.length;
   sel = new Set(idx.map((i, k) => i + k + 1));        // quedan elegidas las copias
   return editar(async d => {
-    const src = await leerPdf(bytes);
-    for (const i of [...idx].reverse()) { const [c] = await d.copyPages(src, [i]); d.insertPage(i + 1, c); }
+    const src = await leerPdf(bytes); sinPaginaEnWidgets(src);
+    for (const i of [...idx].reverse()) { const [c] = await d.copyPages(src, [i]); d.insertPage(i + 1, c); unirCampos(d, [c]); }
   }, n === 1 ? 'Página duplicada' : `${n} páginas duplicadas`);
 }
 function blanco(i) {                                  // mismo tamaño y giro que la página de referencia
@@ -545,6 +600,11 @@ function blanco(i) {                                  // mismo tamaño y giro qu
 }
 
 async function subdoc(doc, idx) {
+  if (doc.catalog.has(N('AcroForm'))) {               // con formulario: se parte del documento entero (conserva el /AcroForm) y se quita lo demás
+    const d = await leerPdf(bytes), quedan = new Set(idx);
+    for (let i = d.getPageCount() - 1; i >= 0; i--) if (!quedan.has(i)) d.removePage(i);
+    limpiarCampos(d); return d.save({updateFieldAppearances: false});
+  }
   const n = await crearPdf();
   (await n.copyPages(doc, idx)).forEach(p => n.addPage(p));
   return n.save();
@@ -563,11 +623,13 @@ $('bsplit').onclick = hacer(async () => {
 });
 $('bmerge').onclick = hacer(async () => {
   if (soloLectura) return toast(soloLectura);
-  const f = await api.open(); if (!f) return;
+  const f = await api.open({soloPdf: true}); if (!f) return;
+  if (f.error) return toast(f.error);
   let datos = f.data;
   if (esCifrado(datos)) { const r = await descifrar(f); if (!r) return; if (r.ro) return toast('«' + f.name + '» tiene contraseña y no se puede unir sin descifrarlo. Quítale la protección y vuelve a probar.'); datos = r.data; }
   const otro = await leerPdf(datos);
-  editar(async d => (await d.copyPages(otro, otro.getPageIndices())).forEach(p => d.addPage(p)), `Se añadieron ${otro.getPageCount()} páginas de ${f.name}`);
+  sinPaginaEnWidgets(otro);
+  editar(async d => { const cs = await d.copyPages(otro, otro.getPageIndices()); cs.forEach(p => d.addPage(p)); unirCampos(d, cs); }, `Se añadieron ${otro.getPageCount()} páginas de ${f.name}`);
 });
 $('bundo').onclick = deshacer;
 
@@ -1377,7 +1439,9 @@ $('bprint').onclick = imprimir;
 // ---------- buscar (Ctrl+F) ----------
 const S = {matches: [], cur: -1};
 let bt = 0, tc = {doc: null, p: []};
-const fold = s => { let o = ''; for (let i = 0; i < s.length; i++) o += s[i].normalize('NFD')[0].toLowerCase()[0]; return o; };  // sin mayúsculas ni tildes, misma longitud
+// Mismo largo que el original (los rectángulos de resalte dependen de las posiciones): quita tildes y/o mayúsculas según las opciones de búsqueda
+const fold = (s, o = cfg.busca) => { let r = ''; for (let i = 0; i < s.length; i++) { let c = s[i]; if (o.tildes) c = c.normalize('NFD')[0]; if (!o.caso) c = c.toLowerCase()[0]; r += c; } return r; };
+const LETRA = /[\p{L}\p{N}_]/u;
 
 function textoPagina(doc, n) {                        // texto y medidas de cada página, guardados mientras sea el mismo documento
   if (tc.doc !== doc) tc = {doc, p: []};            // clave = el documento de pdf.js: al recargarse se destruye y sus promesas no resolverían
@@ -1400,21 +1464,51 @@ function rectas(t, s, e) {                            // rectángulos (a escala 
 }
 async function buscar(saltar) {
   const q = $('fq').value, my = ++bt;
-  if (!q.trim() || !pdf) { S.matches = []; S.cur = -1; S.sinTexto = false; pintarResaltes(); pintarConteo(); return; }
-  const doc = pdf, fq = fold(q), out = []; let hayTexto = false;
+  if (!q.trim() || !pdf) { S.matches = []; S.cur = -1; S.sinTexto = false; pintarResaltes(); pintarConteo(); pintarResultados(); return; }
+  const doc = pdf, o = {...cfg.busca}, fq = fold(q.trim(), o), out = []; let hayTexto = false;
   try {
     for (let n = 1; n <= doc.numPages && out.length < 5000; n++) {
       const t = await textoPagina(doc, n);
       if (my !== bt) return;
       if (t.items.length) hayTexto = true;
-      const f = fold(t.items.map(it => it.str).join(''));
-      for (let at = f.indexOf(fq); at >= 0 && out.length < 5000; at = f.indexOf(fq, at + fq.length)) out.push({page: n - 1, rects: rectas(t, at, at + fq.length)});
+      const orig = t.items.map(it => it.str).join(''), f = fold(orig, o);
+      for (let at = f.indexOf(fq); at >= 0 && out.length < 5000; at = f.indexOf(fq, at + fq.length)) {
+        const fin = at + fq.length;
+        if (o.palabra && ((at > 0 && LETRA.test(orig[at - 1])) || (fin < orig.length && LETRA.test(orig[fin])))) continue;   // solo palabras completas
+        const a0 = Math.max(0, at - 34), b0 = Math.min(orig.length, fin + 50);
+        out.push({page: n - 1, rects: rectas(t, at, fin), ctx: [(a0 > 0 ? '…' : '') + orig.slice(a0, at).replace(/\s+/g, ' '), orig.slice(at, fin), orig.slice(fin, b0).replace(/\s+/g, ' ') + (b0 < orig.length ? '…' : '')]});
+      }
     }
   } catch { return; }                                 // el documento cambió durante la búsqueda: cargar() la repite
   S.matches = out; S.sinTexto = !hayTexto;
   S.cur = !out.length ? -1 : saltar ? Math.max(0, out.findIndex(m => m.page >= curPage)) : Math.min(Math.max(S.cur, 0), out.length - 1);
-  pintarResaltes(); pintarConteo();
+  pintarResaltes(); pintarConteo(); pintarResultados();
   if (saltar) irAResalte();
+}
+// panel con todas las coincidencias: página y un trozo del texto alrededor; pulsar una salta a ella
+const MAXRES = 400;
+function pintarResultados() {
+  const ul = $('fresl'); ul.replaceChildren();
+  const n = S.matches.length; $('fresn').textContent = n > MAXRES ? `Se muestran las primeras ${MAXRES} de ${n >= 5000 ? '5000+' : n}. Afina la búsqueda para ver el resto.` : '';
+  if ($('fres').hidden) return;
+  const fr = document.createDocumentFragment();
+  S.matches.slice(0, MAXRES).forEach((m, k) => {
+    const li = document.createElement('li'), b = document.createElement('button'), cx = document.createElement('span');
+    b.type = 'button'; b.className = 'fr'; b.dataset.k = k; if (k === S.cur) b.setAttribute('aria-current', 'true');
+    cx.className = 'cx'; cx.append(m.ctx[0], Object.assign(document.createElement('mark'), {textContent: m.ctx[1]}), m.ctx[2]);
+    b.append(Object.assign(document.createElement('span'), {className: 'pn', textContent: 'Pág. ' + (m.page + 1)}), cx);
+    b.setAttribute('aria-label', `Página ${m.page + 1}: ${m.ctx.join('')}`);
+    b.onclick = () => { S.cur = k; marcarActual(); };
+    li.appendChild(b); fr.appendChild(li);
+  });
+  ul.appendChild(fr);
+}
+function marcarActual() {
+  document.querySelectorAll('.mk.cur').forEach(e => e.classList.remove('cur'));
+  document.querySelectorAll(`.mk[data-k="${S.cur}"]`).forEach(e => e.classList.add('cur'));
+  document.querySelectorAll('.fr[aria-current]').forEach(e => e.removeAttribute('aria-current'));
+  const r = document.querySelector(`.fr[data-k="${S.cur}"]`); if (r) { r.setAttribute('aria-current', 'true'); if (!$('fres').hidden && document.activeElement !== r) r.scrollIntoView({block: 'nearest'}); }
+  pintarConteo(); irAResalte();
 }
 function pintarResaltes() {
   document.querySelectorAll('.hl').forEach(e => e.remove());
@@ -1440,11 +1534,13 @@ function pintarConteo() {
 function irAResalte() { document.querySelector(`.mk[data-k="${S.cur}"]`)?.scrollIntoView({block: 'center', inline: 'center'}); }
 function paso(d) {
   const n = S.matches.length; if (!n) return;
-  S.cur = (S.cur + d + n) % n;
-  document.querySelectorAll('.mk.cur').forEach(e => e.classList.remove('cur'));
-  document.querySelectorAll(`.mk[data-k="${S.cur}"]`).forEach(e => e.classList.add('cur'));
-  pintarConteo(); irAResalte();
+  S.cur = (S.cur + d + n) % n; marcarActual();
 }
+for (const [id, k] of [['fcase', 'caso'], ['fword', 'palabra'], ['faccent', 'tildes']]) {
+  $(id).setAttribute('aria-pressed', !!cfg.busca[k]);
+  $(id).onclick = () => { cfg.busca[k] = !cfg.busca[k]; $(id).setAttribute('aria-pressed', cfg.busca[k]); saveCfg(); buscar(true); $('fq').focus(); };
+}
+$('flist').onclick = () => { const a = $('fres').hidden; $('fres').hidden = !a; $('flist').setAttribute('aria-expanded', a); pintarResultados(); };
 function abrirBusqueda() {
   if (!pdf) return;
   const s = getSelection().toString().trim();
@@ -1456,7 +1552,7 @@ function abrirBusqueda() {
 function cerrarBusqueda() {
   if ($('find').hidden) return;
   $('find').hidden = true; $('bfind').classList.remove('on');
-  bt++; S.matches = []; S.cur = -1; pintarResaltes();
+  bt++; S.matches = []; S.cur = -1; pintarResaltes(); $('fres').hidden = true; $('flist').setAttribute('aria-expanded', 'false'); $('fresl').replaceChildren();
 }
 $('bfind').onclick = () => $('find').hidden ? abrirBusqueda() : cerrarBusqueda();
 $('fclose').onclick = cerrarBusqueda;
@@ -1668,6 +1764,101 @@ function previa(box, getIdx, aplicar) {
   return () => { clearTimeout(t); t = setTimeout(run, 180); };
 }
 const campos = (box, html) => { const d = document.createElement('div'); d.className = 'tf'; d.innerHTML = html; box.appendChild(d); return d; };
+
+// --- recortar páginas (CropBox) ---
+// No borra nada: solo cambia la parte que se ve y se imprime (el contenido recortado sigue dentro del archivo; para quitarlo de verdad, «Ocultar información»).
+// Los márgenes se miden desde los bordes tal como se VEN (con el giro de la página) y se pasan al lado que les toca en el PDF.
+function recortarPagina(pg, m) {                      // m = márgenes en pt: {t, b, l, r}; null = volver al tamaño original
+  const mb = pg.getMediaBox();
+  if (!m) { pg.setCropBox(mb.x, mb.y, mb.width, mb.height); return true; }
+  const c = pg.getCropBox(), rot = ((pg.getRotation().angle % 360) + 360) % 360;
+  const s = rot === 0 ? {L: m.l, R: m.r, B: m.b, T: m.t} : rot === 90 ? {B: m.l, T: m.r, L: m.t, R: m.b} : rot === 180 ? {R: m.l, L: m.r, T: m.b, B: m.t} : {T: m.l, B: m.r, R: m.t, L: m.b};
+  const w = c.width - s.L - s.R, h = c.height - s.B - s.T;
+  if (w < 10 || h < 10) return false;                 // quedaría una página sin nada
+  pg.setCropBox(c.x + s.L, c.y + s.B, w, h); return true;
+}
+function recortar() {
+  if (!pdf) return;
+  let getIdx = () => [], k = 1, W = 1, H = 1;       // k = píxeles de la vista previa por punto
+  const M = {t: 0, b: 0, l: 0, r: 0};                 // márgenes en pt, de la vista
+  const ids = ['t', 'b', 'l', 'r'], inp = x => $('cr-' + x);
+  const ponCaja = (forzar) => {
+    const el = $('cr-box'); if (!el) return;
+    el.style.cssText = `left:${M.l * k}px;top:${M.t * k}px;right:${M.r * k}px;bottom:${M.b * k}px`;
+    for (const x of ids) if (forzar || document.activeElement !== inp(x)) inp(x).value = (mm(M[x])).toFixed(1).replace(/\.0$/, '');
+  };
+  dialogo({titulo: 'Recortar páginas', verbo: 'Recortar', ancho: 760, cuerpo: box => {
+    box.classList.add('cols'); box.style.gridTemplateColumns = 'minmax(0,1fr) 300px';
+    const izq = campos(box, `<p>Arrastra sobre la página para elegir lo que se queda, o escribe los márgenes que quieres quitar.</p>
+      <div class="two"><label class="fld"><span>Arriba (mm)</span><input type="number" id="cr-t" min="0" step="any"></label><label class="fld"><span>Abajo (mm)</span><input type="number" id="cr-b" min="0" step="any"></label></div>
+      <div class="two"><label class="fld"><span>Izquierda (mm)</span><input type="number" id="cr-l" min="0" step="any"></label><label class="fld"><span>Derecha (mm)</span><input type="number" id="cr-r" min="0" step="any"></label></div>
+      <label class="rad"><input type="checkbox" id="cr-q"> Quitar el recorte (volver al tamaño original)</label>
+      <p class="note">El contenido recortado no se borra: solo deja de verse. Los márgenes se aplican igual a cada página elegida.</p>`);
+    getIdx = ambito(izq, {actual: true});
+    const w = document.createElement('div'); w.className = 'crw'; w.innerHTML = '<div class="crp" id="cr-p"><canvas id="cr-c" aria-label="Vista de la página para elegir el recorte"></canvas><div id="cr-box"></div></div><small id="cr-cap" aria-live="polite"></small>';
+    box.appendChild(w);
+    (async () => {
+      const p = await pdf.getPage(curPage + 1), b = p.getViewport({scale: 1}); W = b.width; H = b.height;
+      const mw = 290, mh = 380; k = Math.min(mw / W, mh / H); const vp = p.getViewport({scale: k}), c = $('cr-c'); if (!c) return;
+      c.width = Math.ceil(vp.width * devicePixelRatio); c.height = Math.ceil(vp.height * devicePixelRatio); c.style.width = vp.width + 'px'; c.style.height = vp.height + 'px';
+      await p.render({canvasContext: c.getContext('2d'), viewport: p.getViewport({scale: k * devicePixelRatio}), background: '#fff'}).promise; p.cleanup();
+      $('cr-cap').textContent = `Página ${curPage + 1}`; ponCaja(true);
+    })().catch(() => {});
+    for (const x of ids) inp(x).oninput = () => { const v = Math.max(0, pt(+inp(x).value || 0)); M[x] = v; ponCaja(); };
+    $('cr-p').onpointerdown = e => {                  // arrastrar = el rectángulo que se queda
+      if (e.button) return; e.preventDefault();
+      const r = $('cr-c').getBoundingClientRect(), pos = ev => ({x: Math.min(W, Math.max(0, (ev.clientX - r.left) / k)), y: Math.min(H, Math.max(0, (ev.clientY - r.top) / k))}), a = pos(e);
+      $('cr-p').setPointerCapture(e.pointerId);
+      const mover = ev => { const q = pos(ev); M.l = Math.min(a.x, q.x); M.r = W - Math.max(a.x, q.x); M.t = Math.min(a.y, q.y); M.b = H - Math.max(a.y, q.y); ponCaja(); };
+      const fin = () => { $('cr-p').removeEventListener('pointermove', mover); $('cr-p').removeEventListener('pointerup', fin); $('cr-p').removeEventListener('pointercancel', fin); };
+      $('cr-p').addEventListener('pointermove', mover); $('cr-p').addEventListener('pointerup', fin); $('cr-p').addEventListener('pointercancel', fin);
+    };
+  }, ok: () => {
+    const idx = getIdx(), quitar = $('cr-q').checked;
+    if (!quitar && !ids.some(x => M[x] > .5)) return 'Arrastra sobre la página o escribe algún margen para recortar.';
+    if (!quitar && (M.l + M.r > W - 10 || M.t + M.b > H - 10)) return 'Con esos márgenes no quedaría página. Reduce alguno.';
+    return enDoc(d => {
+      let mal = 0;
+      for (const i of idx) if (!recortarPagina(d.getPage(i), quitar ? null : M)) mal++;
+      if (mal === idx.length) throw aviso('Con esos márgenes no queda nada de la página. Reduce alguno.');
+    }, quitar ? 'Recorte quitado' : idx.length === 1 ? 'Página recortada' : `${idx.length} páginas recortadas`);
+  }});
+}
+
+// --- ajustar páginas a A4 o Carta ---
+// Reescala el contenido (y las anotaciones y campos) para que quepa en el papel, centrado y sin deformarlo. Si la página es apaisada, el papel también.
+function ajustarPagina(d, pg, tam) {
+  const c = pg.getCropBox(), rot = ((pg.getRotation().angle % 360) + 360) % 360, gira = rot % 180 !== 0;
+  let [tw, th] = PAGINAS[tam]; const apaisada = gira ? c.height > c.width : c.width > c.height;
+  if (apaisada) [tw, th] = [th, tw];                  // tamaño tal como se ve
+  const [Tu, Hu] = gira ? [th, tw] : [tw, th];        // el mismo, en el espacio sin girar del PDF
+  const s = Math.min(Tu / c.width, Hu / c.height), tx = (Tu - c.width * s) / 2 - c.x * s, ty = (Hu - c.height * s) / 2 - c.y * s;
+  pg.node.normalize();
+  const ctx = d.context, pre = ctx.register(ctx.stream(`q ${s.toFixed(6)} 0 0 ${s.toFixed(6)} ${tx.toFixed(4)} ${ty.toFixed(4)} cm`)), post = ctx.register(ctx.stream('Q'));
+  pg.node.wrapContentStreams(pre, post);
+  const par = (arr, fn) => { for (let i = 0; i + 1 < arr.size(); i += 2) { const x = arr.lookup(i, PDFNumber).asNumber(), y = arr.lookup(i + 1, PDFNumber).asNumber(); arr.set(i, PDFNumber.of(x * s + tx)); arr.set(i + 1, PDFNumber.of(y * s + ty)); } };
+  const an = pg.node.Annots();
+  if (an) for (let i = 0; i < an.size(); i++) {
+    const a = an.lookup(i, PDFDict); if (!a) continue;
+    for (const k of ['Rect', 'QuadPoints', 'Vertices', 'L', 'CL']) { const v = a.lookupMaybe(N(k), PDFArray); if (v) par(v); }
+    const ink = a.lookupMaybe(N('InkList'), PDFArray); if (ink) for (let j = 0; j < ink.size(); j++) { const l = ink.lookupMaybe(j, PDFArray); if (l) par(l); }
+  }
+  pg.setMediaBox(0, 0, Tu, Hu); pg.setCropBox(0, 0, Tu, Hu);
+  for (const k of ['TrimBox', 'BleedBox', 'ArtBox']) pg.node.delete(N(k));
+}
+function ajustarAPapel() {
+  if (!pdf) return;
+  let refresca = () => {}, getIdx = () => [];
+  const dibujar = async (d, idx) => { const t = $('aj-t').value; for (const i of idx) ajustarPagina(d, d.getPage(i), t); };
+  dialogo({titulo: 'Ajustar a A4 o Carta', verbo: 'Ajustar páginas', ancho: 700, cuerpo: box => {
+    box.classList.add('cols');
+    const f = campos(box, `<p>Cambia el tamaño del papel y reduce o amplía el contenido para que quepa, sin deformarlo y centrado. Las páginas apaisadas siguen apaisadas.</p>
+      <label class="fld"><span>Tamaño de papel</span><select id="aj-t"><option value="a4">A4 (210 × 297 mm)</option><option value="carta">Carta (216 × 279 mm)</option></select></label>`);
+    getIdx = ambito(f, {actual: true, cambio: () => refresca()});
+    refresca = previa(box, () => getIdx(), dibujar);
+    f.addEventListener('input', () => refresca());
+  }, ok: () => enDoc(async d => { const idx = getIdx(), t = $('aj-t').value; for (const i of idx) ajustarPagina(d, d.getPage(i), t); }, 'Páginas ajustadas')});
+}
 
 // --- 1. marca de agua ---
 function marcaAgua() {
@@ -2845,6 +3036,8 @@ const CMD = [
   {g: 'Formularios', ic: 'check', t: 'Aplanar formulario', d: 'Convierte los campos en texto fijo.', f: () => aplanarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
   {g: 'Proteger', ic: 'lock', t: 'Proteger con contraseña', d: 'Cifra el PDF (AES-256) con una contraseña y permisos opcionales.', f: () => protegerPdf(), edita: true, kw: 'cifrar clave password seguridad permisos'},
   {g: 'Proteger', ic: 'unlock', t: 'Quitar la protección', d: 'Guarda este PDF sin contraseña ni restricciones.', f: () => quitarProteccion(), edita: true, ok: () => !!cif, no: 'Este PDF no tiene contraseña.', kw: 'descifrar clave password'},
+  {g: 'Modificar el documento', ic: 'crop', t: 'Recortar páginas', d: 'Quita márgenes arrastrando un cuadro sobre la página.', f: () => recortar(), edita: true, kw: 'cortar margenes recorte cropbox'},
+  {g: 'Modificar el documento', ic: 'expand', t: 'Ajustar a A4 o Carta', d: 'Cambia el tamaño del papel y reescala el contenido.', f: () => ajustarAPapel(), edita: true, kw: 'tamaño papel escalar letter'},
   {g: 'Modificar el documento', ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto suave sobre las páginas, como «Borrador».', f: () => marcaAgua(), edita: true},
   {g: 'Modificar el documento', ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: () => numeros(), edita: true, kw: 'encabezado pie paginacion'},
   {g: 'Modificar el documento', ic: 'bolt', t: 'Optimizar', d: 'Quita lo que sobra para que pese menos.', f: () => optimizar(), edita: true, kw: 'comprimir reducir tamaño'},
@@ -2958,10 +3151,61 @@ function pintarAviso() {
   $('ro').hidden = !soloLectura; $('ro').textContent = soloLectura; document.body.classList.toggle('ro', !!soloLectura);
 }
 
+// ---------- vista de lectura y pantalla completa ----------
+const VISTAS = [['normal', 'Normal'], ['oscuro', 'Papel oscuro'], ['sepia', 'Sepia'], ['contraste', 'Alto contraste'], ['gris', 'Escala de grises']];
+function aplicarVista() {
+  document.body.dataset.vista = cfg.vista; $('s-vista').value = cfg.vista;
+  $('bvista').classList.toggle('on', cfg.vista !== 'normal');
+}
+function ponerVista(v) { cfg.vista = v; saveCfg(); aplicarVista(); }
+function cerrarVMenu(foco) { if ($('vmenu').hidden) return; $('vmenu').hidden = true; $('bvista').setAttribute('aria-expanded', 'false'); if (foco) $('bvista').focus(); }
+$('bvista').onclick = () => {
+  const m = $('vmenu'); if (!m.hidden) return cerrarVMenu(true);
+  m.replaceChildren(...VISTAS.map(([k, t]) => { const b = Object.assign(document.createElement('button'), {type: 'button', textContent: t}); b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', k === cfg.vista); b.dataset.v = k; b.onclick = () => { ponerVista(k); cerrarVMenu(true); }; return b; }));
+  m.hidden = false; $('bvista').setAttribute('aria-expanded', 'true'); (m.querySelector('[aria-checked=true]') || m.firstChild).focus();
+};
+$('vmenu').addEventListener('keydown', e => {
+  const bs = [...$('vmenu').children], i = bs.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrarVMenu(true); }
+  else if (e.key === 'Tab') cerrarVMenu(false);
+});
+document.addEventListener('pointerdown', e => { if (!$('vmenu').hidden && !$('vmenu').contains(e.target) && !$('bvista').contains(e.target)) cerrarVMenu(false); }, true);
+$('s-vista').addEventListener('change', aplicarVista);
+aplicarVista();
+api.onFullscreen(on => { document.body.classList.toggle('fs', on); if (on) toast('Pantalla completa. Pulsa F11 o Esc para salir.'); });
+
+// ---------- recordar página y zoom de cada archivo ----------
+const LS_POS = 'mipdf-pos', LS_MINI = 'mipdf-mini';
+const lsObj = k => { try { const o = JSON.parse(localStorage.getItem(k) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
+const lsSet = (k, o) => { try { localStorage.setItem(k, JSON.stringify(o)); } catch {} };       // cuota llena: no es grave
+let rutaAbierta = null, posT = 0;
+function guardarPos() {
+  if (!rutaAbierta || !pdf) return;
+  const o = lsObj(LS_POS); o[rutaAbierta] = {p: curPage, z: Math.round(scale * 100), t: Date.now()};
+  const claves = Object.keys(o); if (claves.length > 60) for (const k of claves.sort((x, y) => o[x].t - o[y].t).slice(0, claves.length - 60)) delete o[k];
+  lsSet(LS_POS, o);
+}
+const guardarPosPronto = () => { clearTimeout(posT); posT = setTimeout(guardarPos, 600); };
+$('viewer').addEventListener('scroll', guardarPosPronto); new MutationObserver(guardarPosPronto).observe($('zoomv'), {childList: true});
+addEventListener('beforeunload', guardarPos);
+async function guardarMini(ruta, doc) {               // miniatura de la primera página para «Recientes»; no se guarda la de PDF con contraseña
+  try {
+    const p = await doc.getPage(1), b = p.getViewport({scale: 1}), vp = p.getViewport({scale: Math.min(80 / b.width, 106 / b.height)});
+    const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    await p.render({canvasContext: c.getContext('2d'), viewport: vp, background: '#fff'}).promise; p.cleanup();
+    if (doc !== pdf) return;
+    const m = lsObj(LS_MINI); m[ruta] = c.toDataURL('image/jpeg', .7);
+    const rec = (await api.recents()).map(r => r.path.toLowerCase()); for (const k of Object.keys(m)) if (!rec.includes(k.toLowerCase())) delete m[k];
+    lsSet(LS_MINI, m); c.width = c.height = 0; pintarRecientes();
+  } catch {}
+}
+
 // ---------- abrir ----------
 function nuevo(data, nombre) { return cargar(data, {nombre, ancla: 'inicio', nuevo: true}); }
 async function abrirFichero(f) {                      // f = {name, data, path|null}
   if (!await confirmarCambios()) return;
+  guardarPos();
   const prev = {soloLectura, claveLect};
   try {
     let datos = f.data; soloLectura = ''; claveLect = undefined;
@@ -2971,50 +3215,80 @@ async function abrirFichero(f) {                      // f = {name, data, path|n
       if (!r) { ({soloLectura, claveLect} = prev); return; }       // canceló la contraseña
       datos = r.data; soloLectura = r.ro; claveLect = r.clave; nuevoCif = r.cif;
     }
-    await nuevo(datos, f.name);
-    cif = nuevoCif; cifSucio = false; titulo(); pintarSel();
+    const pos = f.path ? lsObj(LS_POS)[f.path] : null, z0 = scale;
+    if (pos && pos.z) { scale = Math.min(4, Math.max(.25, pos.z / 100)); $('zoomv').textContent = Math.round(scale * 100) + '%'; }
+    try { await nuevo(datos, f.name); } catch (e) { scale = z0; $('zoomv').textContent = Math.round(scale * 100) + '%'; throw e; }
+    cif = nuevoCif; cifSucio = false; rutaAbierta = f.path || null; titulo(); pintarSel();
+    if (pos && pos.p > 0) irAPagina(pos.p);
+    if (f.path && !nuevoCif && !claveLect) guardarMini(f.path, pdf);
   } catch (e) { ({soloLectura, claveLect} = prev); return toast('No se pudo abrir «' + f.name + '»: ' + (/password|encrypt/i.test(e.message) ? 'está protegido con contraseña.' : 'el archivo no es un PDF válido o está dañado.')); }
   await api.setPath(f.path); pintarRecientes();
+}
+async function abrirImagen(f) {                       // una foto o captura abierta como documento: PDF nuevo de una página, sin ruta (se guarda con «Guardar como»)
+  if (!await confirmarCambios()) return;
+  try {
+    await cargarPL(); const d = await PDFDocument.create();
+    await armarImagenes(d, [{name: f.name, data: f.data, tipo: f.type || tipoImagen(f.data)}], {tam: 'fit', m: 0});
+    const out = await d.save(), prev = {soloLectura, claveLect};
+    soloLectura = ''; claveLect = undefined;
+    try { await nuevo(out, f.name.replace(/\.\w+$/, '') + '.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
+    cif = null; cifSucio = false; rutaAbierta = null; sucio = false; savedBytes = null; titulo(); pintarSel();   // sin guardar: tiene que pedir dónde
+    await api.setPath(null); toast('Imagen convertida en PDF. Guárdalo con «Guardar como».');
+  } catch (e) { toast('No se pudo abrir la imagen: ' + (e.userMsg || e.message)); }
 }
 async function abrirRuta(p) {
   const f = await api.read(p);
   if (f.error) { toast(f.error); pintarRecientes(); return; }
   abrirFichero(f);
 }
-async function abrirArchivo() { const f = await api.open(); if (f) abrirFichero(f); }
+async function abrirArchivo() {
+  const f = await api.open(); if (!f) return;
+  if (f.error) return toast(f.error);
+  f.imagen ? abrirImagen(f) : abrirFichero(f);
+}
 $('bopen').onclick = $('bopen2').onclick = abrirArchivo;
 
 const tieneArchivos = e => [...(e.dataTransfer?.types || [])].includes('Files');
 document.addEventListener('dragover', e => { if (!tieneArchivos(e)) return; e.preventDefault(); document.body.classList.add('over'); });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('over'); });
-document.addEventListener('drop', e => {
+document.addEventListener('drop', async e => {
   if (!tieneArchivos(e)) return;
   e.preventDefault(); document.body.classList.remove('over');
   const f = e.dataTransfer.files[0];
-  if (!f || !/\.pdf$/i.test(f.name)) return toast('Solo se pueden abrir archivos PDF. Suelta uno que termine en .pdf');
+  if (!f) return;
+  if (/\.(png|jpe?g)$/i.test(f.name)) { const data = new Uint8Array(await f.arrayBuffer()), tipo = tipoImagen(data); return tipo ? abrirImagen({name: f.name, data, type: tipo}) : toast('«' + f.name + '» no es un PNG ni un JPG válido.'); }
+  if (!/\.pdf$/i.test(f.name)) return toast('Solo se pueden abrir PDF o imágenes PNG y JPG. Suelta un archivo .pdf, .png o .jpg');
   const p = api.pathFor(f);
   if (p) abrirRuta(p);
   else f.arrayBuffer().then(b => abrirFichero({name: f.name, data: new Uint8Array(b), path: null}));
 });
 
-async function pintarRecientes() {
-  const list = await api.recents(), ul = $('reclist'); ul.innerHTML = '';
-  $('recent').hidden = !list.length;
-  for (const r of list) {
-    const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('span');
-    b.className = 'rec'; b.title = r.path; b.innerHTML = icono('file');
+let recLista = [];
+function pintarRecientes() { api.recents().then(l => { recLista = l; filtrarRecientes(); }); }
+function filtrarRecientes() {
+  const q = norm($('recq').value.trim()), ul = $('reclist'), m = lsObj(LS_MINI), mini = p => m[p] || m[Object.keys(m).find(k => k.toLowerCase() === p.toLowerCase())];
+  $('recent').hidden = !recLista.length; $('recq').hidden = recLista.length < 4;
+  const vis = recLista.filter(r => !q || norm(r.name).includes(q) || norm(r.dir).includes(q));
+  ul.replaceChildren(); $('recn').hidden = !recLista.length || !!vis.length;
+  for (const r of vis) {
+    const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('span'), x = document.createElement('button'), im = mini(r.path);
+    b.type = 'button'; b.className = 'rec'; b.title = r.path;
+    if (im) b.appendChild(Object.assign(new Image(), {className: 'mini', src: im, alt: ''})); else b.insertAdjacentHTML('afterbegin', '<span class="ico">' + icono('file') + '</span>');
     s.append(Object.assign(document.createElement('b'), {textContent: r.name}), Object.assign(document.createElement('small'), {textContent: r.dir}));
     b.appendChild(s); b.onclick = () => abrirRuta(r.path);
-    li.appendChild(b); ul.appendChild(li);
+    x.type = 'button'; x.className = 'btn ic recx'; x.innerHTML = icono('close'); x.title = 'Quitar de la lista'; x.setAttribute('aria-label', 'Quitar «' + r.name + '» de la lista de recientes');
+    x.onclick = async () => { await api.recentsRemove(r.path); const mm = lsObj(LS_MINI); for (const k of Object.keys(mm)) if (k.toLowerCase() === r.path.toLowerCase()) delete mm[k]; lsSet(LS_MINI, mm); pintarRecientes(); toast('Quitado de recientes. El archivo no se ha borrado.'); };
+    li.append(b, x); ul.appendChild(li);
   }
 }
+$('recq').oninput = filtrarRecientes;
 api.onOpenRequest(abrirRuta);
 
 // ---------- atajos ----------
 const ATAJOS = [
   ['Archivo', [['Abrir un PDF', 'Ctrl+O'], ['Guardar', 'Ctrl+S'], ['Guardar como…', 'Ctrl+Mayús+S'], ['Imprimir', 'Ctrl+P'], ['Deshacer', 'Ctrl+Z']]],
-  ['Buscar', [['Buscar en el documento', 'Ctrl+F'], ['Siguiente coincidencia', 'Enter'], ['Coincidencia anterior', 'Mayús+Enter'], ['Cerrar la búsqueda', 'Esc']]],
-  ['Vista', [['Acercar / alejar', 'Ctrl+rueda'], ['Acercar', 'Ctrl++'], ['Alejar', 'Ctrl+-'], ['Página completa', 'Ctrl+0'], ['Tamaño real (100%)', 'Ctrl+1'], ['Ajustar al ancho', 'Ctrl+2']]],
+  ['Buscar', [['Buscar en el documento', 'Ctrl+F'], ['Siguiente coincidencia', 'Enter'], ['Coincidencia anterior', 'Mayús+Enter'], ['Cerrar la búsqueda', 'Esc'], ['Ver todos los resultados', 'Botón de la lista']]],
+  ['Vista', [['Pantalla completa', 'F11 (salir: F11 o Esc)'], ['Papel oscuro, sepia, contraste', 'Botón del ojo, abajo'], ['Acercar / alejar', 'Ctrl+rueda'], ['Acercar', 'Ctrl++'], ['Alejar', 'Ctrl+-'], ['Página completa', 'Ctrl+0'], ['Tamaño real (100%)', 'Ctrl+1'], ['Ajustar al ancho', 'Ctrl+2']]],
   ['Páginas', [['Elegir varias', 'Ctrl o Mayús+clic'], ['Elegir todas', 'Ctrl+A'], ['Borrar las elegidas', 'Supr'], ['Menú de la página', 'Clic derecho'], ['Mover la página elegida', 'Alt+↑ / ↓'], ['Ir a una página', 'Escribe su número']]],
   ['Herramientas', [['Seleccionar (sin herramienta)', 'V'], ['Resaltar', 'H'], ['Dibujar a mano', 'D'], ['Formas', 'R'], ['Texto', 'T'], ['Nota', 'N'], ['Firmar', 'S'], ['Imagen', 'I'], ['Ocultar información', 'O'], ['Editar formulario', 'F'], ['Aplicar trazos o caja', 'Intro'], ['Cancelar / volver a Seleccionar', 'Esc'], ['Forma proporcionada o a 45°', 'Mayús']]],
   ['Formularios', [['Pasar al campo siguiente / anterior', 'Tab / Mayús+Tab'], ['Mover el campo elegido 1 pt', '← ↑ → ↓'], ['Mover 10 pt', 'Mayús+flechas'], ['Borrar el campo elegido', 'Supr'], ['Duplicar el campo elegido', 'Ctrl+D'], ['Quitar la selección del campo', 'Esc']]],
@@ -3038,6 +3312,8 @@ document.addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return;
   const c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+  if (e.key === 'F11') { e.preventDefault(); api.fullscreen(); return; }
+  if (e.key === 'Escape' && document.body.classList.contains('fs') && $('find').hidden && $('herr').hidden && $('vmenu').hidden && !tool && !caja && !pend.length) { api.fullscreen(false); return; }
   if (c && k === 'f') { e.preventDefault(); abrirBusqueda(); return; }
   if (c && k === 's') { e.preventDefault(); guardar(e.shiftKey); return; }
   if (c && k === 'p') { e.preventDefault(); imprimir(); return; }

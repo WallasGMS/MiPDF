@@ -86,11 +86,18 @@
       </div>
     </div>
     <div id="find" class="float" role="search" hidden>
-      <input type="text" id="fq" placeholder="Buscar en el documento" aria-label="Buscar en el documento" autocomplete="off" spellcheck="false">
-      <span id="fcount" role="status" aria-live="polite"></span>
-      <button class="btn ic" id="fprev" title="Anterior (Mayús+Enter)" aria-label="Coincidencia anterior"><i data-i="up"></i></button>
-      <button class="btn ic" id="fnext" title="Siguiente (Enter)" aria-label="Coincidencia siguiente"><i data-i="down"></i></button>
-      <button class="btn ic" id="fclose" title="Cerrar (Esc)" aria-label="Cerrar la búsqueda"><i data-i="close"></i></button>
+      <div class="frow">
+        <input type="text" id="fq" placeholder="Buscar en el documento" aria-label="Buscar en el documento" autocomplete="off" spellcheck="false">
+        <span id="fcount" role="status" aria-live="polite"></span>
+        <button class="btn ic fopt" id="fcase" aria-pressed="false" title="Distinguir mayúsculas y minúsculas" aria-label="Distinguir mayúsculas y minúsculas">Aa</button>
+        <button class="btn ic fopt" id="fword" aria-pressed="false" title="Solo palabras completas" aria-label="Solo palabras completas">ab</button>
+        <button class="btn ic fopt" id="faccent" aria-pressed="true" title="Ignorar tildes (camion encuentra camión)" aria-label="Ignorar tildes">á</button>
+        <button class="btn ic" id="fprev" title="Anterior (Mayús+Enter)" aria-label="Coincidencia anterior"><i data-i="up"></i></button>
+        <button class="btn ic" id="fnext" title="Siguiente (Enter)" aria-label="Coincidencia siguiente"><i data-i="down"></i></button>
+        <button class="btn ic" id="flist" aria-expanded="false" aria-controls="fres" title="Ver todos los resultados" aria-label="Ver todos los resultados"><i data-i="list"></i></button>
+        <button class="btn ic" id="fclose" title="Cerrar (Esc)" aria-label="Cerrar la búsqueda"><i data-i="close"></i></button>
+      </div>
+      <div id="fres" hidden><ul id="fresl" aria-label="Resultados de la búsqueda"></ul><p id="fresn"></p></div>
     </div>
     <div id="hint"></div>
     <div id="viewer"></div>
@@ -104,19 +111,23 @@
       <span id="zoomv">130%</span>
       <button class="btn ic" id="bzi" title="Acercar (Ctrl++)" aria-label="Acercar"><i data-i="plus"></i></button>
       <span class="sep"></span>
+      <button class="btn ic" id="bvista" aria-haspopup="menu" aria-expanded="false" aria-controls="vmenu" title="Vista de lectura: papel oscuro, sepia, contraste" aria-label="Vista de lectura"><i data-i="eye"></i></button>
       <button class="btn" id="bfitw" title="Ajustar al ancho (Ctrl+2)" aria-label="Ajustar al ancho"><i data-i="fitw"></i><span class="t">Ajustar al ancho</span></button>
       <button class="btn" id="bfitp" title="Página completa (Ctrl+0)" aria-label="Página completa"><i data-i="fitp"></i><span class="t">Página completa</span></button>
     </div>
+    <div id="vmenu" role="menu" aria-label="Vista de lectura" hidden></div>
     <div id="empty">
       <div class="drop">
         <svg class="i" style="width:44px;height:44px" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 17v-6M9 14l3-3 3 3"/></svg>
-        <h1>Suelta un PDF aquí</h1>
+        <h1>Suelta un PDF o una imagen aquí</h1>
         <p>Léelo, ordénalo, parte sus páginas o añade texto. Todo pasa en tu computadora.</p>
-        <button class="btn solid" id="bopen2"><i data-i="open"></i>Elegir un PDF</button>
+        <button class="btn solid" id="bopen2"><i data-i="open"></i>Elegir un archivo</button>
       </div>
       <div id="recent" hidden>
-        <h2>Recientes</h2>
+        <div class="rech"><h2>Recientes</h2>
+          <input type="search" id="recq" placeholder="Buscar por nombre" aria-label="Buscar entre los archivos recientes" autocomplete="off" spellcheck="false" hidden></div>
         <ul id="reclist"></ul>
+        <p id="recn" hidden>Ningún archivo reciente coincide.</p>
       </div>
     </div>
   </section>
@@ -154,6 +165,8 @@
   <h2>Ajustes</h2>
   <div class="row"><div>Tema<small>Cómo se ve la app</small></div>
     <select id="s-theme"><option value="system">Como mi sistema</option><option value="light">Claro</option><option value="dark">Oscuro</option></select></div>
+  <div class="row"><div>Vista de lectura<small>Papel oscuro, sepia o contraste; solo cambia cómo se ve</small></div>
+    <select id="s-vista"><option value="normal">Normal</option><option value="oscuro">Papel oscuro</option><option value="sepia">Sepia</option><option value="contraste">Alto contraste</option><option value="gris">Escala de grises</option></select></div>
   <div class="row"><div>Zoom al abrir<small>Porcentaje inicial de las páginas</small></div><input type="number" id="s-zoom" min="50" max="250" step="10"></div>
   <div class="row"><div>Tamaño del texto añadido<small>En puntos</small></div><input type="number" id="s-size" min="6" max="72"></div>
   <div class="row"><div>Buscar actualizaciones al abrir<small>Avisa si hay una versión nueva</small></div><input type="checkbox" id="s-auto"></div>

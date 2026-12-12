@@ -8,6 +8,10 @@ contextBridge.exposeInMainWorld('api', {
   read: inv('read'),                    // lee una ruta; devuelve {name, path, data} o {error}
   setPath: inv('set-path'),             // el documento abierto ahora es esta ruta (null = sin ruta); lo añade a recientes
   recents: inv('recents'),
+  recentsRemove: inv('recents-remove'), // quita una ruta de la lista de recientes
+  fullscreen: inv('fullscreen'),        // pantalla completa (sin argumento alterna)
+  onFullscreen: on('fullscreen-changed'), // true/false cuando entra o sale de pantalla completa
+  setTheme: inv('set-theme'),           // 'dark' | 'light': color de fondo de la ventana al arrancar
   save: inv('save'),                    // "guardar una copia" con diálogo (extraer); no cambia el documento actual
   saveDoc: inv('save-doc'),             // Ctrl+S: sobrescribe la ruta abierta o pide "Guardar como"
   saveDocAs: inv('save-doc-as'),
