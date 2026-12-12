@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('api', {
   openImages: inv('open-images'),       // varias imágenes: {files:[{name,type,data}], errors:[texto]} o null si cancela
   saveImages: inv('save-images'),       // [{name:'x_p1.png', data}] -> pide carpeta; devuelve cuántas guardó
   pathFor: f => webUtils.getPathForFile(f),
+  openExternal: inv('open-external'),   // solo http/https/mailto; devuelve {ok} o {error}
+  print: inv('print'),                  // imprime el contenedor #printarea ya preparado por el renderer
   // cambios sin guardar
   setDirty: inv('set-dirty'),
   confirmUnsaved: inv('confirm-unsaved'),   // 'save' | 'discard' | 'cancel'

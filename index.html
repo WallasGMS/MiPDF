@@ -11,23 +11,29 @@
   <div class="logo"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 14h8"/></svg><span>Mi PDF</span></div>
   <div id="fname"><span id="dot" hidden title="Tiene cambios sin guardar" role="img" aria-label="Cambios sin guardar"></span><span id="fn"></span></div>
   <button class="btn" id="bherr" title="Herramientas del documento (Ctrl+K)" aria-label="Herramientas" aria-haspopup="menu" aria-expanded="false" aria-controls="herr"><i data-i="toolbox"></i><span class="t">Herramientas</span></button>
-  <button class="btn" id="bjs" title="Ver el JavaScript que lleva el PDF por dentro" aria-label="Ver JavaScript"><i data-i="code"></i><span class="t">Ver JS</span></button>
   <button class="btn" id="bsave" title="Guardar (Ctrl+S)" aria-label="Guardar"><i data-i="save"></i><span class="t">Guardar</span></button>
   <button class="btn" id="bsaveas" title="Guardar como… (Ctrl+Mayús+S)" aria-label="Guardar como"><i data-i="saveas"></i><span class="t">Guardar como</span></button>
-  <button class="btn" id="bupd" title="Buscar actualizaciones" aria-label="Buscar actualizaciones"><i data-i="refresh"></i><span class="t" id="updt">Actualizar</span></button>
+  <button class="btn pulse" id="bupd" title="Hay una versión nueva" aria-label="Actualizar Mi PDF" hidden><i data-i="refresh"></i><span class="t" id="updt">Actualizar</span></button>
   <button class="btn ic" id="bkeys" title="Atajos de teclado (?)" aria-label="Atajos de teclado"><i data-i="keyboard"></i></button>
   <button class="btn ic" id="bset" title="Ajustes" aria-label="Ajustes"><i data-i="gear"></i></button>
 </header>
 
+<div id="ro" role="status" hidden></div>
 <div id="main">
   <aside id="side">
-    <header><span id="selinfo">Páginas</span><button id="ball">Todas</button></header>
-    <div id="thumbs"></div>
+    <div class="stabs" role="tablist" aria-label="Panel lateral">
+      <button role="tab" id="tab-pg" type="button" aria-selected="true" aria-controls="thumbs">Páginas</button>
+      <button role="tab" id="tab-mk" type="button" aria-selected="false" aria-controls="outline" tabindex="-1">Marcadores</button>
+    </div>
+    <header id="pghead"><span id="selinfo">Páginas</span><button id="ball">Todas</button></header>
+    <div id="thumbs" role="tabpanel" aria-labelledby="tab-pg"></div>
+    <div id="outline" role="tabpanel" aria-labelledby="tab-mk" hidden></div>
   </aside>
   <section id="stage">
     <div id="tools" class="float">
       <button class="btn" id="bopen" title="Abrir otro PDF (Ctrl+O)" aria-label="Abrir otro PDF"><i data-i="open"></i><span class="t">Abrir</span></button>
       <button class="btn" id="bfind" title="Buscar en el documento (Ctrl+F)" aria-label="Buscar en el documento"><i data-i="search"></i><span class="t">Buscar</span></button>
+      <button class="btn" id="bprint" title="Imprimir (Ctrl+P)" aria-label="Imprimir"><i data-i="printer"></i><span class="t">Imprimir</span></button>
       <span class="sep"></span>
       <button class="btn" id="brot" title="Rotar 90° las páginas elegidas" aria-label="Rotar páginas"><i data-i="rotate"></i><span class="t">Rotar</span></button>
       <button class="btn danger" id="bdel" title="Borrar las páginas elegidas (Supr)" aria-label="Borrar páginas"><i data-i="trash"></i><span class="t">Borrar</span></button>
@@ -124,7 +130,7 @@
     <div id="fpfoot"><span class="note">Los cambios se pueden deshacer con Ctrl+Z.</span><button class="btn solid" id="fpdone">Listo</button></div>
   </aside>
   <aside id="jsp" class="drawer">
-    <header><span>JavaScript del PDF</span><button class="btn" id="bjsx" aria-label="Cerrar panel">✕</button></header>
+    <header><span>JavaScript del PDF</span><button class="btn ic" id="bjsx" aria-label="Cerrar el panel de JavaScript" title="Cerrar"><i data-i="close"></i></button></header>
     <div id="jslist"></div>
     <div id="jsfoot">
       <button class="btn" id="jsadd"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Añadir script</button>
@@ -136,7 +142,12 @@
 
 <button id="selbar" class="btn solid" hidden><i data-i="hl"></i>Resaltar selección</button>
 <div id="ctx" role="menu" aria-label="Acciones de la página" hidden></div>
-<div id="herr" role="menu" aria-label="Herramientas del documento" hidden></div>
+<div id="herr" aria-label="Herramientas del documento" hidden>
+  <div class="hsearch"><i data-i="search"></i><input type="text" id="hq" role="combobox" aria-expanded="true" aria-controls="hlist" aria-autocomplete="list" aria-label="Buscar una herramienta o acción" placeholder="Buscar una herramienta o acción…" autocomplete="off" spellcheck="false"></div>
+  <div id="hlist" role="listbox" aria-label="Herramientas"></div>
+  <p id="hvacio" hidden>Nada coincide. Prueba con otra palabra, por ejemplo «firma» o «página».</p>
+</div>
+<div id="printarea" aria-hidden="true"></div>
 <div id="toast" role="status"><span id="tmsg"></span><button id="tact"></button></div>
 
 <dialog id="dset">
@@ -147,7 +158,8 @@
   <div class="row"><div>Tamaño del texto añadido<small>En puntos</small></div><input type="number" id="s-size" min="6" max="72"></div>
   <div class="row"><div>Buscar actualizaciones al abrir<small>Avisa si hay una versión nueva</small></div><input type="checkbox" id="s-auto"></div>
   <div class="row"><div>Repositorio de actualizaciones<small>usuario/repositorio en GitHub</small></div><input type="text" id="s-repo" spellcheck="false"></div>
-  <footer><span id="ver"></span><button class="btn solid" id="sclose">Listo</button></footer>
+  <div class="row"><div>Versión<small id="ver"></small><small id="supds" role="status" aria-live="polite"></small></div><button class="btn" id="supd" type="button"><i data-i="refresh"></i>Buscar actualizaciones</button></div>
+  <footer><span></span><button class="btn solid" id="sclose">Listo</button></footer>
 </dialog>
 
 <dialog id="dtool" aria-labelledby="ttit">
@@ -156,6 +168,19 @@
     <div id="tbody"></div>
     <p id="terr" role="alert"></p>
     <footer><button type="button" class="btn" id="tcancel">Cancelar</button><button type="submit" class="btn solid" id="tok"></button></footer>
+  </form>
+</dialog>
+
+<dialog id="dclave" aria-labelledby="cltit">
+  <form id="clform" method="dialog">
+    <h2 id="cltit">Este PDF tiene contraseña</h2>
+    <div class="clbody">
+      <p id="clinfo"></p>
+      <label class="fld"><span>Contraseña</span>
+        <span class="pw"><input type="password" id="clpw" autocomplete="off" spellcheck="false" aria-describedby="clerr"><button type="button" class="btn ic" id="clver" aria-pressed="false" aria-label="Mostrar la contraseña" title="Mostrar la contraseña"><i data-i="eye"></i></button></span></label>
+      <p id="clerr" role="alert"></p>
+    </div>
+    <footer><button type="button" class="btn" id="clno">Cancelar</button><button type="submit" class="btn solid" id="clok">Abrir</button></footer>
   </form>
 </dialog>
 
@@ -188,7 +213,6 @@
 </dialog>
 
 <script src="lib/pdf.min.js"></script>
-<script src="lib/pdf-lib.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const path = require('path');
@@ -198,6 +198,25 @@ ipcMain.handle('save-images', async (_e, files) => {   // como save-many, pero s
     fs.writeFileSync(path.join(r.filePaths[0], nombre), Buffer.from(f.data)); n++;
   }
   return n;
+});
+
+// --- enlaces externos: solo http, https y mailto; la confirmación con la URL la pide el renderer antes de llamar ---
+ipcMain.handle('open-external', async (_e, url) => {
+  let u; try { u = new URL(String(url)); } catch { return { error: 'La dirección del enlace no es válida.' }; }
+  if (!['http:', 'https:', 'mailto:'].includes(u.protocol)) return { error: 'Solo se abren enlaces web (http, https) y de correo (mailto).' };
+  try { await shell.openExternal(u.href); return { ok: true }; } catch { return { error: 'No se pudo abrir el enlace.' }; }
+});
+
+// --- imprimir: el renderer deja las páginas ya rasterizadas en un contenedor solo de impresión y llama aquí ---
+// MIPDF_TEST_PRINT_TO=ruta.pdf (solo pruebas): escribe un PDF con printToPDF en vez de abrir el diálogo del sistema.
+ipcMain.handle('print', async () => {
+  if (!win || win.isDestroyed()) return { error: 'No hay ventana para imprimir.' };
+  const wc = win.webContents, aPdf = process.env.MIPDF_TEST_PRINT_TO;
+  if (aPdf) {
+    try { fs.writeFileSync(aPdf, await wc.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { marginType: 'none' } })); return { ok: true }; }
+    catch (e) { return { error: String(e.message || e) }; }
+  }
+  return new Promise(res => wc.print({ silent: false, printBackground: true }, (ok, why) => res(ok || why === 'cancelled' || why === 'Print job canceled' ? { ok, cancelado: !ok } : { error: 'No se pudo imprimir: ' + why })));
 });
 
 // --- cambios sin guardar ---

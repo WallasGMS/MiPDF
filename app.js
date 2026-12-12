@@ -1,7 +1,23 @@
 'use strict';
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
-const {PDFDocument, StandardFonts, degrees, rgb} = PDFLib;
 const $ = id => document.getElementById(id);
+
+// pdf-lib (y fontkit) pesan casi 1,3 MB: se cargan la primera vez que algo los necesita, no al arrancar.
+// Abrir, leer, buscar, imprimir o seguir enlaces no los usan; todo lo que edita pasa por leerPdf() o cargarPL().
+let PDFDocument, StandardFonts, degrees, rgb, BlendMode, LineCapStyle, PDFRef, PDFString, PDFName, PDFDict, PDFArray, PDFHexString, PDFRawStream, decodePDFRawStream;
+let PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFStream;
+const cargarScript = src => new Promise((ok, no) => {
+  const s = document.createElement('script'); s.src = src; s.onload = ok;
+  s.onerror = () => { s.remove(); no(new Error('No se pudo cargar ' + src + '. Reinstala Mi PDF si el problema sigue.')); };
+  document.head.appendChild(s);
+});
+let plP = null;
+function cargarPL() {
+  return plP ||= cargarScript('lib/pdf-lib.min.js').then(() => {
+    ({PDFDocument, StandardFonts, degrees, rgb, BlendMode, LineCapStyle, PDFRef, PDFString, PDFName, PDFDict, PDFArray, PDFHexString, PDFRawStream, decodePDFRawStream,
+      PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFStream} = PDFLib);
+  }).catch(e => { plP = null; throw e; });
+}
 
 // ---------- iconos ----------
 const ICONS = {
@@ -59,7 +75,15 @@ const ICONS = {
   fradio:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>',
   fdrop:'<rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="m14 11.5 2.5 2.5 2.5-2.5"/>',
   flist:'<rect x="4" y="3" width="16" height="18" rx="1.5"/><rect x="6.5" y="5.5" width="11" height="4" fill="currentColor"/><path d="M7 13.5h10M7 17.5h6"/>',
-  imgplus:'<path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="m3 17 5-5 4 4M17 3v6M14 6h6"/>'
+  imgplus:'<path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="m3 17 5-5 4 4M17 3v6M14 6h6"/>',
+  printer:'<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  bookmark:'<path d="M6 3h12v18l-6-4-6 4z"/>',
+  lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  unlock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+  chev:'<path d="m9 6 6 6-6 6"/>',
+  crop:'<path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/>',
+  expand:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'
 };
 const icono = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 document.querySelectorAll('i[data-i]').forEach(el => { el.outerHTML = icono(el.dataset.i); });
@@ -100,13 +124,15 @@ api.version().then(v => $('ver').textContent = 'Mi PDF ' + v);
 
 // ---------- estado ----------
 let bytes, savedBytes, pdf, name = 'documento.pdf', scale = cfg.zoom / 100, tool = null, scripts = [], sucio = false, jsBytes = null;
-let sel = new Set(), last = -1, undo = [], curPage = 0, seq = 0;
+let sel = new Set(), last = -1, undo = [], undoMem = 0, curPage = 0, seq = 0, jsListo = false;
 let pend = [], caja = null, colocar = null, busy = false, gestoAct = null;   // trazos sin aplicar, caja de firma/imagen, recurso a colocar, edición en curso, gesto en curso
 let red = [], formN = 0;                              // zonas marcadas en "Ocultar" (sin aplicar), campos rellenables del PDF
 // formularios: valores escritos sin aplicar (fv) y su pila de deshacer, valores iniciales del PDF (fini), widgets del documento (fcampos), controles vivos (fctl)
 let fv = new Map(), fvPila = [], fini = new Map(), fcampos = new Map(), fctl = new Map(), fSel = null, fSelPend = null, fFocoPend = false, fTipo = 'texto', fpend = null;
 let fbtn = new Map(), fbsel = new Map(), fgrp = new Map(), fextra = new Map(), fdup = new Set();   // casillas y radios leídos con pdf-lib: estado de cada widget, estado elegido de cada campo, widgets por campo
 let formAviso = '';
+// protección: soloLectura = texto del aviso si el PDF está cifrado y no se pudo descifrar (nada de editar ni guardar: pdf-lib lo dañaría); claveLect = contraseña con la que pdf.js lo abre
+let soloLectura = '', claveLect;
 let modoCanvas = false, formJS = false, formXfa = false, avisadoForm = false;
 const hayValores = () => { for (const [n, v] of fv) if (!mismoValor(v, fini.get(n))) return true; return false; };   // solo cuenta lo que de verdad difiere del PDF
 const cambios = () => !!bytes && (bytes !== savedBytes || sucio || pend.length > 0 || !!caja || red.length > 0 || hayValores() || !!fpend);   // mismo objeto que se guardó = sin cambios (también al deshacer)
@@ -145,6 +171,7 @@ function salirDeHerramienta() {
   if (caja || tool === 'formulario') aplicarTodo(); else { liberar(); aplicarPend(); }       // la firma/imagen ya colocada se aplica, no se tira
 }
 function setTool(t) {
+  if (t && soloLectura) { toast(soloLectura); return; }
   const nuevo = t && t !== tool ? t : null, ant = tool;
   if (nuevo !== tool) salirDeHerramienta();
   tool = nuevo;
@@ -159,29 +186,62 @@ function setTool(t) {
 }
 
 // ---------- render (perezoso: solo lo visible) ----------
-const io = new IntersectionObserver(es => es.forEach(e => {
-  const c = e.target; if (!e.isIntersecting || c._done) return;
-  c._done = 1; io.unobserve(c);
-  c._doc.getPage(c._n).then(async p => {
-    await p.render({canvasContext: c.getContext('2d'), viewport: p.getViewport({scale: c._k * devicePixelRatio}), annotationMode: c._txt && modoCanvas ? pdfjsLib.AnnotationMode.ENABLE_FORMS : pdfjsLib.AnnotationMode.ENABLE}).promise;
-    if (c._txt) { await capaTexto(c, p); await capaNotas(c, p); }
-  }).catch(() => {});                               // el documento pudo cambiar mientras tanto
-}), {rootMargin: '400px'});
+// Cada página es un lienzo vacío con el tamaño (provisional: el de la página 1) que se dibuja al acercarse a la pantalla y se VACÍA al alejarse
+// (c.width = 0 suelta su memoria): un PDF de cientos de páginas no acumula lienzos. Los tamaños reales se corrigen al dibujar y en segundo plano.
+const mkIO = (root, ver, lib) => ({
+  ver: new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) dibujarPagina(e.target); }), {root, rootMargin: ver}),
+  lib: new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) liberarPagina(e.target); }), {root, rootMargin: lib})
+});
+const ioP = mkIO($('viewer'), '700px 0px', '3500px 0px'), ioT = mkIO($('thumbs'), '300px 0px', '1500px 0px');
+const desconectarIO = () => { for (const o of [ioP, ioT]) { o.ver.disconnect(); o.lib.disconnect(); } };
+let dibId = 0;
 
-function lienzo(doc, p, n, k, texto) {
-  const vp = p.getViewport({scale: k}), c = document.createElement('canvas');
-  c.width = vp.width * devicePixelRatio; c.height = vp.height * devicePixelRatio;
-  c.style.width = vp.width + 'px'; c.style.height = vp.height + 'px';
-  Object.assign(c, {_doc: doc, _n: n, _k: k, _txt: texto});
-  io.observe(c); return c;
+function lienzo(doc, vp1, n, k, texto) {
+  const c = document.createElement('canvas');
+  c.style.width = vp1.width * k + 'px'; c.style.height = vp1.height * k + 'px';
+  Object.assign(c, {_doc: doc, _n: n, _k: k, _txt: texto, _done: 0});
+  const io = texto ? ioP : ioT; io.ver.observe(c); io.lib.observe(c);
+  return c;
 }
+function ajustarTam(c, p) {                           // tamaño real de la página (el provisional era el de la primera)
+  const vp = p.getViewport({scale: 1}), w = vp.width * c._k, h = vp.height * c._k;
+  if (Math.abs(parseFloat(c.style.width) - w) < .5 && Math.abs(parseFloat(c.style.height) - h) < .5) return vp;
+  c.style.width = w + 'px'; c.style.height = h + 'px';
+  const pg = c._txt && c.parentNode;
+  if (pg) { pg._vp1 = vp; const sv = pg._ov && pg._ov.querySelector('svg.pv'); if (sv) { sv.setAttribute('width', w); sv.setAttribute('height', h); } }
+  return vp;
+}
+async function dibujarPagina(c) {
+  if (c._done || !c.isConnected) return;
+  const tok = c._done = ++dibId, vivo = () => c._done === tok;
+  try {
+    const p = await c._doc.getPage(c._n); if (!vivo()) return;
+    ajustarTam(c, p);
+    const vp = p.getViewport({scale: c._k * devicePixelRatio});
+    c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const rt = c._rt = p.render({canvasContext: c.getContext('2d'), viewport: vp, annotationMode: c._txt && modoCanvas ? pdfjsLib.AnnotationMode.ENABLE_FORMS : pdfjsLib.AnnotationMode.ENABLE});
+    await rt.promise; if (c._rt === rt) c._rt = null;
+    if (c._txt && vivo()) { await capaTexto(c, p, vivo); if (vivo()) await capaNotas(c, p, vivo); if (vivo()) await capaEnlaces(c, p, vivo); }
+    p.cleanup();
+  } catch (e) { if (vivo() && !(e && e.name === 'RenderingCancelledException')) c._done = 0; }     // el documento pudo cambiar mientras tanto
+}
+function liberarPagina(c) {
+  if (!c._done) return;
+  c._done = 0;
+  try { c._rt && c._rt.cancel(); } catch {}
+  c._rt = null; c.width = 0; c.height = 0;           // suelta la memoria del lienzo
+  const pg = c._txt && c.parentNode;
+  if (pg) pg.querySelectorAll(':scope > .textLayer, :scope > .nl, :scope > .lkl').forEach(e => e.remove());
+}
+function redibujar(c) { liberarPagina(c); const io = c._txt ? ioP : ioT; io.ver.unobserve(c); io.ver.observe(c); }   // al observar de nuevo, si está a la vista se dibuja
 
-async function capaTexto(c, p) {                     // texto invisible encima del lienzo: permite seleccionar y copiar
+async function capaTexto(c, p, vivo) {                // texto invisible encima del lienzo: permite seleccionar y copiar
   const pg = c.parentNode; if (!pg) return;
+  const tc = await p.getTextContent(); if (!vivo()) return;
   const div = document.createElement('div'); div.className = 'textLayer';
   div.style.setProperty('--scale-factor', c._k);
   pg.appendChild(div);
-  await pdfjsLib.renderTextLayer({textContentSource: await p.getTextContent(), container: div, viewport: p.getViewport({scale: c._k}), textDivs: []}).promise;
+  await pdfjsLib.renderTextLayer({textContentSource: tc, container: div, viewport: p.getViewport({scale: c._k}), textDivs: []}).promise;
 }
 
 // posición de lectura (página + fracción) para no perder el sitio al volver a dibujar
@@ -199,45 +259,73 @@ function restaurar(a) {
   if (pg) v.scrollTop = pg.offsetTop + a.f * pg.offsetHeight - LECTURA;
 }
 
+const abrirPdfjs = b => pdfjsLib.getDocument({data: b.slice(), password: claveLect, isEvalSupported: false}).promise;
 let anclaPend = null;                                  // 'inicio' hasta que termine de dibujarse un documento recién abierto
 async function cargar(b, o = {}) {
   // Un documento nuevo fija su estado AQUÍ, antes del primer await: así ninguna recarga (zoom, edición)
   // que lo releve a medias puede dejarlo "modificado" ni conservar el deshacer del documento anterior.
   const antes = {bytes, name, savedBytes, undo, sel, last, sucio};
   bytes = b; if (o.nombre) name = o.nombre;
-  if (o.nuevo) { undo = []; sel = new Set(); last = -1; savedBytes = b; sucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
+  if (o.nuevo) { undo = []; undoMem = 0; sel = new Set(); last = -1; savedBytes = b; sucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
   const ancla = anclaPend || o.ancla || anclaActual(), my = ++seq;
   let doc;
-  try { doc = await pdfjsLib.getDocument({data: b.slice(), isEvalSupported: false}).promise; }
+  try { doc = await abrirPdfjs(b); }
   catch (e) {                                          // no se pudo abrir: volver al documento anterior tal cual
     if (bytes === b) { ({bytes, name, savedBytes, undo, sel, last, sucio} = antes); if (o.nuevo) anclaPend = null; }
     throw e;
   }
   if (my !== seq) { doc.destroy(); return; }
-  const fi = await formInfo(doc);
+  const fi = soloLectura ? {n: 0, js: false} : await formInfo(doc);
   if (my !== seq) { doc.destroy(); return; }
   formN = fi.n; formJS = fi.js; modoCanvas = modoForms();
   const prev = pdf; pdf = doc; prev && prev.destroy().catch(() => {});
   sel = new Set([...sel].filter(i => i < doc.numPages));
-  $('viewer').innerHTML = ''; $('thumbs').innerHTML = '';
+  let vp1; try { vp1 = (await doc.getPage(1)).getViewport({scale: 1}); } catch { vp1 = {width: 612, height: 792, rotation: 0}; }   // tamaño provisional de todas las páginas
+  if (my !== seq) return;
+  desconectarIO(); $('viewer').replaceChildren(); $('thumbs').replaceChildren(); descartarMarcadores();
+  const frag = document.createDocumentFragment(), ft = document.createDocumentFragment();
   for (let n = 1; n <= doc.numPages; n++) {
-    const p = await doc.getPage(n), i = n - 1;
-    if (my !== seq) return;
-    const pg = document.createElement('div'); pg.className = 'page'; pg.id = 'p' + i;
-    const c = lienzo(doc, p, n, scale, true); pg.appendChild(c);
-    const ov = pg._ov = crearOv(c, scale), ctx = {pg, c, p, i, ov}; pg.appendChild(ov);
+    const i = n - 1, pg = document.createElement('div'); pg.className = 'page'; pg.id = 'p' + i; pg._vp1 = vp1;
+    const c = lienzo(doc, vp1, n, scale, true); pg.appendChild(c);
+    const ov = pg._ov = crearOv(c, scale), ctx = {pg, c, i, ov}; pg.appendChild(ov);
     ov.onpointerdown = e => { if (tool && !e.button && !busy && TOOLS[tool].down) TOOLS[tool].down(ctx, e); };
     ov.onclick = e => { if (tool && !busy && TOOLS[tool].click) TOOLS[tool].click(ctx, e); };
-    $('viewer').appendChild(pg);
-    $('thumbs').appendChild(miniatura(doc, p, n, i));
+    frag.appendChild(pg); ft.appendChild(miniatura(doc, vp1, n, i));
   }
+  $('viewer').appendChild(frag); $('thumbs').appendChild(ft);
   restaurar(ancla); anclaPend = null;
   pintarPend(); pintarRed(); pintarCaja();
   await cargarWidgets(doc, my); if (my !== seq) return;
   document.body.classList.add('loaded');
-  titulo(); pintarSel(); actualizarPagina();
+  titulo(); pintarSel(); actualizarPagina(); pintarAviso();
   if (!$('find').hidden) buscar(false);
-  if (jsBytes !== b) { jsBytes = b; revisarForm(); await cargarJS(); }
+  if (jsBytes !== b) { jsBytes = b; sucio = false; scripts = null; if ($('jsp').classList.contains('open')) cargarJS(); if (formN) revisarForm(); }
+  corregirTamanos(doc, my); pintarMarcadores(doc);     // en segundo plano
+}
+async function corregirTamanos(doc, my) {             // lee el tamaño real de cada página sin bloquear la interfaz; el navegador mantiene lo que se está leyendo
+  const pgs = $('viewer').children, ths = $('thumbs').children;
+  for (let n = 2; n <= doc.numPages; n++) {
+    if (n % 16 === 0) await new Promise(r => setTimeout(r, 16));
+    if (my !== seq) return;
+    let p; try { p = await doc.getPage(n); } catch { return; }
+    if (my !== seq) return;
+    const pg = pgs[n - 1], vp = p.getViewport({scale: 1}); if (!pg) return;
+    if (Math.abs(pg._vp1.width - vp.width) < .01 && Math.abs(pg._vp1.height - vp.height) < .01 && pg._vp1.rotation === vp.rotation) continue;
+    const c = pg.querySelector('canvas'); ajustarTam(c, p); pg._vp1 = vp;
+    const t = ths[n - 1] && ths[n - 1].querySelector('canvas'); if (t) { t.style.width = vp.width * t._k + 'px'; t.style.height = vp.height * t._k + 'px'; }
+  }
+}
+// zoom: las páginas ya están en memoria, solo cambian de tamaño y se vuelven a dibujar las visibles (sin releer el PDF ni rehacer las miniaturas)
+function reescalar(ancla) {
+  cerrarPop();
+  for (const pg of $('viewer').children) {
+    const c = pg.querySelector('canvas'), vp = pg._vp1; liberarPagina(c); c._k = scale;
+    c.style.width = vp.width * scale + 'px'; c.style.height = vp.height * scale + 'px';
+    const sv = pg._ov.querySelector('svg.pv'); pg._ov._k = scale; sv.setAttribute('width', vp.width * scale); sv.setAttribute('height', vp.height * scale);
+    ioP.ver.unobserve(c); ioP.ver.observe(c);
+  }
+  restaurar(ancla);
+  pintarPend(); pintarRed(); pintarCaja(); repintarForm(); pintarResaltes(); actualizarPagina();
 }
 
 function pintarSel() {
@@ -245,8 +333,10 @@ function pintarSel() {
   const n = sel.size, total = pdf ? pdf.numPages : 0;
   $('selinfo').textContent = n ? `${n} de ${total} elegidas` : `${total} páginas`;
   $('ball').textContent = n === total && n ? 'Ninguna' : 'Todas';
-  for (const id of ['brot', 'bdel', 'bext']) $(id).disabled = !n;
-  $('bundo').disabled = !undo.length && !pend.length && !red.length && !fvPila.length;
+  const ro = !!soloLectura;
+  for (const id of ['brot', 'bdel', 'bext']) $(id).disabled = !n || ro;
+  $('bsplit').disabled = $('bmerge').disabled = ro;
+  $('bundo').disabled = ro || (!undo.length && !pend.length && !red.length && !fvPila.length);
   $('hint').textContent = caja ? 'Arrastra para mover, las esquinas cambian el tamaño. Intro aplica, Esc cancela' : tool === 'firmar' && colocar ? 'Haz clic en la página donde va la firma' : tool === 'imagen' && colocar ? 'Haz clic en la página donde va la imagen' : tool ? TOOLS[tool].hint : n ? '' : 'Elige páginas en la columna de la izquierda (Ctrl o Mayús para varias)';
   pintarOpts();
 }
@@ -262,10 +352,10 @@ $('ball').onclick = () => { if (!pdf) return; sel = sel.size === pdf.numPages ? 
 
 // ---------- miniaturas: arrastrar para ordenar, menú, teclado ----------
 let arrastre = null;                                  // índices que se están moviendo
-function miniatura(doc, p, n, i) {
+function miniatura(doc, vp1, n, i) {
   const t = document.createElement('button'); t.className = 'thumb'; t.dataset.i = i; t.draggable = true;
   t.setAttribute('aria-label', 'Página ' + n);
-  t.append(lienzo(doc, p, n, .2), Object.assign(document.createElement('i'), {textContent: n}));
+  t.append(lienzo(doc, vp1, n, .2, false), Object.assign(document.createElement('i'), {textContent: n}));
   t.onclick = e => elegir(i, e);
   t.ondragstart = e => {
     arrastre = sel.has(i) && sel.size > 1 ? orden() : [i];
@@ -376,6 +466,7 @@ addEventListener('resize', () => { cerrarMenu(false); if (!$('opts').hidden) pin
 // Si falla, editar.err dice por qué (los diálogos lo muestran: un toast quedaría tapado por el diálogo).
 async function editar(fn, ok, o = {}) {
   editar.err = '';
+  if (soloLectura) { editar.err = soloLectura; toast(soloLectura); return false; }   // cifrado y sin descifrar: pdf-lib lo guardaría dañado
   if (red.length && !o.redaccion && !o.sinPend) {       // las zonas de "Ocultar" van por página: otro cambio las descolocaría
     editar.err = 'Tienes zonas marcadas en «Ocultar». Aplica la redacción o quita las marcas antes de hacer otros cambios.';
     toast(editar.err); return false;
@@ -383,23 +474,54 @@ async function editar(fn, ok, o = {}) {
   if (!o.sinPend) { if (!await aplicarTodo()) return false; cancelarColocar(); }   // primero lo pendiente (caja y trazos)
   busy = true;
   try {
-    const doc = await PDFDocument.load(bytes);
+    const doc = await leerPdf(bytes);
     const r = await fn(doc);
     const out = r instanceof Uint8Array ? r : await doc.save({updateFieldAppearances: false});   // pdf-lib redibujaría TODOS los campos (con Helvetica): cada acción redibuja solo el suyo
-    undo.push(bytes); if (undo.length > 20) undo.shift();
-    await cargar(out);
+    guardarUndo(bytes);
+    if (o.ligera && !formN && tool !== 'formulario' && await recargaLigera(out, o.ligera)) { /* solo se redibujan las páginas tocadas */ }
+    else await cargar(out);
     toast(ok, 'Deshacer', deshacer);
     return true;
   } catch (e) { editar.err = e.message; toast(e.completo ? e.message : 'No se pudo: ' + e.message); return false; }
   finally { busy = false; }
 }
+// Deshacer guarda copias completas del PDF: el tope es por memoria (no por número), así un PDF pequeño admite muchos pasos y uno enorme no llena la RAM.
+const UNDO_MAX = 300 * 1048576;
+function guardarUndo(b) {
+  undo.push(b); undoMem += b.length;
+  while (undo.length > 1 && (undoMem > UNDO_MAX || undo.length > 500)) undoMem -= undo.shift().length;
+}
+// Tras una edición que solo toca algunas páginas (trazo, texto, nota, firma): no se rehace el visor, solo esas páginas. false = hay que cargar todo.
+async function recargaLigera(out, pags) {
+  let doc;
+  try { doc = await pdfjsLib.getDocument({data: out.slice(), password: claveLect, isEvalSupported: false}).promise; } catch { return false; }
+  if (!pdf || doc.numPages !== pdf.numPages) { doc.destroy(); return false; }
+  const prev = pdf, cs = [...document.querySelectorAll('#viewer canvas, #thumbs canvas')];
+  pdf = doc; bytes = out; seq++;
+  for (const c of cs) c._doc = doc;
+  for (const i of pags) for (const c of [$('p' + i)?.querySelector('canvas'), document.querySelector(`.thumb[data-i="${i}"] canvas`)]) c && redibujar(c);
+  prev.destroy().catch(() => {});
+  jsBytes = out; tc = {doc: null, p: []};
+  titulo(); pintarSel();
+  if (!$('find').hidden) buscar(false);
+  return true;
+}
 function deshacer() {
   if (red.length) { red.pop(); pintarRed(); pintarSel(); titulo(); return toast('Última zona quitada'); }
   if (pend.length) { pend.pop(); pintarPend(); pintarSel(); return toast('Último trazo quitado'); }
   if (fvPila.length && deshacerValor()) return;
-  const b = undo.pop(); if (b) cargar(b).then(() => toast('Cambio deshecho'));
+  const b = undo.pop(); if (b) { undoMem -= b.length; cargar(b).then(() => toast('Cambio deshecho')); }
 }
 
+const MSG_CIF = 'Este PDF tiene contraseña o restricciones y no se puede cambiar sin quitárselas. Ábrelo de nuevo e introduce la contraseña si te la pide.';
+async function leerPdf(b, o) {                        // carga con pdf-lib; un PDF cifrado nunca se abre «a la fuerza» (ignoreEncryption lo guardaría dañado)
+  if (soloLectura && b === bytes) throw aviso(soloLectura);
+  await cargarPL();
+  try { return await PDFDocument.load(b, o); }
+  catch (e) { throw /encrypt/i.test(e.message) ? aviso(MSG_CIF) : e; }
+}
+async function crearPdf() { await cargarPL(); return PDFDocument.create(); }
+const hacer = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.userMsg || e.completo ? e.message : 'No se pudo: ' + e.message); } };   // para los botones que no pasan por editar()
 const orden = () => [...sel].sort((a, b) => a - b);
 function rotar() { return editar(d => orden().forEach(i => { const p = d.getPage(i); p.setRotation(degrees((p.getRotation().angle + 90) % 360)); }), 'Páginas rotadas'); }
 function borrar() {
@@ -411,7 +533,7 @@ function duplicar() {
   const idx = orden(), n = idx.length;
   sel = new Set(idx.map((i, k) => i + k + 1));        // quedan elegidas las copias
   return editar(async d => {
-    const src = await PDFDocument.load(bytes);
+    const src = await leerPdf(bytes);
     for (const i of [...idx].reverse()) { const [c] = await d.copyPages(src, [i]); d.insertPage(i + 1, c); }
   }, n === 1 ? 'Página duplicada' : `${n} páginas duplicadas`);
 }
@@ -421,27 +543,28 @@ function blanco(i) {                                  // mismo tamaño y giro qu
 }
 
 async function subdoc(doc, idx) {
-  const n = await PDFDocument.create();
+  const n = await crearPdf();
   (await n.copyPages(doc, idx)).forEach(p => n.addPage(p));
   return n.save();
 }
 const base = () => name.replace(/\.pdf$/i, '');
 async function extraer() {
-  const f = await api.save(await subdoc(await PDFDocument.load(bytes), orden()), base() + '_extracto.pdf');
+  const f = await api.save(await subdoc(await leerPdf(bytes), orden()), base() + '_extracto.pdf');
   if (f) toast('Guardado ' + f);
 }
-$('brot').onclick = rotar; $('bdel').onclick = borrar; $('bext').onclick = extraer;
-$('bsplit').onclick = async () => {
-  const doc = await PDFDocument.load(bytes), idx = sel.size ? orden() : [...Array(doc.getPageCount()).keys()], files = [];
+$('brot').onclick = rotar; $('bdel').onclick = borrar; $('bext').onclick = hacer(extraer);
+$('bsplit').onclick = hacer(async () => {
+  const doc = await leerPdf(bytes), idx = sel.size ? orden() : [...Array(doc.getPageCount()).keys()], files = [];
   for (const i of idx) files.push({name: `${base()}_p${i + 1}.pdf`, data: await subdoc(doc, [i])});
   const n = await api.saveMany(files);
   if (n) toast(`${n} PDF guardados en la carpeta`);
-};
-$('bmerge').onclick = async () => {
+});
+$('bmerge').onclick = hacer(async () => {
+  if (soloLectura) return toast(soloLectura);
   const f = await api.open(); if (!f) return;
-  const otro = await PDFDocument.load(f.data);
+  const otro = await leerPdf(f.data);
   editar(async d => (await d.copyPages(otro, otro.getPageIndices())).forEach(p => d.addPage(p)), `Se añadieron ${otro.getPageCount()} páginas de ${f.name}`);
-};
+});
 $('bundo').onclick = deshacer;
 
 // ---------- guardar ----------
@@ -471,7 +594,6 @@ async function confirmarCambios() {                   // true si se puede seguir
 api.onSaveAndClose(async () => { if (await guardar(false)) api.closeNow(); });
 
 // ---------- anotar ----------
-const {BlendMode, LineCapStyle, PDFRef, PDFString} = PDFLib;
 const NS = 'http://www.w3.org/2000/svg';
 const svgEl = (n, at) => { const e = document.createElementNS(NS, n); for (const k in at) e.setAttribute(k, at[k]); return e; };
 const rgbHex = h => { const v = /^#[0-9a-f]{6}$/i.test(h) ? h : '#000000'; return rgb(...[1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16) / 255)); };
@@ -545,7 +667,7 @@ async function aplicarItems(items, msg, o) {          // items = [{i, ...forma}]
       vps[it.i] ||= (await pdf.getPage(it.i + 1)).getViewport({scale: 1});
       pintarEnPdf(d.getPage(it.i), vps[it.i], it);
     }
-  }, msg, o);
+  }, msg, {ligera: [...new Set(items.map(it => it.i))], ...o});
 }
 
 // resaltar y formas: arrastrar un rectángulo/línea
@@ -679,7 +801,7 @@ $('bsel').onclick = () => setTool(null);
 for (const [k, v] of Object.entries(TOOLS)) $(v.btn).onclick = () => setTool(k);
 
 // ---------- texto ----------
-function ponerTexto({pg, c, p, i}, e) {
+function ponerTexto({pg, c, i}, e) {
   if (pg.querySelector('.tin')) return;
   const k = c._k, r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, col = A().color;
   const inp = Object.assign(document.createElement('input'), {className: 'tin'});
@@ -690,12 +812,12 @@ function ponerTexto({pg, c, p, i}, e) {
     if (hecho) return; hecho = true;
     const t = inp.value; inp.remove();
     if (!ok || !t.trim()) return;
-    const vp = p.getViewport({scale: 1}), [px, py] = vp.convertToPdfPoint(x / k, y / k);
+    const vp = pg._vp1, [px, py] = vp.convertToPdfPoint(x / k, y / k);
     // rotate = giro de la página: el texto sale derecho en pantalla. ponytail: solo caracteres WinAnsi (Helvetica estándar)
     editar(async d => {
       const font = await d.embedFont(StandardFonts.Helvetica);
       d.getPage(i).drawText(t, {x: px, y: py, size: cfg.size, font, color: rgbHex(col), rotate: degrees(vp.rotation)});
-    }, 'Texto añadido');
+    }, 'Texto añadido', {ligera: [i]});
   };
   inp.onkeydown = ev => { if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') { ev.stopPropagation(); fin(false); } };
   inp.onblur = () => fin(true);
@@ -711,7 +833,7 @@ function popover(pg, x, y, etiqueta) {                // caja flotante pegada a 
   d.style.left = Math.max(0, Math.min(x, pg.offsetWidth - 260)) + 'px'; d.style.top = (y + 26) + 'px';
   pg.appendChild(d); popDe = d; return d;
 }
-function ponerNota({pg, c, p, i}, e) {
+function ponerNota({pg, c, i}, e) {
   if (pg.querySelector('.pop')) { cerrarPop(); return; }
   const k = c._k, r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, col = A().color;
   const pop = popover(pg, x, y, 'Nueva nota');
@@ -729,7 +851,7 @@ function ponerNota({pg, c, p, i}, e) {
       const ref = cx.register(cx.obj({Type: 'Annot', Subtype: 'Text', Rect: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)], Contents: PDFHexString.fromText(t), Name: 'Comment',
         C: [h.red, h.green, h.blue], T: PDFHexString.fromText('Mi PDF'), M: PDFString.fromDate(new Date()), F: 4, Open: false}));
       d.getPage(i).node.addAnnot(ref);
-    }, 'Nota añadida');
+    }, 'Nota añadida', {ligera: [i]});
   };
   no.onclick = cerrarPop; si.onclick = guardarNota;
   ta.onkeydown = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); cerrarPop(); } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); guardarNota(); } };
@@ -770,7 +892,7 @@ function borrarNota(i, id) {
     const pop = dict instanceof PDFDict ? dict.get(N('Popup')) : null;
     if (!quitar(num)) throw new Error('no encuentro esa nota en el PDF');
     if (pop instanceof PDFRef) quitar(pop.objectNumber);
-  }, 'Nota borrada');
+  }, 'Nota borrada', {ligera: [i]});
 }
 
 // ---------- caja movible y redimensionable (firma, sello, imagen) ----------
@@ -802,7 +924,7 @@ function pintarCaja(foco) {
   const pos = () => { const k = pg._ov._k; Object.assign(b.style, {left: caja.x * k + 'px', top: caja.y * k + 'px', width: caja.w * k + 'px', height: caja.h * k + 'px'}); };
   const img = Object.assign(new Image(), {src: colocar.url, alt: '', draggable: false});
   b.appendChild(img);
-  const lim = () => { const k = pg._ov._k, cv = pg.querySelector('canvas'), W = cv.width / devicePixelRatio / k, H = cv.height / devicePixelRatio / k; caja.x = Math.max(0, Math.min(caja.x, W - caja.w)); caja.y = Math.max(0, Math.min(caja.y, H - caja.h)); };
+  const lim = () => { const k = pg._ov._k, cv = pg.querySelector('canvas'), W = parseFloat(cv.style.width) / k, H = parseFloat(cv.style.height) / k; caja.x = Math.max(0, Math.min(caja.x, W - caja.w)); caja.y = Math.max(0, Math.min(caja.y, H - caja.h)); };
   for (const q of ['nw', 'ne', 'sw', 'se']) {
     const a = Object.assign(document.createElement('span'), {className: 'asa ' + q});
     a.onpointerdown = e => {                                  // redimensionar conservando proporción, anclado a la esquina opuesta
@@ -845,7 +967,7 @@ async function aplicarCaja() {                          // true si quedó aplica
   const ok = await editar(async d => {
     const im = R.tipo === 'jpg' ? await d.embedJpg(R.bytes) : await d.embedPng(R.bytes);
     d.getPage(B.i).drawImage(im, {x: ox, y: oy, width: B.w, height: B.h, rotate: degrees(vp.rotation)});
-  }, msg, {sinPend: true});
+  }, msg, {sinPend: true, ligera: [B.i]});
   if (ok) { if (colocar === R) liberar(); if (tool === 'firmar' || tool === 'imagen') setTool(null); }
   else if (tool === 'firmar' || tool === 'imagen') { caja = B; pintarCaja(); }
   return ok;
@@ -979,7 +1101,7 @@ function ponerZoom(s, ancla) {
   scale = s; $('zoomv').textContent = Math.round(scale * 100) + '%';
   if (ancla) zAncla = ancla;
   clearTimeout(zt);
-  zt = setTimeout(() => { const a = zAncla; zAncla = null; bytes && cargar(bytes, {ancla: a}).catch(() => {}); }, 70);
+  zt = setTimeout(() => { const a = zAncla || anclaActual(); zAncla = null; if (pdf) reescalar(a); }, 70);
 }
 async function ajustar(modo) {
   if (!pdf) return;
@@ -1018,6 +1140,188 @@ $('pgin').onkeydown = e => {
 };
 $('pgin').onfocus = () => $('pgin').select();
 $('pgin').onblur = () => { $('pgin').value = curPage + 1; };
+
+// ---------- enlaces del PDF ----------
+// Los <a> se colocan sobre las anotaciones Link de cada página. Los internos saltan a la página/posición; los externos piden confirmación
+// (con la dirección a la vista) y el proceso principal solo deja abrir http, https y mailto.
+async function capaEnlaces(c, p, vivo) {
+  const pg = c.parentNode; if (!pg) return;
+  const lista = (await p.getAnnotations()).filter(a => a.subtype === 'Link' && a.rect && (a.url || a.unsafeUrl || a.dest || a.action));
+  if (!vivo() || !pg.isConnected) return;
+  pg.querySelector('.lkl')?.remove(); if (!lista.length) return;
+  const capa = Object.assign(document.createElement('div'), {className: 'lkl'}), vp = p.getViewport({scale: c._k});
+  for (const a of lista) {
+    const url = a.unsafeUrl || a.url, ext = !!url, web = ext && /^(https?:|mailto:)/i.test(url);
+    if (ext && !web) continue;                          // file:, javascript:… no se ofrecen
+    const [x1, y1, x2, y2] = vp.convertToViewportRectangle(a.rect), el = document.createElement('a');
+    el.className = 'lk'; el.href = '#'; el.style.cssText = `left:${Math.min(x1, x2)}px;top:${Math.min(y1, y2)}px;width:${Math.abs(x2 - x1)}px;height:${Math.abs(y2 - y1)}px`;
+    if (ext) { el.title = url; el.setAttribute('aria-label', 'Enlace a ' + url); el.classList.add('ext'); }
+    else { el.title = 'Ir a otra parte del documento'; el.setAttribute('aria-label', 'Enlace interno: ir a otra parte del documento'); }
+    el.onclick = ev => { ev.preventDefault(); ext ? abrirExterno(url) : irAEnlace(a); };
+    capa.appendChild(el);
+  }
+  pg.appendChild(capa);
+}
+function irAEnlace(a) {
+  const acc = {NextPage: () => irAPagina(curPage + 1), PrevPage: () => irAPagina(curPage - 1), FirstPage: () => irAPagina(0), LastPage: () => irAPagina(1e9)}[a.action];
+  if (acc) return acc();
+  if (a.dest) return irADestino(a.dest);
+  toast('No sé abrir este tipo de enlace.');
+}
+async function irADestino(dest) {                     // nombre de destino o matriz [página, tipo, ...]; salta al sitio exacto
+  try {
+    const d = typeof dest === 'string' ? await pdf.getDestination(dest) : dest;
+    if (!Array.isArray(d)) throw 0;
+    const i = d[0] && typeof d[0] === 'object' ? await pdf.getPageIndex(d[0]) : Number.isInteger(d[0]) ? d[0] : -1;
+    const pg = $('p' + i); if (!pg) throw 0;
+    const tipo = d[1] && d[1].name, y = tipo === 'XYZ' ? d[3] : tipo === 'FitH' || tipo === 'FitBH' ? d[2] : tipo === 'FitR' ? d[5] : null;
+    const top = y == null ? 0 : pg._vp1.convertToViewportPoint(0, y)[1] * scale;
+    $('viewer').scrollTop = Math.max(0, pg.offsetTop + top - LECTURA);
+    actualizarPagina();
+  } catch { toast('Ese enlace apunta a un sitio que no está en este documento.'); }
+}
+function abrirExterno(url) {
+  dialogo({titulo: 'Abrir enlace', verbo: 'Abrir en el navegador', ancho: 460, cuerpo: box => {
+    const d = campos(box, '<p>Este PDF quiere abrir esta dirección:</p><p class="url"></p><p class="note">Ábrela solo si confías en quien te mandó el documento.</p>');
+    d.querySelector('.url').textContent = url;
+  }, ok: async () => { const r = await api.openExternal(url); return r && r.error ? r.error : undefined; }});
+}
+
+// ---------- marcadores (índice del PDF) ----------
+let tabSide = 'pg';
+function selTab(t, foco) {
+  tabSide = t;
+  for (const [id, k] of [['tab-pg', 'pg'], ['tab-mk', 'mk']]) { $(id).setAttribute('aria-selected', k === t); $(id).tabIndex = k === t ? 0 : -1; }
+  $('thumbs').hidden = $('pghead').hidden = t !== 'pg'; $('outline').hidden = t !== 'mk';
+  $('side').classList.toggle('conmk', t === 'mk');
+  if (foco) $(t === 'pg' ? 'tab-pg' : 'tab-mk').focus();
+}
+$('tab-pg').onclick = () => selTab('pg'); $('tab-mk').onclick = () => selTab('mk');
+document.querySelector('.stabs').onkeydown = e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') { e.preventDefault(); selTab(e.key === 'ArrowLeft' || e.key === 'Home' ? 'pg' : 'mk', true); } };
+function descartarMarcadores() { $('outline').replaceChildren(); }
+function vacioMk() {
+  const d = document.createElement('div'); d.className = 'mkvacio';
+  d.append(Object.assign(document.createElement('b'), {textContent: 'Este PDF no tiene marcadores'}), Object.assign(document.createElement('p'), {textContent: 'Los marcadores son un índice que algunos documentos traen para saltar a un capítulo. Para moverte por este, usa las miniaturas de la pestaña Páginas.'}));
+  return d;
+}
+async function pintarMarcadores(doc) {
+  let items = null; try { items = await doc.getOutline(); } catch {}
+  if (doc !== pdf) return;
+  const box = $('outline'); box.replaceChildren();
+  $('tab-mk').classList.toggle('con', !!(items && items.length));
+  if (!items || !items.length) { box.appendChild(vacioMk()); if (tabSide === 'mk') selTab('pg'); return; }
+  const arbol = (its, nivel) => {
+    const ul = document.createElement('ul'); ul.className = 'mk-ul'; if (nivel > 1) ul.setAttribute('role', 'group');
+    its.forEach((it, k) => {
+      const li = document.createElement('li'), hijos = it.items && it.items.length, abierto = nivel === 1 ? true : (it.count == null || it.count >= 0) && nivel < 3;
+      li.setAttribute('role', 'treeitem'); li.tabIndex = -1; li._it = it;
+      li.setAttribute('aria-level', nivel); li.setAttribute('aria-setsize', its.length); li.setAttribute('aria-posinset', k + 1);
+      const fila = document.createElement('div'); fila.className = 'mk-row'; fila.style.paddingLeft = 6 + (nivel - 1) * 14 + 'px';
+      const tg = document.createElement('span'); tg.className = 'tg' + (hijos ? '' : ' vac'); tg.setAttribute('aria-hidden', 'true'); if (hijos) tg.innerHTML = icono('chev');
+      const lb = Object.assign(document.createElement('span'), {className: 'lb', textContent: (it.title || '').trim() || '(sin título)'});
+      if (it.bold) lb.style.fontWeight = '700'; if (it.italic) lb.style.fontStyle = 'italic';
+      fila.append(tg, lb); li.appendChild(fila);
+      if (hijos) { li.setAttribute('aria-expanded', abierto); const sub = arbol(it.items, nivel + 1); sub.hidden = !abierto; li.appendChild(sub); }
+      fila.onclick = ev => { li.focus(); if (hijos && ev.target.closest('.tg')) alternarMk(li); else irAMarcador(it); };
+      ul.appendChild(li);
+    });
+    return ul;
+  };
+  const raiz = arbol(items, 1); raiz.setAttribute('role', 'tree'); raiz.setAttribute('aria-label', 'Marcadores del documento'); raiz.firstElementChild.tabIndex = 0;
+  box.appendChild(raiz);
+}
+function alternarMk(li, abrir) {
+  const sub = li.querySelector(':scope > ul'); if (!sub) return;
+  const a = abrir === undefined ? sub.hidden : abrir; sub.hidden = !a; li.setAttribute('aria-expanded', a);
+}
+function irAMarcador(it) {
+  if (it.dest) irADestino(it.dest);
+  else if (it.url && /^(https?:|mailto:)/i.test(it.url)) abrirExterno(it.url);
+  else if (it.action) irAEnlace({action: it.action});
+  else toast('Este marcador no lleva a ningún sitio.');
+}
+$('outline').addEventListener('keydown', e => {
+  const li = e.target.closest && e.target.closest('li[role=treeitem]'); if (!li) return;
+  const vis = [...$('outline').querySelectorAll('li[role=treeitem]')].filter(x => !x.parentElement.closest('ul[hidden]')), k = vis.indexOf(li);
+  const ir = x => { if (!x) return; vis.forEach(v => v.tabIndex = -1); x.tabIndex = 0; x.focus(); };
+  const hijos = !!li.querySelector(':scope > ul');
+  if (e.key === 'ArrowDown') ir(vis[k + 1]);
+  else if (e.key === 'ArrowUp') ir(vis[k - 1]);
+  else if (e.key === 'Home') ir(vis[0]);
+  else if (e.key === 'End') ir(vis[vis.length - 1]);
+  else if (e.key === 'ArrowRight') { if (hijos && li.getAttribute('aria-expanded') === 'false') alternarMk(li, true); else if (hijos) ir(li.querySelector('li[role=treeitem]')); }
+  else if (e.key === 'ArrowLeft') { if (hijos && li.getAttribute('aria-expanded') === 'true') alternarMk(li, false); else ir(li.parentElement.closest('li[role=treeitem]')); }
+  else if (e.key === 'Enter' || e.key === ' ') irAMarcador(li._it);
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
+
+// ---------- imprimir ----------
+// Las páginas se dibujan con pdf.js (con anotaciones y campos tal como están) a 150 o 200 ppp, de una en una, y se guardan como JPEG comprimido
+// (no como lienzos) para no llenar la memoria con PDF largos. Cada tamaño de página tiene su @page; luego el proceso principal imprime.
+function parseRango(t, n) {                           // "1-3, 5" -> [0, 1, 2, 4]; null si no es válido
+  const out = new Set();
+  for (const parte of t.split(/[,;]/).map(x => x.trim()).filter(Boolean)) {
+    const m = /^(\d+)\s*(?:-\s*(\d+))?$/.exec(parte); if (!m) return null;
+    const a = +m[1], b = m[2] ? +m[2] : a; if (a < 1 || b < a || b > n) return null;
+    for (let i = a; i <= b; i++) out.add(i - 1);
+  }
+  return out.size ? [...out].sort((x, y) => x - y) : null;
+}
+function limpiarImpresion() {
+  const pa = $('printarea'); pa.querySelectorAll('img').forEach(im => URL.revokeObjectURL(im.src)); pa.replaceChildren();
+  document.getElementById('printstyle')?.remove();
+}
+async function prepararImpresion(idx, dpi, progreso, abortado) {
+  limpiarImpresion();
+  const pa = $('printarea'), tam = new Map(), cv = document.createElement('canvas');
+  try {
+    for (const [k, i] of idx.entries()) {
+      if (abortado()) throw aviso('Impresión cancelada.');
+      progreso(`Preparando ${k + 1} de ${idx.length}…`);
+      const p = await pdf.getPage(i + 1), b = p.getViewport({scale: 1}), s = Math.min(dpi / 72, 6000 / Math.max(b.width, b.height)), vp = p.getViewport({scale: s});
+      cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+      await p.render({canvasContext: cv.getContext('2d'), viewport: vp, background: '#fff', annotationMode: pdfjsLib.AnnotationMode.ENABLE}).promise;
+      p.cleanup();
+      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', idx.length > 120 ? .85 : .92)); if (!blob) throw new Error('no se pudo preparar la página ' + (i + 1));
+      const clave = `${b.width.toFixed(1)}x${b.height.toFixed(1)}`; if (!tam.has(clave)) tam.set(clave, {n: tam.size, w: b.width, h: b.height});
+      const t = tam.get(clave), d = document.createElement('div'), im = new Image(); d.className = 'pp s' + t.n; im.alt = ''; im.src = URL.createObjectURL(blob); d.appendChild(im); pa.appendChild(d);
+      if (k % 8 === 7) await new Promise(r => setTimeout(r));   // deja respirar a la interfaz
+    }
+    cv.width = cv.height = 0;
+    await Promise.all([...pa.querySelectorAll('img')].slice(0, 3).map(im => im.decode().catch(() => {})));
+    const st = document.createElement('style'); st.id = 'printstyle';
+    st.textContent = '@page{margin:0}' + [...tam.values()].map(t => `@page s${t.n}{size:${t.w}pt ${t.h}pt;margin:0}.pp.s${t.n}{page:s${t.n};width:${t.w}pt;height:${t.h}pt}`).join('');
+    document.head.appendChild(st);
+  } catch (e) { cv.width = cv.height = 0; limpiarImpresion(); throw e; }
+}
+async function imprimir() {
+  if (!pdf) return;
+  if (!await aplicarTodo()) return;                   // trazos, campos y firmas pendientes también salen en el papel
+  const n = pdf.numPages; let abortar = false;
+  dialogo({titulo: 'Imprimir', verbo: 'Imprimir', ancho: 440, cancelar: () => { abortar = true; }, cuerpo: box => {
+    campos(box, `<fieldset class="fs"><legend>Páginas</legend>
+      <label class="rad"><input type="radio" name="pr" value="all" checked>Todas (${n})</label>
+      <label class="rad"><input type="radio" name="pr" value="act">Solo la página ${curPage + 1}</label>
+      <label class="rad"><input type="radio" name="pr" value="rng">Rango <input type="text" id="pr-r" placeholder="1-3, 5" aria-label="Rango de páginas, por ejemplo 1-3, 5" autocomplete="off" spellcheck="false"></label></fieldset>
+      <label class="fld"><span>Calidad</span><select id="pr-q"><option value="150">Normal (150 ppp)</option><option value="200">Alta (200 ppp, tarda más)</option></select></label>
+      <p class="note">Después eliges la impresora y las copias en la ventana del sistema.</p>`);
+    $('pr-r').oninput = () => { document.querySelector('input[name=pr][value=rng]').checked = true; };
+  }, ok: async () => {
+    const m = document.querySelector('input[name=pr]:checked').value;
+    const idx = m === 'all' ? [...Array(n).keys()] : m === 'act' ? [curPage] : parseRango($('pr-r').value, n);
+    if (!idx) return `Escribe páginas entre 1 y ${n}, por ejemplo 1-3, 5.`;
+    abortar = false;
+    try { await prepararImpresion(idx, +$('pr-q').value, t => { $('tok').textContent = t; }, () => abortar); }
+    catch (e) { return e.userMsg === 'Impresión cancelada.' ? false : 'No se pudo preparar la impresión: ' + e.message; }
+    $('tok').textContent = 'Imprimiendo…';
+    const r = await api.print(); limpiarImpresion();
+    if (r && r.error) return r.error;
+    if (r && r.cancelado) return false;
+    toast(idx.length === 1 ? 'Página enviada a imprimir' : `${idx.length} páginas enviadas a imprimir`);
+  }});
+}
+$('bprint').onclick = imprimir;
 
 // ---------- buscar (Ctrl+F) ----------
 const S = {matches: [], cur: -1};
@@ -1113,7 +1417,6 @@ $('fq').onkeydown = e => {
 };
 
 // ---------- JS del PDF ----------
-const {PDFName, PDFDict, PDFArray, PDFHexString, PDFRawStream, decodePDFRawStream} = PDFLib;
 const N = k => PDFName.of(k);
 const txt = o => !o ? '' : o.decodeText ? o.decodeText() : o instanceof PDFRawStream ? new TextDecoder().decode(decodePDFRawStream(o).decode()) : '';
 function codigoAccion(a) {                       // texto del JS si 'a' es una acción JavaScript, si no null
@@ -1167,8 +1470,16 @@ function quitarTodoJS(doc) {                     // además: acciones de página
 }
 
 async function cargarJS() {
-  try { scripts = leerJS(await PDFDocument.load(bytes, {ignoreEncryption: true})); } catch { scripts = []; }
-  sucio = false; pintarJS(); titulo();
+  const b = bytes;
+  try { const d = await leerPdf(b); if (b !== bytes) return; scripts = leerJS(d); } catch { scripts = []; }
+  jsListo = true; sucio = false; pintarJS(); titulo();
+}
+async function abrirJS() {                       // «Ver JavaScript» (menú Herramientas → Avanzado)
+  if (!pdf) return;
+  if (tool === 'formulario') setTool(null);
+  $('jsp').classList.add('open');
+  if (!jsListo) { $('jslist').innerHTML = '<p class="vacio">Leyendo el PDF…</p>'; await cargarJS(); }
+  $('bjsx').focus();
 }
 function marcar() { sucio = true; $('jsapply').disabled = false; titulo(); }
 function pintarJS() {
@@ -1188,10 +1499,7 @@ function pintarJS() {
     c.append(fila, ta); box.appendChild(c);
   });
   $('jsapply').disabled = !sucio;
-  $('bjs').classList.toggle('has', scripts.length > 0);
-  $('bjs').title = scripts.length ? `Este PDF lleva ${scripts.length} script(s)` : 'Este PDF no lleva JavaScript';
 }
-$('bjs').onclick = () => { if (tool === 'formulario') setTool(null); $('jsp').classList.toggle('open'); };
 $('bjsx').onclick = () => $('jsp').classList.remove('open');
 $('jsadd').onclick = () => {
   scripts.push({name: 'script' + (scripts.length + 1), code: '// Se ejecuta al abrir el PDF en Acrobat u otro lector\napp.alert("Hola");'});
@@ -1203,10 +1511,11 @@ $('jsclear').onclick = () => editar(d => quitarTodoJS(d), 'JavaScript quitado de
 // ---------- herramientas de documento (menú Herramientas) ----------
 // Cada acción abre el mismo <dialog> (#dtool) con sus opciones. dialogo({titulo, verbo, cuerpo(box), ok}):
 // ok() devuelve undefined/true = cerrar, un texto = mostrar ese error, {info} = mostrar un aviso, false = seguir abierto sin mensaje.
-const {PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFStream} = PDFLib;
 const DT = $('dtool');
 let dtOk = null, dtBusy = false, prevTok = 0;
-function dialogo({titulo, verbo, cuerpo, ok, peligro, ancho}) {
+let dtAbort = null;                                   // función que interrumpe una acción larga (imprimir); null = no se puede cancelar mientras trabaja
+function dialogo({titulo, verbo, cuerpo, ok, peligro, ancho, cancelar}) {
+  dtAbort = cancelar || null;
   $('ttit').textContent = titulo; $('tok').textContent = verbo; $('tok').classList.toggle('bad', !!peligro);
   DT.style.width = ancho ? ancho + 'px' : '';
   const b = $('tbody'); b.innerHTML = ''; b.className = ''; $('terr').textContent = ''; $('terr').className = '';
@@ -1215,16 +1524,16 @@ function dialogo({titulo, verbo, cuerpo, ok, peligro, ancho}) {
 }
 $('tform').onsubmit = async e => {
   e.preventDefault(); if (dtBusy || !dtOk) return;
-  dtBusy = true; const lbl = $('tok').textContent, er = $('terr'); $('tok').disabled = $('tcancel').disabled = true; er.textContent = ''; er.className = '';
+  dtBusy = true; const lbl = $('tok').textContent, er = $('terr'); $('tok').disabled = true; $('tcancel').disabled = !dtAbort; er.textContent = ''; er.className = '';
   let r; try { r = await dtOk(); } catch (x) { r = 'No se pudo: ' + x.message; }
   dtBusy = false; $('tcancel').disabled = false; $('tok').disabled = false; $('tok').textContent = lbl;
   if (typeof r === 'string') er.textContent = r; else if (r && r.info) { er.textContent = r.info; er.className = 'info'; } else if (r !== false) DT.close();
 };
-$('tcancel').onclick = () => DT.close();
-DT.addEventListener('cancel', e => { if (dtBusy) e.preventDefault(); });
+$('tcancel').onclick = () => { if (dtBusy) dtAbort && dtAbort(); else DT.close(); };
+DT.addEventListener('cancel', e => { if (dtBusy) { e.preventDefault(); dtAbort && dtAbort(); } });
 DT.addEventListener('close', () => { if (DT.open) return; dtOk = null; prevTok++; $('tbody').innerHTML = ''; });   // si ya se abrió otro diálogo, este aviso es del anterior
 
-const aviso = m => Object.assign(new Error(m), {userMsg: m});
+const aviso = m => Object.assign(new Error(m), {userMsg: m, completo: true});
 const num = (id, a, b, def) => { const t = $(id).value.trim(), v = t === '' ? NaN : +t; return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : def; };
 const mm = p => p * 25.4 / 72, pt = x => x * 72 / 25.4;
 const fmtBytes = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024).toLocaleString('es') + ' KB' : (n / 1048576).toLocaleString('es', {maximumFractionDigits: 1}) + ' MB';
@@ -1270,12 +1579,12 @@ function previa(box, getIdx, aplicar) {
   const w = document.createElement('div'); w.className = 'tprev';
   const cv = document.createElement('canvas'), cap = document.createElement('small'); cv.width = 440; cv.height = 620; cap.setAttribute('aria-live', 'polite');
   w.append(cv, cap); box.appendChild(w);
-  const srcP = PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true}); srcP.catch(() => {});
+  const srcP = leerPdf(bytes, {updateMetadata: false}); srcP.catch(() => {});
   let t = 0;
   const run = async () => {
     const my = ++prevTok;
     try {
-      const idx = getIdx(), i = idx.length ? idx[0] : curPage, src = await srcP, d = await PDFDocument.create();
+      const idx = getIdx(), i = idx.length ? idx[0] : curPage, src = await srcP, d = await crearPdf();
       const [pg] = await d.copyPages(src, [i]); d.addPage(pg);
       await aplicar(d, [0]);
       const out = await d.save({updateFieldAppearances: false});
@@ -1354,7 +1663,7 @@ function ponerInfo(d, k, v) { const info = d.getInfoDict(); if (v) info.set(N(k)
 async function propiedades() {
   if (!pdf) return;
   let src;
-  try { src = await PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true}); } catch (e) { return toast('No se pudieron leer las propiedades: ' + e.message); }
+  try { src = await leerPdf(bytes, {updateMetadata: false}); } catch (e) { return toast(e.userMsg || 'No se pudieron leer las propiedades: ' + e.message); }
   const g = geom(src.getPage(0)), A = mm(g.W), B = mm(g.H);
   const casi = (a, b) => Math.abs(a - b) < 2, formato = [['A4', 210, 297], ['Carta', 215.9, 279.4], ['A3', 297, 420], ['Oficio', 215.9, 355.6]].find(([, w, h]) => casi(A, w) && casi(B, h) || casi(A, h) && casi(B, w));
   const fecha = x => x ? x.toLocaleString('es', {dateStyle: 'medium', timeStyle: 'short'}) : '—';
@@ -1430,7 +1739,7 @@ async function desdeImagenes(anadir) {
     const o = {tam: $('i-t').value, auto: $('i-a').checked, m: pt(num('i-m', 0, 50, 0))}, n = imgs.length;
     if (anadir) return enDoc(d => armarImagenes(d, imgs, o), n === 1 ? 'Se añadió 1 página' : `Se añadieron ${n} páginas`);
     if (!await confirmarCambios()) return false;
-    const d = await PDFDocument.create(); await armarImagenes(d, imgs, o);
+    const d = await crearPdf(); await armarImagenes(d, imgs, o);
     await nuevo(await d.save(), n === 1 ? imgs[0].name.replace(/\.[^.]+$/, '') + '.pdf' : 'Imágenes.pdf');
     await api.setPath(null); savedBytes = null; titulo();     // documento nuevo sin ruta: Ctrl+S pedirá «Guardar como»
     toast(n === 1 ? 'PDF creado. Guárdalo con Ctrl+S' : `PDF creado con ${n} páginas. Guárdalo con Ctrl+S`);
@@ -1575,7 +1884,7 @@ async function leerForm(doc, my) {                                          // l
   const hayBtn = [...fcampos.values()].some(v => { const t = tipoDe(v.a); return t === 'casilla' || t === 'radio'; }), edit = tool === 'formulario';
   if (!fcampos.size || (!hayBtn && !edit)) return;
   try {
-    const d = await PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true});
+    const d = await leerPdf(bytes, {updateMetadata: false});
     for (const f of d.getForm().getFields()) {
       const ws = f.acroField.getWidgets(), ref = w => { const r = d.context.getObjectRef(w.dict); return r && r.objectNumber + 'R' + (r.generationNumber || ''); };
       if (f instanceof PDFCheckBox || f instanceof PDFRadioGroup) {
@@ -2073,7 +2382,7 @@ aplicarFhl(); pintarPaleta();
 let formAvisos = null;
 async function revisarForm() {                                               // XFA y JavaScript del formulario: avisos una vez por documento
   const doc = pdf; formXfa = false;
-  if (formN) try { formXfa = (await PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true})).catalog.lookupMaybe(N('AcroForm'), PDFDict)?.has(N('XFA')) || false; } catch {}   // getForm() de pdf-lib borra el /XFA al guardar
+  if (formN) try { formXfa = (await leerPdf(bytes, {updateMetadata: false})).catalog.lookupMaybe(N('AcroForm'), PDFDict)?.has(N('XFA')) || false; } catch {}   // getForm() de pdf-lib borra el /XFA al guardar
   if (doc !== pdf) return;
   pintarFormBar();
   if (avisadoForm) return;
@@ -2326,7 +2635,7 @@ function quitarOcultos(d, form) {                       // flatten() de pdf-lib 
 async function aplanarForm(bytesDoc, d0) {
   if (!d0.catalog.lookupMaybe(N('AcroForm'), PDFDict)) return {d: d0, nivel: 'ok', malos: []};
   try { quitarOcultos(d0, d0.getForm()); d0.getForm().flatten({updateFieldAppearances: true}); return {d: d0, nivel: 'ok', malos: []}; } catch {}
-  const d1 = await PDFDocument.load(bytesDoc, {ignoreEncryption: true}), malos = [];
+  const d1 = await leerPdf(bytesDoc), malos = [];
   try {
     const form = d1.getForm(), font = await d1.embedFont(StandardFonts.Helvetica);
     quitarOcultos(d1, form);
@@ -2334,7 +2643,7 @@ async function aplanarForm(bytesDoc, d0) {
     form.flatten({updateFieldAppearances: false});
     return {d: d1, nivel: malos.length ? 'parcial' : 'ok', malos};
   } catch {}
-  const d2 = await PDFDocument.load(bytesDoc, {ignoreEncryption: true});
+  const d2 = await leerPdf(bytesDoc);
   d2.getPages().forEach(quitarWidgets);
   return {d: d2, nivel: 'perdido', malos: []};
 }
@@ -2343,12 +2652,12 @@ async function aplicarRed() {
   if (!pgs.length) return;
   const perd = [], meta = [], extra = []; let rep = [];
   try {                                                 // qué se pierde en este documento concreto (se prueba todo sobre una copia)
-    const src = await PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true}), cat = src.catalog, nm = cat.lookupMaybe(N('Names'), PDFDict);
+    const src = await leerPdf(bytes, {updateMetadata: false}), cat = src.catalog, nm = cat.lookupMaybe(N('Names'), PDFDict);
     for (const [k, t] of [['Outlines', 'marcadores'], ['PageLabels', 'etiquetas de página'], ['Metadata', 'metadatos XMP'], ['OCProperties', 'capas (las que estaban ocultas pasarán a verse)'], ['AcroForm', 'campos de formulario (se aplanan: quedan como texto fijo)']]) if (cat.has(N(k))) perd.push(t);
     if (nm && nm.has(N('EmbeddedFiles'))) perd.push('archivos adjuntos');
     for (const [t, v] of [['Título', src.getTitle()], ['Autor', src.getAuthor()], ['Asunto', src.getSubject()], ['Palabras clave', src.getKeywords()]]) if (v) meta.push(`${t}: «${v.length > 60 ? v.slice(0, 60) + '…' : v}»`);
     if (cat.has(N('AcroForm'))) {
-      const r = await aplanarForm(bytes, await PDFDocument.load(bytes, {ignoreEncryption: true}));
+      const r = await aplanarForm(bytes, await leerPdf(bytes));
       if (r.nivel === 'perdido') extra.push('No se pueden aplanar los campos de este PDF: los valores de los campos de las páginas no tapadas se perderán.');
       else if (r.malos.length) extra.push('Estos campos no se pueden aplanar y se perderán: ' + r.malos.join(', ') + '.');
     }
@@ -2367,7 +2676,7 @@ async function aplicarRed() {
     const marcas = red.slice(), n = pgs.length;
     let aviso = '';
     const hecho = await editar(async d0 => {
-      const total = d0.getPageCount(), nd = await PDFDocument.create(), limpias = [...Array(total).keys()].filter(i => !pgs.includes(i));
+      const total = d0.getPageCount(), nd = await crearPdf(), limpias = [...Array(total).keys()].filter(i => !pgs.includes(i));
       const js = leerJS(d0);
       const infoV = [['Title', d0.getTitle()], ['Author', d0.getAuthor()], ['Subject', d0.getSubject()], ['Keywords', d0.getKeywords()]];
       const T = await terminosTapados(pgs, total, d0);   // antes de aplanar: lee las páginas tal como están
@@ -2443,7 +2752,7 @@ function optimizar() {
   }, ok: async () => {
     if (red.length) return 'Aplica o quita las marcas de «Ocultar» antes de optimizar.';
     if (!await aplicarTodo()) return 'No se pudo aplicar lo que tenías pendiente.';
-    const antes = bytes.length, d = await PDFDocument.load(bytes);
+    const antes = bytes.length, d = await leerPdf(bytes);
     if ($('x-meta').checked) d.catalog.delete(N('Metadata'));
     limpiarHuerfanos(d);
     const out = await d.save({useObjectStreams: true}), ahora = out.length;
@@ -2452,59 +2761,145 @@ function optimizar() {
   }});
 }
 
-// --- menú Herramientas ---
-const HERR = [
-  'Modificar el documento',
-  {ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto suave sobre las páginas, como «Borrador».', f: marcaAgua},
-  {ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: numeros},
-  {ic: 'redact', t: 'Ocultar información', d: 'Tapa datos privados de verdad: el texto de debajo desaparece.', f: () => tool !== 'ocultar' && setTool('ocultar')},
-  {ic: 'form', t: 'Editar formulario', d: 'Crea campos nuevos o cambia los que ya tiene el PDF.', f: () => tool !== 'formulario' && setTool('formulario')},
-  {ic: 'trash', t: 'Borrar formulario', d: 'Vacía todos los campos que has rellenado.', f: borrarFormulario, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
-  {ic: 'check', t: 'Aplanar formulario', d: 'Convierte los campos en texto fijo.', f: aplanarFormulario, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
-  {ic: 'info', t: 'Propiedades', d: 'Título, autor y datos del archivo.', f: propiedades},
-  {ic: 'bolt', t: 'Optimizar', d: 'Quita lo que sobra para que pese menos.', f: optimizar},
-  'Imágenes',
-  {ic: 'download', t: 'Exportar como imágenes', d: 'Guarda páginas como archivos PNG.', f: exportarPng},
-  {ic: 'images', t: 'Crear PDF desde imágenes', d: 'Junta fotos o capturas en un PDF nuevo.', f: () => desdeImagenes(false), libre: true},
-  {ic: 'imgplus', t: 'Añadir imágenes como páginas', d: 'Pon cada imagen en una página nueva, al final.', f: () => desdeImagenes(true)}
+// --- menú Herramientas: paleta con búsqueda ---
+// Una sola lista con TODAS las acciones y herramientas. El campo de arriba la filtra (sin importar tildes ni mayúsculas); flechas y Intro la manejan.
+// Para añadir una: entrada en CMD. g = sección, k = atajo que se muestra, kw = otras palabras que la encuentran,
+// edita = no se puede con un PDF en solo lectura, libre = no necesita PDF abierto, ok()/no = condición y motivo si no se cumple.
+const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const usarTool = t => () => tool !== t && setTool(t);
+const CMD = [
+  {g: 'Archivo', ic: 'printer', t: 'Imprimir', d: 'Imprime todo el documento, la página actual o un rango.', k: 'Ctrl+P', f: () => imprimir(), kw: 'impresora papel'},
+  {g: 'Archivo', ic: 'info', t: 'Propiedades', d: 'Título, autor y datos del archivo.', k: 'Ctrl+D', f: () => propiedades(), edita: true, kw: 'metadatos autor titulo'},
+  {g: 'Anotar', ic: 'hl', t: 'Resaltar', d: 'Marca texto con color de resaltador.', k: 'H', f: usarTool('resaltar'), edita: true},
+  {g: 'Anotar', ic: 'pen', t: 'Dibujar a mano', d: 'Traza a mano alzada sobre la página.', k: 'D', f: usarTool('dibujar'), edita: true, kw: 'lapiz boligrafo'},
+  {g: 'Anotar', ic: 'shapes', t: 'Formas', d: 'Rectángulo, elipse, línea o flecha.', k: 'R', f: usarTool('forma'), edita: true, kw: 'rectangulo elipse flecha linea'},
+  {g: 'Anotar', ic: 'text', t: 'Añadir texto', d: 'Escribe texto en cualquier sitio de la página.', k: 'T', f: usarTool('texto'), edita: true},
+  {g: 'Anotar', ic: 'note', t: 'Nota adhesiva', d: 'Deja un comentario en la página.', k: 'N', f: usarTool('nota'), edita: true, kw: 'comentario'},
+  {g: 'Anotar', ic: 'sign', t: 'Firmar o sello de fecha', d: 'Dibuja o escribe tu firma y colócala.', k: 'S', f: usarTool('firmar'), edita: true},
+  {g: 'Anotar', ic: 'image', t: 'Insertar imagen', d: 'Pon un PNG o JPG sobre la página.', k: 'I', f: usarTool('imagen'), edita: true, kw: 'foto'},
+  {g: 'Anotar', ic: 'redact', t: 'Ocultar información', d: 'Tapa datos privados de verdad: el texto de debajo desaparece.', k: 'O', f: usarTool('ocultar'), edita: true, kw: 'redactar censurar tachar'},
+  {g: 'Formularios', ic: 'form', t: 'Editar formulario', d: 'Crea campos nuevos o cambia los que ya tiene el PDF.', k: 'F', f: usarTool('formulario'), edita: true, kw: 'campos'},
+  {g: 'Formularios', ic: 'trash', t: 'Borrar formulario', d: 'Vacía todos los campos que has rellenado.', f: () => borrarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
+  {g: 'Formularios', ic: 'check', t: 'Aplanar formulario', d: 'Convierte los campos en texto fijo.', f: () => aplanarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
+  {g: 'Modificar el documento', ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto suave sobre las páginas, como «Borrador».', f: () => marcaAgua(), edita: true},
+  {g: 'Modificar el documento', ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: () => numeros(), edita: true, kw: 'encabezado pie paginacion'},
+  {g: 'Modificar el documento', ic: 'bolt', t: 'Optimizar', d: 'Quita lo que sobra para que pese menos.', f: () => optimizar(), edita: true, kw: 'comprimir reducir tamaño'},
+  {g: 'Imágenes', ic: 'download', t: 'Exportar como imágenes', d: 'Guarda páginas como archivos PNG.', f: () => exportarPng(), kw: 'png guardar paginas'},
+  {g: 'Imágenes', ic: 'images', t: 'Crear PDF desde imágenes', d: 'Junta fotos o capturas en un PDF nuevo.', f: () => desdeImagenes(false), libre: true, kw: 'fotos jpg png'},
+  {g: 'Imágenes', ic: 'imgplus', t: 'Añadir imágenes como páginas', d: 'Pon cada imagen en una página nueva, al final.', f: () => desdeImagenes(true), edita: true},
+  {g: 'Avanzado', ic: 'code', t: 'Ver JavaScript', d: 'Mira, cambia o quita el código que lleva el PDF por dentro.', f: () => abrirJS(), edita: true, kw: 'js scripts codigo'}
 ];
-function abrirHerr() {
-  const m = $('herr'); m.innerHTML = '';
-  for (const it of HERR) {
-    if (typeof it === 'string') { m.appendChild(Object.assign(document.createElement('h3'), {textContent: it})); continue; }
-    const b = document.createElement('button'), s = document.createElement('span'), puede = it.libre || !!pdf, extra = puede && it.ok && !it.ok();
-    b.type = 'button'; b.setAttribute('role', 'menuitem'); b.tabIndex = -1; b.disabled = !puede || extra; b.innerHTML = icono(it.ic);
-    s.append(Object.assign(document.createElement('b'), {textContent: it.t}), Object.assign(document.createElement('small'), {textContent: extra ? it.no : puede ? it.d : 'Abre antes un PDF.'}));
-    b.appendChild(s); b.onclick = () => { cerrarHerr(false); it.f(); }; m.appendChild(b);
+let hVis = [], hAct = -1;
+function pintarHerr(q = '') {
+  const lista = $('hlist'); lista.replaceChildren(); hVis = [];
+  const w = norm(q).split(/\s+/).filter(Boolean); let grupo = null, box = null;
+  for (const it of CMD) {
+    if (!w.every(x => norm(`${it.t} ${it.d} ${it.kw || ''} ${it.g}`).includes(x))) continue;
+    if (it.g !== grupo) {
+      grupo = it.g; box = document.createElement('div'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', grupo);
+      box.appendChild(Object.assign(document.createElement('h3'), {textContent: grupo, 'aria-hidden': 'true'})); lista.appendChild(box);
+    }
+    const puede = it.libre || !!pdf, ro = puede && it.edita && !!soloLectura, extra = puede && !ro && it.ok && !it.ok(), dis = !puede || ro || extra;
+    const o = document.createElement('div'), s = document.createElement('span'), b = document.createElement('b');
+    o.className = 'ho'; o.id = 'ho' + hVis.length; o.setAttribute('role', 'option'); o.setAttribute('aria-selected', 'false'); if (dis) o.setAttribute('aria-disabled', 'true');
+    o.innerHTML = icono(it.ic); b.textContent = it.t;
+    if (it.k) b.appendChild(Object.assign(document.createElement('kbd'), {textContent: it.k}));
+    s.append(b, Object.assign(document.createElement('small'), {textContent: !puede ? 'Abre antes un PDF.' : ro ? 'Este PDF está en solo lectura.' : extra ? it.no : it.d}));
+    o.appendChild(s);
+    const k = hVis.length; o.onmousemove = () => { if (hAct !== k) marcarH(k); }; o.onclick = () => activarH(k);
+    box.appendChild(o); hVis.push({it, el: o, dis});
   }
+  $('hvacio').hidden = hVis.length > 0;
+  marcarH(hVis.findIndex(v => !v.dis));
+}
+function marcarH(k) {
+  hAct = k;
+  hVis.forEach((v, j) => v.el.setAttribute('aria-selected', j === k));
+  if (k >= 0) { hVis[k].el.scrollIntoView({block: 'nearest'}); $('hq').setAttribute('aria-activedescendant', hVis[k].el.id); } else $('hq').removeAttribute('aria-activedescendant');
+}
+function activarH(k) {
+  const v = hVis[k]; if (!v || v.dis) return;
+  cerrarHerr(false); v.it.f();
+}
+function pasoH(d) {
+  if (!hVis.length) return;
+  let k = hAct; for (let n = 0; n < hVis.length; n++) { k = (k + d + hVis.length) % hVis.length; if (!hVis[k].dis) return marcarH(k); }
+}
+function abrirHerr() {
+  const m = $('herr'); $('hq').value = ''; pintarHerr();
   m.hidden = false; $('bherr').setAttribute('aria-expanded', 'true');
   const r = $('bherr').getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = r.bottom + 6 + 'px';
-  (m.querySelector('button:not(:disabled)') || m).focus();
+  $('hq').focus();
 }
 function cerrarHerr(foco = true) {
   const m = $('herr'); if (m.hidden) return;
   m.hidden = true; $('bherr').setAttribute('aria-expanded', 'false'); if (foco) $('bherr').focus();
 }
 $('bherr').onclick = () => $('herr').hidden ? abrirHerr() : cerrarHerr();
+$('hq').oninput = () => pintarHerr($('hq').value);
 $('herr').addEventListener('keydown', e => {
-  const bs = [...$('herr').querySelectorAll('button:not(:disabled)')], k = bs.indexOf(document.activeElement);
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrarHerr(); }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); bs[(k + 1) % bs.length]?.focus(); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); bs[(k - 1 + bs.length) % bs.length]?.focus(); }
-  else if (e.key === 'Home') { e.preventDefault(); bs[0]?.focus(); }
-  else if (e.key === 'End') { e.preventDefault(); bs[bs.length - 1]?.focus(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); pasoH(1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); pasoH(-1); }
+  else if (e.key === 'Home' && e.target !== $('hq')) { e.preventDefault(); pasoH(1); }
+  else if (e.key === 'Enter') { e.preventDefault(); activarH(hAct); }
   else if (e.key === 'Tab') { e.preventDefault(); cerrarHerr(); }
 });
 document.addEventListener('pointerdown', e => { if (!$('herr').hidden && !$('herr').contains(e.target) && !$('bherr').contains(e.target)) cerrarHerr(false); }, true);
 addEventListener('blur', () => cerrarHerr(false));
 
+// ---------- PDF con contraseña ----------
+const dec1 = new TextDecoder('latin1'), reEnc = /\/Encrypt\s*(?:\d+\s+\d+\s+R|<<)/;
+const esCifrado = b => reEnc.test(dec1.decode(b.subarray(Math.max(0, b.length - 16384)))) || reEnc.test(dec1.decode(b.subarray(0, 4096)));   // /Encrypt en el trailer (al final; al principio si está linealizado)
+const DC = $('dclave');
+function pedirClave(nombre, incorrecta) {              // texto de la contraseña, o null si cancela
+  return new Promise(res => {
+    $('clinfo').textContent = `«${nombre}» está protegido. Escribe la contraseña para abrirlo.`;
+    const pw = $('clpw'); pw.value = ''; pw.type = 'password'; pw.setAttribute('aria-invalid', !!incorrecta);
+    $('clver').setAttribute('aria-pressed', 'false'); $('clver').setAttribute('aria-label', 'Mostrar la contraseña'); $('clver').title = 'Mostrar la contraseña';
+    $('clerr').textContent = incorrecta ? 'La contraseña no es correcta. Revisa las mayúsculas e inténtalo otra vez.' : '';
+    let hecho = false; const fin = v => { if (hecho) return; hecho = true; if (DC.open) DC.close(); res(v); };
+    $('clform').onsubmit = e => { e.preventDefault(); if (!pw.value) { $('clerr').textContent = 'Escribe la contraseña.'; pw.setAttribute('aria-invalid', 'true'); pw.focus(); return; } fin(pw.value); };
+    $('clno').onclick = () => fin(null); DC.oncancel = () => fin(null);
+    DC.showModal(); pw.focus();
+  });
+}
+$('clver').onclick = () => {
+  const ver = $('clpw').type === 'password'; $('clpw').type = ver ? 'text' : 'password';
+  $('clver').setAttribute('aria-pressed', ver); $('clver').setAttribute('aria-label', ver ? 'Ocultar la contraseña' : 'Mostrar la contraseña'); $('clver').title = ver ? 'Ocultar la contraseña' : 'Mostrar la contraseña';
+};
+async function prepararCifrado(f) {                    // {data, clave, soloLectura} o null si cancela
+  let clave;
+  for (;;) {                                           // pdf.js dice si hace falta contraseña y si la escrita es correcta
+    let d;
+    try { d = await pdfjsLib.getDocument({data: f.data.slice(), password: clave, isEvalSupported: false}).promise; }
+    catch (e) {
+      if (e && e.name === 'PasswordException') { const p = await pedirClave(f.name, e.code === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD); if (p === null) return null; clave = p; continue; }
+      throw e;
+    }
+    d.destroy(); break;
+  }
+  return {data: f.data, clave, soloLectura: 'Este PDF está protegido con contraseña: puedes leerlo, buscar en él e imprimirlo, pero no editarlo ni guardarlo con cambios.'};
+}
+function pintarAviso() {
+  $('ro').hidden = !soloLectura; $('ro').textContent = soloLectura; document.body.classList.toggle('ro', !!soloLectura);
+}
+
 // ---------- abrir ----------
 function nuevo(data, nombre) { return cargar(data, {nombre, ancla: 'inicio', nuevo: true}); }
 async function abrirFichero(f) {                      // f = {name, data, path|null}
   if (!await confirmarCambios()) return;
-  try { await nuevo(f.data, f.name); }
-  catch (e) { return toast('No se pudo abrir «' + f.name + '»: ' + (/password|encrypt/i.test(e.message) ? 'está protegido con contraseña.' : 'el archivo no es un PDF válido o está dañado.')); }
+  const prev = {soloLectura, claveLect};
+  try {
+    let datos = f.data; soloLectura = ''; claveLect = undefined;
+    if (esCifrado(f.data)) {
+      const r = await prepararCifrado(f);
+      if (!r) { ({soloLectura, claveLect} = prev); return; }       // canceló la contraseña
+      datos = r.data; soloLectura = r.soloLectura || ''; claveLect = r.clave;
+    }
+    await nuevo(datos, f.name);
+  } catch (e) { ({soloLectura, claveLect} = prev); return toast('No se pudo abrir «' + f.name + '»: ' + (/password|encrypt/i.test(e.message) ? 'está protegido con contraseña.' : 'el archivo no es un PDF válido o está dañado.')); }
   await api.setPath(f.path); pintarRecientes();
 }
 async function abrirRuta(p) {
@@ -2543,13 +2938,13 @@ api.onOpenRequest(abrirRuta);
 
 // ---------- atajos ----------
 const ATAJOS = [
-  ['Archivo', [['Abrir un PDF', 'Ctrl+O'], ['Guardar', 'Ctrl+S'], ['Guardar como…', 'Ctrl+Mayús+S'], ['Deshacer', 'Ctrl+Z']]],
+  ['Archivo', [['Abrir un PDF', 'Ctrl+O'], ['Guardar', 'Ctrl+S'], ['Guardar como…', 'Ctrl+Mayús+S'], ['Imprimir', 'Ctrl+P'], ['Deshacer', 'Ctrl+Z']]],
   ['Buscar', [['Buscar en el documento', 'Ctrl+F'], ['Siguiente coincidencia', 'Enter'], ['Coincidencia anterior', 'Mayús+Enter'], ['Cerrar la búsqueda', 'Esc']]],
   ['Vista', [['Acercar / alejar', 'Ctrl+rueda'], ['Acercar', 'Ctrl++'], ['Alejar', 'Ctrl+-'], ['Página completa', 'Ctrl+0'], ['Tamaño real (100%)', 'Ctrl+1'], ['Ajustar al ancho', 'Ctrl+2']]],
   ['Páginas', [['Elegir varias', 'Ctrl o Mayús+clic'], ['Elegir todas', 'Ctrl+A'], ['Borrar las elegidas', 'Supr'], ['Menú de la página', 'Clic derecho'], ['Mover la página elegida', 'Alt+↑ / ↓'], ['Ir a una página', 'Escribe su número']]],
   ['Herramientas', [['Seleccionar (sin herramienta)', 'V'], ['Resaltar', 'H'], ['Dibujar a mano', 'D'], ['Formas', 'R'], ['Texto', 'T'], ['Nota', 'N'], ['Firmar', 'S'], ['Imagen', 'I'], ['Ocultar información', 'O'], ['Editar formulario', 'F'], ['Aplicar trazos o caja', 'Intro'], ['Cancelar / volver a Seleccionar', 'Esc'], ['Forma proporcionada o a 45°', 'Mayús']]],
   ['Formularios', [['Pasar al campo siguiente / anterior', 'Tab / Mayús+Tab'], ['Mover el campo elegido 1 pt', '← ↑ → ↓'], ['Mover 10 pt', 'Mayús+flechas'], ['Borrar el campo elegido', 'Supr'], ['Duplicar el campo elegido', 'Ctrl+D'], ['Quitar la selección del campo', 'Esc']]],
-  ['Documento', [['Abrir el menú Herramientas', 'Ctrl+K'], ['Propiedades del documento', 'Ctrl+D']]],
+  ['Documento', [['Menú Herramientas (escribe para buscar)', 'Ctrl+K'], ['Propiedades del documento', 'Ctrl+D'], ['Marcadores y páginas', 'Pestañas de la izquierda']]],
   ['General', [['Ver esta lista', '?']]]
 ];
 $('kbody').append(...ATAJOS.map(([t, rows]) => {
@@ -2571,6 +2966,7 @@ document.addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
   if (c && k === 'f') { e.preventDefault(); abrirBusqueda(); return; }
   if (c && k === 's') { e.preventDefault(); guardar(e.shiftKey); return; }
+  if (c && k === 'p') { e.preventDefault(); imprimir(); return; }
   if (e.key === 'F3' && !$('find').hidden) { e.preventDefault(); paso(e.shiftKey ? -1 : 1); return; }
   if (c && k === 'k') { e.preventDefault(); $('herr').hidden ? abrirHerr() : cerrarHerr(); return; }
   if (c && k === 'd' && pdf) { e.preventDefault(); if (tool === 'formulario' && fSel && !typing) duplicarCampo(); else propiedades(); return; }
@@ -2600,26 +2996,29 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------- actualizaciones ----------
+// La cabecera solo muestra el botón cuando hay una versión nueva; buscar a mano está en Ajustes.
 let up = {state: 'idle'};
-const LABEL = {idle: 'Actualizar', checking: 'Buscando…', none: 'Estás al día', error: 'Actualizar'};
 function pintarUp() {
-  const s = up.state;
-  $('updt').textContent = s === 'available' ? `Descargar ${up.version}` : s === 'downloading' ? `Descargando ${up.percent}%` : s === 'ready' ? 'Reiniciar e instalar' : LABEL[s];
-  $('bupd').classList.toggle('pulse', s === 'available' || s === 'ready');
-  $('bupd').disabled = s === 'checking' || s === 'downloading';
+  const s = up.state, nueva = s === 'available' || s === 'downloading' || s === 'ready';
+  const txt = s === 'available' ? `Descargar ${up.version}` : s === 'downloading' ? `Descargando ${up.percent}%` : s === 'ready' ? 'Reiniciar e instalar' : 'Actualizar';
+  $('bupd').hidden = !nueva; $('updt').textContent = txt; $('bupd').disabled = s === 'downloading';
+  $('supd').lastChild.textContent = nueva ? txt : s === 'checking' ? 'Buscando…' : 'Buscar actualizaciones';
+  $('supd').disabled = s === 'checking' || s === 'downloading';
+  $('supds').textContent = s === 'none' ? 'Tienes la versión más reciente.' : s === 'error' ? up.msg : s === 'available' ? `Hay una versión nueva: ${up.version}.` : s === 'ready' ? 'Lista para instalar al reiniciar.' : '';
 }
-$('bupd').onclick = async () => {
+async function accionUp() {
   if (up.state === 'available') api.updateDownload();
   else if (up.state === 'ready') { if (await confirmarCambios()) api.updateInstall(); }   // el aviso va antes: no frena la instalación
   else api.updateCheck(cfg.repo);
-};
+}
+$('bupd').onclick = $('supd').onclick = accionUp;
 api.onUpdate(s => {
   up = s; pintarUp();
   if (s.state === 'none') toast('Ya tienes la versión más reciente');
   if (s.state === 'error') toast(s.msg);
-  if (s.state === 'available') toast(`Hay una versión nueva: ${s.version}`);
-  if (s.state === 'none' || s.state === 'error') setTimeout(() => { up = {state: 'idle'}; pintarUp(); }, 4000);
+  if (s.state === 'available') toast(`Hay una versión nueva: ${s.version}`, 'Ver', () => $('bupd').focus());
+  if (s.state === 'none' || s.state === 'error') setTimeout(() => { up = {state: 'idle'}; pintarUp(); }, 6000);
 });
-if (cfg.auto) api.updateCheck(cfg.repo);
+if (cfg.auto) setTimeout(() => api.updateCheck(cfg.repo), 4000);     // sin prisa: que no compita con abrir el documento
 pintarUp(); pintarSel(); pintarRecientes();
 api.startupFile().then(p => p && abrirRuta(p));
