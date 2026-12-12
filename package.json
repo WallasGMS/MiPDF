@@ -1,7 +1,7 @@
 {
   "name": "mi-pdf",
   "productName": "Mi PDF",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Visor y editor de PDF personal",
   "main": "main.js",
   "author": "WallasGMS",
@@ -24,8 +24,12 @@
       "index.html",
       "styles.css",
       "app.js",
+      "qpdf-worker.js",
       "lib/**",
-      "icon.png"
+      "icon.png",
+      "!**/*.map",
+      "!**/node_modules/*/{CHANGELOG,README,readme,HISTORY,CONTRIBUTING}.md",
+      "!**/node_modules/*/{test,tests,docs,example,examples,.github}/**"
     ],
     "fileAssociations": [
       {
@@ -49,6 +53,15 @@
       "owner": "WallasGMS",
       "repo": "MiPDF"
     },
-    "afterPack": "tools/afterPack.js"
+    "afterPack": "tools/afterPack.js",
+    "asarUnpack": [
+      "qpdf-worker.js",
+      "lib/qpdf/**"
+    ],
+    "compression": "maximum",
+    "electronLanguages": [
+      "es",
+      "en-US"
+    ]
   }
 }

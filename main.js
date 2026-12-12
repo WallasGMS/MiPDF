@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
-const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const path = require('path');
+const { Worker } = require('worker_threads');
 
 let win;
 let docPath = null;      // ruta del PDF abierto (null = sin ruta: Ctrl+S pedirá "Guardar como")
@@ -200,6 +200,52 @@ ipcMain.handle('save-images', async (_e, files) => {   // como save-many, pero s
   return n;
 });
 
+// --- contraseñas con qpdf (WebAssembly, en un hilo aparte) ---
+// El worker y su wasm van desempaquetados (asarUnpack): un Worker no lee de dentro del .asar.
+const sinAsar = p => p.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+function qpdf(args, files, outs) {
+  return new Promise(res => {
+    let w; try { w = new Worker(sinAsar(path.join(__dirname, 'qpdf-worker.js')), { workerData: { args, files, outs } }); }
+    catch (e) { return res({ code: -1, log: String(e.message || e), out: {} }); }
+    let fin = false; const f = r => { if (!fin) { fin = true; res(r); } };
+    w.once('message', f); w.once('error', e => f({ code: -1, log: String(e.message || e), out: {} }));
+    w.once('exit', c => f({ code: -1, log: 'qpdf terminó sin respuesta (' + c + ')', out: {} }));
+  });
+}
+const aBuf = o => o ? Buffer.from(o.buffer, o.byteOffset, o.length) : null;
+const claveMala = log => /invalid password/i.test(log);
+// {data, password} -> {data (sin cifrar), info:{imprimir, copiar, modificar}} | {error:'clave'} | {error:texto}
+ipcMain.handle('qpdf-decrypt', async (_e, { data, password }) => {
+  const pw = '--password=' + String(password || '');
+  const r = await qpdf([pw, '--decrypt', '/in.pdf', '/out.pdf'], { 'in.pdf': data }, ['out.pdf']);
+  if (claveMala(r.log)) return { error: 'clave' };
+  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo quitar la protección del PDF: ' + r.log.trim().split('\n').pop() };
+  const s = await qpdf([pw, '--show-encryption', '/in.pdf'], { 'in.pdf': data }, []);
+  if (/not encrypted/i.test(s.log)) return { data: aBuf(r.out['out.pdf']), info: null };    // «/Encrypt» sin cifrado real
+  const ok = t => new RegExp(t + ': allowed').test(s.log);
+  const info = {
+    imprimir: ok('print high resolution') ? 'full' : ok('print low resolution') ? 'low' : 'none',
+    copiar: ok('extract for any purpose'),
+    modificar: ok('modify anything') ? 'all' : ok('modify annotations') ? 'annotate' : ok('modify forms') ? 'form' : ok('modify document assembly') ? 'assembly' : 'none'
+  };
+  return { data: aBuf(r.out['out.pdf']), info };
+});
+// {data, abrir, owner, info} -> {data cifrado AES-256} | {error}
+ipcMain.handle('qpdf-encrypt', async (_e, { data, abrir, owner, info }) => {
+  const i = info || {}, pr = ['none', 'low', 'full'].includes(i.imprimir) ? i.imprimir : 'full', md = ['none', 'assembly', 'form', 'annotate', 'all'].includes(i.modificar) ? i.modificar : 'all';
+  const args = ['--encrypt', String(abrir || ''), String(owner || abrir || ''), '256', '--print=' + pr, '--extract=' + (i.copiar === false ? 'n' : 'y'), '--modify=' + md, '--', '/in.pdf', '/out.pdf'];
+  const r = await qpdf(args, { 'in.pdf': data }, ['out.pdf']);
+  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo proteger el PDF: ' + r.log.trim().split('\n').pop() };
+  return { data: aBuf(r.out['out.pdf']) };
+});
+
+// --- fuentes y librerías empaquetadas (el renderer no puede hacer fetch de file://) ---
+const LIB_OK = new Set(['NotoSans-Regular.ttf', 'NotoSans-Bold.ttf']);
+ipcMain.handle('lib-bytes', (_e, name) => {
+  if (!LIB_OK.has(name)) return { error: 'Recurso no permitido.' };
+  try { return { data: fs.readFileSync(path.join(__dirname, 'lib', 'fonts', name)) }; } catch { return { error: 'No se pudo leer la fuente ' + name + '.' }; }
+});
+
 // --- enlaces externos: solo http, https y mailto; la confirmación con la URL la pide el renderer antes de llamar ---
 ipcMain.handle('open-external', async (_e, url) => {
   let u; try { u = new URL(String(url)); } catch { return { error: 'La dirección del enlace no es válida.' }; }
@@ -225,6 +271,11 @@ ipcMain.handle('confirm-unsaved', (_e, name) => askUnsaved(String(name)));
 ipcMain.handle('close-now', () => { force = true; win && win.close(); });
 
 // --- actualizaciones (GitHub Releases) ---
+// electron-updater se carga la primera vez que se usa (no en cada arranque).
+let au = null;
+function updater() {
+  if (au) return au;
+  const { autoUpdater: autoUpdater } = require('electron-updater'); au = autoUpdater;
 autoUpdater.autoDownload = false;
 autoUpdater.autoInstallOnAppQuit = false;
 autoUpdater.on('checking-for-update', () => send('update-status', { state: 'checking' }));
@@ -233,14 +284,16 @@ autoUpdater.on('update-not-available', () => send('update-status', { state: 'non
 autoUpdater.on('download-progress', p => send('update-status', { state: 'downloading', percent: Math.round(p.percent) }));
 autoUpdater.on('update-downloaded', i => send('update-status', { state: 'ready', version: i.version }));
 autoUpdater.on('error', e => send('update-status', { state: 'error', msg: /404|latest\.yml|No published/i.test(String(e)) ? 'Aún no hay versiones publicadas.' : 'No se pudo buscar actualizaciones.' }));
+  return au;
+}
 
 ipcMain.handle('update-check', (_e, repo) => {
   if (!app.isPackaged) return send('update-status', { state: 'error', msg: 'Solo funciona en la app instalada.' });
   const [owner, name] = String(repo || '').split('/');
-  if (owner && name) autoUpdater.setFeedURL({ provider: 'github', owner, repo: name });
-  autoUpdater.checkForUpdates().catch(() => {});
+  if (owner && name) updater().setFeedURL({ provider: 'github', owner, repo: name });
+  updater().checkForUpdates().catch(() => {});
 });
-ipcMain.handle('update-download', () => autoUpdater.downloadUpdate().catch(() => {}));
+ipcMain.handle('update-download', () => updater().downloadUpdate().catch(() => {}));
 ipcMain.handle('update-install', () => {
   // El instalador se lanza antes de salir: si queda una ventana viva dice "Mi PDF cannot be closed".
   // Se salta el aviso de cambios (la ventana ya preguntó antes), se destruyen todas las ventanas y luego se instala.
@@ -248,7 +301,7 @@ ipcMain.handle('update-install', () => {
   app.removeAllListeners('window-all-closed');
   BrowserWindow.getAllWindows().forEach(w => w.destroy());
   setImmediate(() => {
-    autoUpdater.quitAndInstall(true, true);
+    updater().quitAndInstall(true, true);
     setTimeout(() => app.exit(0), 3000).unref();   // por si algo retiene el cierre: que no quede ningún proceso vivo
   });
 });

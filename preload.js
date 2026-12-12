@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('api', {
   saveImages: inv('save-images'),       // [{name:'x_p1.png', data}] -> pide carpeta; devuelve cuántas guardó
   pathFor: f => webUtils.getPathForFile(f),
   openExternal: inv('open-external'),   // solo http/https/mailto; devuelve {ok} o {error}
+  qpdfDecrypt: inv('qpdf-decrypt'),     // {data, password} -> {data sin cifrar, info} | {error:'clave'|texto}
+  qpdfEncrypt: inv('qpdf-encrypt'),     // {data, abrir, owner, info} -> {data cifrado AES-256} | {error}
+  libBytes: inv('lib-bytes'),           // fuentes Noto empaquetadas: {data} | {error}
   print: inv('print'),                  // imprime el contenedor #printarea ya preparado por el renderer
   // cambios sin guardar
   setDirty: inv('set-dirty'),

@@ -1,0 +1,9 @@
+Componentes de terceros incluidos en Mi PDF
+
+- qpdf 12.2.0 compilado a WebAssembly (lib/qpdf/qpdf.wasm). Licencia Apache 2.0. https://github.com/qpdf/qpdf
+  Envoltorio JavaScript (lib/qpdf/qpdf.js): paquete npm @neslinesli93/qpdf-wasm 0.3.1, licencia ISC (ver lib/qpdf/LICENSE-wrapper.txt).
+- @pdf-lib/fontkit 1.1.1 (lib/fontkit.umd.min.js). Licencia MIT. https://github.com/Hopding/fontkit
+- Noto Sans Regular y Bold (lib/fonts/*.ttf). SIL Open Font License 1.1 (lib/fonts/OFL.txt). https://github.com/notofonts
+  Son subconjuntos del original: latín, latín extendido, griego, cirílico, puntuación y moneda (pyftsubset de fonttools; sin renombrar glifos).
+- pdf.js 3.11.174 (lib/pdf.min.js, lib/pdf.worker.min.js). Licencia Apache 2.0.
+- pdf-lib 1.17.1 (lib/pdf-lib.min.js). Licencia MIT.

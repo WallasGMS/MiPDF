@@ -133,9 +133,11 @@ let fbtn = new Map(), fbsel = new Map(), fgrp = new Map(), fextra = new Map(), f
 let formAviso = '';
 // protección: soloLectura = texto del aviso si el PDF está cifrado y no se pudo descifrar (nada de editar ni guardar: pdf-lib lo dañaría); claveLect = contraseña con la que pdf.js lo abre
 let soloLectura = '', claveLect;
+// cif = protección que tenía el PDF al abrirlo (o que se le ha puesto): {abrir, info, mantener}. Se edita siempre el PDF DESCIFRADO y la protección se vuelve a aplicar al guardar (mantener: true | false | null = aún sin decidir).
+let cif = null, cifSucio = false;
 let modoCanvas = false, formJS = false, formXfa = false, avisadoForm = false;
 const hayValores = () => { for (const [n, v] of fv) if (!mismoValor(v, fini.get(n))) return true; return false; };   // solo cuenta lo que de verdad difiere del PDF
-const cambios = () => !!bytes && (bytes !== savedBytes || sucio || pend.length > 0 || !!caja || red.length > 0 || hayValores() || !!fpend);   // mismo objeto que se guardó = sin cambios (también al deshacer)
+const cambios = () => !!bytes && (bytes !== savedBytes || sucio || pend.length > 0 || !!caja || red.length > 0 || hayValores() || !!fpend || cifSucio);   // mismo objeto que se guardó = sin cambios (también al deshacer)
 
 function toast(msg, act, fn) {
   $('tmsg').textContent = msg;
@@ -266,7 +268,7 @@ async function cargar(b, o = {}) {
   // que lo releve a medias puede dejarlo "modificado" ni conservar el deshacer del documento anterior.
   const antes = {bytes, name, savedBytes, undo, sel, last, sucio};
   bytes = b; if (o.nombre) name = o.nombre;
-  if (o.nuevo) { undo = []; undoMem = 0; sel = new Set(); last = -1; savedBytes = b; sucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
+  if (o.nuevo) { undo = []; undoMem = 0; sel = new Set(); last = -1; savedBytes = b; sucio = false; cifSucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
   const ancla = anclaPend || o.ancla || anclaActual(), my = ++seq;
   let doc;
   try { doc = await abrirPdfjs(b); }
@@ -562,7 +564,9 @@ $('bsplit').onclick = hacer(async () => {
 $('bmerge').onclick = hacer(async () => {
   if (soloLectura) return toast(soloLectura);
   const f = await api.open(); if (!f) return;
-  const otro = await leerPdf(f.data);
+  let datos = f.data;
+  if (esCifrado(datos)) { const r = await descifrar(f); if (!r) return; if (r.ro) return toast('«' + f.name + '» tiene contraseña y no se puede unir sin descifrarlo. Quítale la protección y vuelve a probar.'); datos = r.data; }
+  const otro = await leerPdf(datos);
   editar(async d => (await d.copyPages(otro, otro.getPageIndices())).forEach(p => d.addPage(p)), `Se añadieron ${otro.getPageCount()} páginas de ${f.name}`);
 });
 $('bundo').onclick = deshacer;
@@ -575,15 +579,62 @@ async function guardar(como) {                        // true si el archivo qued
   if (sucio && !await editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF')) return false;   // el JS editado se guarda con el archivo
   if (!como && !cambios()) { toast('No hay cambios que guardar'); return true; }
   const data = bytes;
-  const r = await (como ? api.saveDocAs(data, name) : api.saveDoc(data, name));
+  let salida = data;
+  if (cif && cif.mantener === null) { const m = await preguntarProteccion(); if (m === null) return false; cif.mantener = m; if (!m) cifSucio = true; }
+  if (cif && cif.mantener) {                          // se edita descifrado: la contraseña se pone al escribir el archivo
+    const e = await api.qpdfEncrypt({data, abrir: cif.abrir, owner: cif.owner || crypto.randomUUID(), info: cif.info});
+    if (!e || !e.data) { toast(e && e.error || 'No se pudo proteger el PDF. Inténtalo otra vez o guárdalo sin contraseña.'); return false; }
+    salida = new Uint8Array(e.data);
+  }
+  const r = await (como ? api.saveDocAs(salida, name) : api.saveDoc(salida, name));
   if (!r) return false;                               // canceló el diálogo
   if (r.error) { toast(r.error); return false; }
-  name = r.name; savedBytes = data; titulo();
+  if (cif && cif.mantener === false) cif = null;
+  cifSucio = false; name = r.name; savedBytes = data; titulo();
   toast('Guardado ' + r.name + (formAviso ? '. ' + formAviso : '')); formAviso = '';
   return true;
 }
 $('bsave').onclick = () => guardar(false);
 $('bsaveas').onclick = () => guardar(true);
+function preguntarProteccion() {                       // true = mantener, false = guardar sin contraseña, null = cancelar
+  return new Promise(res => {
+    let v = null;
+    dialogo({titulo: 'Este PDF tenía contraseña', verbo: 'Guardar', ancho: 460, cuerpo: box => {
+      campos(box, `<p>Abriste «${esc(name)}» con su contraseña y lo has editado. ¿Cómo quieres guardarlo?</p>
+        <fieldset class="fs"><legend class="sr">Protección al guardar</legend>
+        <label class="rad"><input type="radio" name="pk" value="1" checked>Mantener la contraseña (recomendado)</label>
+        <label class="rad"><input type="radio" name="pk" value="0">Guardar sin contraseña</label></fieldset>
+        <p class="note">Con la contraseña, el archivo queda cifrado (AES-256) y conserva sus permisos de impresión, copia y edición.</p>`);
+    }, ok: () => { v = document.querySelector('input[name=pk]:checked').value === '1'; }});
+    DT.addEventListener('close', () => res(v), {once: true});
+  });
+}
+async function protegerPdf() {
+  if (!pdf) return;
+  if (soloLectura) return toast(soloLectura);
+  dialogo({titulo: cif ? 'Cambiar la contraseña' : 'Proteger con contraseña', verbo: 'Proteger', ancho: 460, cuerpo: box => {
+    campos(box, `<p>El PDF se cifra con AES-256 al guardarlo. Quien no tenga la contraseña no podrá abrirlo.</p>
+      <label class="fld"><span>Contraseña para abrirlo</span><input type="password" id="pc-a" autocomplete="new-password" spellcheck="false"></label>
+      <label class="fld"><span>Repite la contraseña</span><input type="password" id="pc-b" autocomplete="new-password" spellcheck="false"></label>
+      <fieldset class="fs"><legend>Permisos (opcional)</legend>
+        <label class="rad"><input type="checkbox" id="pc-p"> No permitir imprimir</label>
+        <label class="rad"><input type="checkbox" id="pc-c"> No permitir copiar el texto</label>
+        <label class="rad"><input type="checkbox" id="pc-m"> No permitir editarlo</label></fieldset>
+      <p class="note">No olvides la contraseña: sin ella no hay forma de recuperar el contenido.</p>`);
+  }, ok: () => {
+    const a = $('pc-a').value; if (!a) return 'Escribe una contraseña.';
+    if (a !== $('pc-b').value) return 'Las dos contraseñas no coinciden. Escríbelas otra vez.';
+    cif = {abrir: a, owner: crypto.randomUUID(), mantener: true, info: {imprimir: $('pc-p').checked ? 'none' : 'full', copiar: !$('pc-c').checked, modificar: $('pc-m').checked ? 'none' : 'all'}};
+    cifSucio = true; titulo(); pintarSel();
+    toast('La contraseña se pondrá al guardar el archivo');
+  }});
+}
+function quitarProteccion() {
+  if (!pdf || !cif) return;
+  const ant = cif, antS = cifSucio;
+  cif = null; cifSucio = true; titulo(); pintarSel();
+  toast('Al guardar, el PDF quedará sin contraseña', 'Deshacer', () => { cif = ant; cifSucio = antS; titulo(); pintarSel(); });
+}
 async function confirmarCambios() {                   // true si se puede seguir (guardó o descartó)
   await aplicarTodo();                                // si algo no se pudo escribir se pregunta igual: así se puede descartar
   if (!cambios()) return true;
@@ -813,9 +864,9 @@ function ponerTexto({pg, c, i}, e) {
     const t = inp.value; inp.remove();
     if (!ok || !t.trim()) return;
     const vp = pg._vp1, [px, py] = vp.convertToPdfPoint(x / k, y / k);
-    // rotate = giro de la página: el texto sale derecho en pantalla. ponytail: solo caracteres WinAnsi (Helvetica estándar)
+    // rotate = giro de la página: el texto sale derecho en pantalla
     editar(async d => {
-      const font = await d.embedFont(StandardFonts.Helvetica);
+      const font = await fuenteTexto(d, t);
       d.getPage(i).drawText(t, {x: px, y: py, size: cfg.size, font, color: rgbHex(col), rotate: degrees(vp.rotation)});
     }, 'Texto añadido', {ligera: [i]});
   };
@@ -1533,14 +1584,29 @@ $('tcancel').onclick = () => { if (dtBusy) dtAbort && dtAbort(); else DT.close()
 DT.addEventListener('cancel', e => { if (dtBusy) { e.preventDefault(); dtAbort && dtAbort(); } });
 DT.addEventListener('close', () => { if (DT.open) return; dtOk = null; prevTok++; $('tbody').innerHTML = ''; });   // si ya se abrió otro diálogo, este aviso es del anterior
 
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const aviso = m => Object.assign(new Error(m), {userMsg: m, completo: true});
 const num = (id, a, b, def) => { const t = $(id).value.trim(), v = t === '' ? NaN : +t; return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : def; };
 const mm = p => p * 25.4 / 72, pt = x => x * 72 / 25.4;
 const fmtBytes = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024).toLocaleString('es') + ' KB' : (n / 1048576).toLocaleString('es', {maximumFractionDigits: 1}) + ' MB';
 const enDoc = async (fn, msg) => (await editar(fn, msg)) ? undefined : (editar.err || 'No se pudo aplicar. Inténtalo otra vez.');
-function validarTexto(font, t) {                      // ponytail: solo caracteres WinAnsi (fuentes estándar del PDF)
-  try { font.widthOfTextAtSize(t, 10); } catch { throw aviso('El texto lleva un carácter que el PDF no puede escribir. Usa letras, números y signos comunes.'); }
+// Texto con Unicode: Helvetica estándar (sin incrustar nada) mientras todo el texto sea WinAnsi; si no, Noto Sans (latín, griego, cirílico…) incrustada solo con los glifos usados.
+// fontkit (760 KB) y las fuentes se cargan la primera vez que hacen falta.
+const SOPORTA = /^[\t\n\r\u0020-\u007E\u00A0-\u024F\u0259\u02B0-\u036F\u0370-\u03FF\u0400-\u052F\u1E00-\u1EFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2116\u2122\u2190-\u2193\u2212\u2215\u221E\u2248\u2260\u2264\u2265\u25CF\u2713]*$/;   // lo que trae la fuente Noto incluida
+let fkP = null; const fuenteBytes = {};
+async function fuenteTexto(d, texto, negrita) {
+  await cargarPL();
+  const t = String(texto ?? '');
+  if (WINANSI.test(t)) return d.embedFont(negrita ? StandardFonts.HelveticaBold : StandardFonts.Helvetica);
+  if (!SOPORTA.test(t)) { const mal = [...new Set([...t].filter(c => !SOPORTA.test(c)))].slice(0, 5).join(' '); throw aviso('Hay caracteres que Mi PDF no sabe escribir en un PDF: ' + mal + '. Usa letras latinas, griegas o cirílicas, números y signos comunes.'); }
+  fkP ||= cargarScript('lib/fontkit.umd.min.js').catch(e => { fkP = null; throw e; });
+  await fkP; d.registerFontkit(fontkit);
+  const nom = negrita ? 'NotoSans-Bold.ttf' : 'NotoSans-Regular.ttf';
+  if (!fuenteBytes[nom]) { const r = await api.libBytes(nom); if (!r || !r.data) throw aviso(r && r.error || 'No se pudo cargar la fuente. Reinstala Mi PDF.'); fuenteBytes[nom] = new Uint8Array(r.data); }
+  return d.embedFont(fuenteBytes[nom], {subset: true});
 }
+const textoDeCampo = f => f instanceof PDFTextField ? (f.getText() || '') : (f instanceof PDFDropdown || f instanceof PDFOptionList) ? [...f.getOptions(), ...f.getSelected()].join('\n') : '';
+const fuenteDe = (d, f, extra) => fuenteTexto(d, textoDeCampo(f) + (extra || ''));
 
 // Geometría de la página tal como se VE (con /Rotate): la vista tiene origen abajo-izquierda y tamaño W×H.
 // aPdf pasa un punto de la vista a coordenadas PDF; el giro del texto/imagen en PDF es el de la vista + g.r.
@@ -1609,7 +1675,7 @@ function marcaAgua() {
   const dibujar = async (d, idx) => {
     const t = $('w-t').value.trim(), size = num('w-s', 8, 400, 72), ang = num('w-a', -90, 90, 45), op = num('w-o', 5, 100, 30) / 100;
     if (!t) throw aviso('Escribe el texto de la marca de agua.');
-    const font = await d.embedFont(StandardFonts.HelveticaBold); validarTexto(font, t);
+    const font = await fuenteTexto(d, t, true);
     for (const i of idx) { const pg = d.getPage(i), g = geom(pg); textoEn(pg, font, t, size, g.W / 2, g.H / 2, ang, {color: rgbHex(col), opacity: op}); }
   };
   dialogo({titulo: 'Marca de agua', verbo: 'Añadir marca de agua', ancho: 700, cuerpo: box => {
@@ -1635,9 +1701,7 @@ function numeros() {
   const dibujar = async (d, idx) => {
     const fmt = $('n-f').value, size = num('n-s', 6, 72, 10), m = pt(num('n-m', 0, 100, 12)), ini = Math.round(num('n-i', -9999, 99999, 1)), total = pdf.numPages;
     if (!fmt.trim()) throw aviso('Escribe el texto. Por ejemplo: Página {n} de {total}');
-    const font = await d.embedFont(StandardFonts.Helvetica), [v, h] = $('tbody').querySelector('[name=pos]:checked').value.split('-');
-    const texto = k => fmt.replaceAll('{n}', ini + k).replaceAll('{total}', total);
-    validarTexto(font, texto(0));
+    const texto = k => fmt.replaceAll('{n}', ini + k).replaceAll('{total}', total), font = await fuenteTexto(d, texto(0)), [v, h] = $('tbody').querySelector('[name=pos]:checked').value.split('-');
     idx.forEach((i, k) => {
       const pg = d.getPage(i), g = geom(pg), t = texto(k), tw = font.widthOfTextAtSize(t, size), th = font.heightAtSize(size, {descender: false});
       const cu = h === 'left' ? m + tw / 2 : h === 'right' ? g.W - m - tw / 2 : g.W / 2, cv = v === 'top' ? g.H - m - th / 2 : m + th / 2;
@@ -1825,7 +1889,7 @@ function deshacerValor() {
   ponerValor(u.n, u.antes); sincro(u.n); toast('Último campo restaurado'); return true;
 }
 let winAvisado = false;
-function avisoWin() { if (winAvisado) return; winAvisado = true; toast('Ese carácter no se puede guardar en el PDF. Usa letras, números y signos comunes (á ñ ü ¿ ¡ €).'); }
+function avisoWin() { if (winAvisado) return; winAvisado = true; toast('Ese carácter no se puede guardar en el PDF. Usa letras latinas, griegas o cirílicas, números y signos comunes.'); }
 
 // ----- geometría -----
 function rectVista(a, vp1) { const [x1, y1, x2, y2] = vp1.convertToViewportRectangle(a.rect); return {l: Math.min(x1, x2), t: Math.min(y1, y2), r: Math.max(x1, x2), b: Math.max(y1, y2)}; }
@@ -1925,10 +1989,10 @@ function ctlRelleno(a, g, k) {
     el = nodo(t === 'multi' ? 'textarea' : 'input', {className: 'fc'}); if (t !== 'multi') el.type = a.password ? 'password' : 'text';
     el.spellcheck = false; if (a.maxLen) el.maxLength = a.maxLen; if (t === 'fecha') el.placeholder = 'dd/mm/aaaa';
     el.style.textAlign = ['left', 'center', 'right'][a.textAlignment] || 'left';
-    poner = v => { el.value = v ?? ''; el.classList.toggle('vacio', esVacio(v)); el.classList.toggle('mal', !WINANSI.test(el.value)); };
+    poner = v => { el.value = v ?? ''; el.classList.toggle('vacio', esVacio(v)); el.classList.toggle('mal', !SOPORTA.test(el.value)); };
     el.onfocus = () => { el._antes = valor(n); };
     el.oninput = () => {
-      const mal = !WINANSI.test(el.value); el.classList.toggle('mal', mal); el.setAttribute('aria-invalid', mal); if (mal) avisoWin();
+      const mal = !SOPORTA.test(el.value); el.classList.toggle('mal', mal); el.setAttribute('aria-invalid', mal); if (mal) avisoWin();
       el.classList.toggle('vacio', !el.value); ponerValor(n, el.value); sincro(n, el);
     };
     el.onchange = () => { if (!mismoValor(el._antes, valor(n))) { recordar(n, el._antes); el._antes = valor(n); } };
@@ -2116,7 +2180,7 @@ async function cambiarGeom(id, r, redim) {
   return editar(async d => {
     const loc = widgetPorId(d, id); if (!loc) throw sinCampo();
     loc.w.set(N('Rect'), d.context.obj(rect));
-    if (redim && t !== 'firma' && t !== 'boton') { const f = campoDeWidget(d.getForm(), loc.w); if (f) actualizarAp(f, await d.embedFont(StandardFonts.Helvetica)); }   // el dibujo se rehace a su nuevo tamaño
+    if (redim && t !== 'firma' && t !== 'boton') { const f = campoDeWidget(d.getForm(), loc.w); if (f) actualizarAp(f, await fuenteDe(d, f)); }   // el dibujo se rehace a su nuevo tamaño
   }, redim ? 'Campo redimensionado' : 'Campo movido');
 }
 function borrarCampo(id) {
@@ -2231,7 +2295,7 @@ function cambiarProp(id, clave, v) {                                         // 
   const t = tipoDe(info.a);
   return editar(async d => {
     const form = d.getForm(), loc = widgetPorId(d, id), f = loc && campoDeWidget(form, loc.w); if (!f) throw sinCampo();
-    const font = await d.embedFont(StandardFonts.Helvetica), ws = f.acroField.getWidgets(), k = ws.findIndex(x => x.dict === loc.w), aw = ws[k], dict = f.acroField.dict;
+    const font = await fuenteDe(d, f, clave === 'valor' ? [].concat(v).join('\n') : ''), ws = f.acroField.getWidgets(), k = ws.findIndex(x => x.dict === loc.w), aw = ws[k], dict = f.acroField.dict;
     let redibuja = REDIBUJA.has(clave);
     switch (clave) {
       case 'nombre': f.acroField.setPartialName(v.trim()); break;
@@ -2394,22 +2458,21 @@ async function revisarForm() {                                               // 
 // ----- escribir los valores en el PDF -----
 async function aplicarVals() {                                               // true si no quedó nada sin escribir
   if (!fv.size) return true;
-  const items = [...fv], fallos = [], quitados = [], hechos = new Set(), porNombre = new Map();
+  const items = [...fv], fallos = [], hechos = new Set(), porNombre = new Map();
   for (const [id, v] of fcampos) if (!porNombre.has(v.a.fieldName)) porNombre.set(v.a.fieldName, id);
   const ok = await editar(async d => {
-    const form = d.getForm(), font = await d.embedFont(StandardFonts.Helvetica), todos = form.getFields(), deWidget = new Map();
+    const form = d.getForm(), font = await d.embedFont(StandardFonts.Helvetica), todos = form.getFields(), deWidget = new Map();   // font: casillas y radios; los textos eligen la suya (Unicode)
     for (const f of todos) for (const w of f.acroField.getWidgets()) deWidget.set(w.dict, f);
     for (const [n, v] of items) {
       try {
         const loc = widgetPorId(d, porNombre.get(n)), f = (loc && deWidget.get(loc.w)) || form.getFieldMaybe(n); if (!f) throw new Error('sin campo');   // el campo se busca por su widget, no por el texto del nombre
         if (f instanceof PDFTextField) {
-          let t = String(v); if (!WINANSI.test(t)) { t = [...t].filter(c => WINANSI.test(c)).join(''); quitados.push(n); }
-          f.setText(t || undefined); actualizarAp(f, font);
+          const t = String(v); f.setText(t || undefined); actualizarAp(f, await fuenteTexto(d, t));
         } else if (f instanceof PDFCheckBox || f instanceof PDFRadioGroup) escribirBtn(f, font, String(v || ''));
-        else if (f instanceof PDFDropdown || f instanceof PDFOptionList) escribirCh(f, font, [].concat(v).filter(Boolean).map(String));
+        else if (f instanceof PDFDropdown || f instanceof PDFOptionList) { const sel = [].concat(v).filter(Boolean).map(String); escribirCh(f, await fuenteDe(d, f, sel.join('\n')), sel); }
         else continue;
         hechos.add(n);
-      } catch { fallos.push(n); }
+      } catch (e) { if (e && e.userMsg) throw e; fallos.push(n); }              // un carácter imposible se avisa tal cual; lo demás se cuenta como fallo del campo
     }
     if (fallos.length && !hechos.size) throw Object.assign(new Error('No se pudo guardar ' + fallos.map(x => '«' + x + '»').join(', ') + ' en este PDF. Tu elección sigue en pantalla: vuelve a elegirla o quítala con Ctrl+Z.'), {completo: true});
     return d.save({updateFieldAppearances: false});                          // la apariencia se hizo campo a campo: uno roto no frena a los demás
@@ -2419,7 +2482,6 @@ async function aplicarVals() {                                               // 
   fvPila = fvPila.filter(u => !hechos.has(u.n)); titulo(); pintarSel();
   formAviso = '';
   if (fallos.length) { toast('No se pudo guardar ' + fallos.map(x => '«' + x + '»').join(', ') + ' en este PDF. El resto sí. Tu elección sigue en pantalla: vuelve a elegirla o quítala con Ctrl+Z.'); return false; }
-  if (quitados.length) toast(formAviso = 'Se quitaron caracteres que el PDF no admite en: ' + quitados.join(', ') + '.', 'Deshacer', deshacer);
   return true;
 }
 function borrarFormulario() {
@@ -2637,9 +2699,9 @@ async function aplanarForm(bytesDoc, d0) {
   try { quitarOcultos(d0, d0.getForm()); d0.getForm().flatten({updateFieldAppearances: true}); return {d: d0, nivel: 'ok', malos: []}; } catch {}
   const d1 = await leerPdf(bytesDoc), malos = [];
   try {
-    const form = d1.getForm(), font = await d1.embedFont(StandardFonts.Helvetica);
+    const form = d1.getForm();
     quitarOcultos(d1, form);
-    for (const f of form.getFields()) { try { if (f.needsAppearancesUpdate()) f.defaultUpdateAppearances(font); } catch { malos.push(f.getName()); try { form.removeField(f); } catch {} } }
+    for (const f of form.getFields()) { try { if (f.needsAppearancesUpdate()) f.defaultUpdateAppearances(await fuenteDe(d1, f)); } catch { malos.push(f.getName()); try { form.removeField(f); } catch {} } }
     form.flatten({updateFieldAppearances: false});
     return {d: d1, nivel: malos.length ? 'parcial' : 'ok', malos};
   } catch {}
@@ -2781,6 +2843,8 @@ const CMD = [
   {g: 'Formularios', ic: 'form', t: 'Editar formulario', d: 'Crea campos nuevos o cambia los que ya tiene el PDF.', k: 'F', f: usarTool('formulario'), edita: true, kw: 'campos'},
   {g: 'Formularios', ic: 'trash', t: 'Borrar formulario', d: 'Vacía todos los campos que has rellenado.', f: () => borrarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
   {g: 'Formularios', ic: 'check', t: 'Aplanar formulario', d: 'Convierte los campos en texto fijo.', f: () => aplanarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
+  {g: 'Proteger', ic: 'lock', t: 'Proteger con contraseña', d: 'Cifra el PDF (AES-256) con una contraseña y permisos opcionales.', f: () => protegerPdf(), edita: true, kw: 'cifrar clave password seguridad permisos'},
+  {g: 'Proteger', ic: 'unlock', t: 'Quitar la protección', d: 'Guarda este PDF sin contraseña ni restricciones.', f: () => quitarProteccion(), edita: true, ok: () => !!cif, no: 'Este PDF no tiene contraseña.', kw: 'descifrar clave password'},
   {g: 'Modificar el documento', ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto suave sobre las páginas, como «Borrador».', f: () => marcaAgua(), edita: true},
   {g: 'Modificar el documento', ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: () => numeros(), edita: true, kw: 'encabezado pie paginacion'},
   {g: 'Modificar el documento', ic: 'bolt', t: 'Optimizar', d: 'Quita lo que sobra para que pese menos.', f: () => optimizar(), edita: true, kw: 'comprimir reducir tamaño'},
@@ -2869,18 +2933,26 @@ $('clver').onclick = () => {
   const ver = $('clpw').type === 'password'; $('clpw').type = ver ? 'text' : 'password';
   $('clver').setAttribute('aria-pressed', ver); $('clver').setAttribute('aria-label', ver ? 'Ocultar la contraseña' : 'Mostrar la contraseña'); $('clver').title = ver ? 'Ocultar la contraseña' : 'Mostrar la contraseña';
 };
-async function prepararCifrado(f) {                    // {data, clave, soloLectura} o null si cancela
-  let clave;
-  for (;;) {                                           // pdf.js dice si hace falta contraseña y si la escrita es correcta
-    let d;
-    try { d = await pdfjsLib.getDocument({data: f.data.slice(), password: clave, isEvalSupported: false}).promise; }
-    catch (e) {
-      if (e && e.name === 'PasswordException') { const p = await pedirClave(f.name, e.code === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD); if (p === null) return null; clave = p; continue; }
-      throw e;
-    }
-    d.destroy(); break;
+const RO_MSG = 'Este PDF está protegido con contraseña: puedes leerlo, buscar en él e imprimirlo, pero no editarlo ni guardarlo con cambios.';
+async function pdfjsAbre(data, clave) {                // true | false (contraseña mala) ; lanza otros errores
+  try { const d = await pdfjsLib.getDocument({data: data.slice(), password: clave, isEvalSupported: false}).promise; d.destroy(); return true; }
+  catch (e) { if (e && e.name === 'PasswordException') return false; throw e; }
+}
+// Quita la protección para poder editar: primero prueba sin contraseña (PDF con solo restricciones), luego pide la contraseña las veces que haga falta.
+// Devuelve {data, cif, ro, clave} o null si cancela. Si qpdf no está disponible, abre en solo lectura (nunca se escribe un PDF cifrado con pdf-lib).
+async function descifrar(f) {
+  let pw = '', intento = 0;
+  for (;;) {
+    const r = await api.qpdfDecrypt({data: f.data, password: pw});
+    if (r && r.error === 'clave') { const p = await pedirClave(f.name, intento++ > 0); if (p === null) return null; pw = p; continue; }
+    if (r && r.data) return {data: new Uint8Array(r.data), cif: r.info ? {abrir: pw, info: r.info, mantener: null} : null, ro: '', clave: undefined};
+    break;                                             // qpdf no disponible o falló: solo lectura con pdf.js
   }
-  return {data: f.data, clave, soloLectura: 'Este PDF está protegido con contraseña: puedes leerlo, buscar en él e imprimirlo, pero no editarlo ni guardarlo con cambios.'};
+  let clave;
+  for (;;) {
+    if (await pdfjsAbre(f.data, clave)) return {data: f.data, cif: null, ro: RO_MSG, clave};
+    const p = await pedirClave(f.name, clave !== undefined); if (p === null) return null; clave = p;
+  }
 }
 function pintarAviso() {
   $('ro').hidden = !soloLectura; $('ro').textContent = soloLectura; document.body.classList.toggle('ro', !!soloLectura);
@@ -2893,12 +2965,14 @@ async function abrirFichero(f) {                      // f = {name, data, path|n
   const prev = {soloLectura, claveLect};
   try {
     let datos = f.data; soloLectura = ''; claveLect = undefined;
+    let nuevoCif = null;
     if (esCifrado(f.data)) {
-      const r = await prepararCifrado(f);
+      const r = await descifrar(f);
       if (!r) { ({soloLectura, claveLect} = prev); return; }       // canceló la contraseña
-      datos = r.data; soloLectura = r.soloLectura || ''; claveLect = r.clave;
+      datos = r.data; soloLectura = r.ro; claveLect = r.clave; nuevoCif = r.cif;
     }
     await nuevo(datos, f.name);
+    cif = nuevoCif; cifSucio = false; titulo(); pintarSel();
   } catch (e) { ({soloLectura, claveLect} = prev); return toast('No se pudo abrir «' + f.name + '»: ' + (/password|encrypt/i.test(e.message) ? 'está protegido con contraseña.' : 'el archivo no es un PDF válido o está dañado.')); }
   await api.setPath(f.path); pintarRecientes();
 }
