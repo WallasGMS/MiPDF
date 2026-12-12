@@ -105,7 +105,7 @@ let pend = [], caja = null, colocar = null, busy = false, gestoAct = null;   // 
 let red = [], formN = 0;                              // zonas marcadas en "Ocultar" (sin aplicar), campos rellenables del PDF
 // formularios: valores escritos sin aplicar (fv) y su pila de deshacer, valores iniciales del PDF (fini), widgets del documento (fcampos), controles vivos (fctl)
 let fv = new Map(), fvPila = [], fini = new Map(), fcampos = new Map(), fctl = new Map(), fSel = null, fSelPend = null, fFocoPend = false, fTipo = 'texto', fpend = null;
-let fbtn = new Map(), fbsel = new Map(), fgrp = new Map(), fextra = new Map();   // casillas y radios leídos con pdf-lib: estado de cada widget, estado elegido de cada campo, widgets por campo
+let fbtn = new Map(), fbsel = new Map(), fgrp = new Map(), fextra = new Map(), fdup = new Set();   // casillas y radios leídos con pdf-lib: estado de cada widget, estado elegido de cada campo, widgets por campo
 let formAviso = '';
 let modoCanvas = false, formJS = false, formXfa = false, avisadoForm = false;
 const hayValores = () => { for (const [n, v] of fv) if (!mismoValor(v, fini.get(n))) return true; return false; };   // solo cuenta lo que de verdad difiere del PDF
@@ -385,12 +385,12 @@ async function editar(fn, ok, o = {}) {
   try {
     const doc = await PDFDocument.load(bytes);
     const r = await fn(doc);
-    const out = r instanceof Uint8Array ? r : await doc.save();
+    const out = r instanceof Uint8Array ? r : await doc.save({updateFieldAppearances: false});   // pdf-lib redibujaría TODOS los campos (con Helvetica): cada acción redibuja solo el suyo
     undo.push(bytes); if (undo.length > 20) undo.shift();
     await cargar(out);
     toast(ok, 'Deshacer', deshacer);
     return true;
-  } catch (e) { editar.err = e.message; toast('No se pudo: ' + e.message); return false; }
+  } catch (e) { editar.err = e.message; toast(e.completo ? e.message : 'No se pudo: ' + e.message); return false; }
   finally { busy = false; }
 }
 function deshacer() {
@@ -462,7 +462,7 @@ async function guardar(como) {                        // true si el archivo qued
 $('bsave').onclick = () => guardar(false);
 $('bsaveas').onclick = () => guardar(true);
 async function confirmarCambios() {                   // true si se puede seguir (guardó o descartó)
-  if (!await aplicarTodo()) return false;
+  await aplicarTodo();                                // si algo no se pudo escribir se pregunta igual: así se puede descartar
   if (!cambios()) return true;
   const r = await api.confirmUnsaved(name);
   if (r === 'cancel') return false;
@@ -1527,7 +1527,7 @@ async function formInfo(doc) {
   try {
     const f = await doc.getFieldObjects(); if (!f) return {n: 0, js: false};
     const todos = Object.values(f).flat();
-    return {n: Object.values(f).filter(g => g.some(x => ['text', 'checkbox', 'radiobutton', 'combobox', 'listbox'].includes(x.type) && !x.hidden)).length,   // campos (no widgets) con algún widget visible
+    return {n: Object.values(f).filter(g => g.some(x => ['text', 'checkbox', 'radiobutton', 'combobox', 'listbox', 'signature'].includes(x.type) && !x.hidden)).length,   // campos (no widgets) con algún widget visible
       js: todos.some(x => x.actions && ['Calculate', 'Format', 'Keystroke', 'Validate'].some(k => x.actions[k] && x.actions[k].length))};
   } catch { return {n: 0, js: false}; }
 }
@@ -1571,7 +1571,7 @@ function etqEstado(n) {                                                      // 
   try { return new TextDecoder('utf-8', {fatal: true}).decode(new Uint8Array(b)); } catch { return String.fromCharCode(...b); }
 }
 async function leerForm(doc, my) {                                          // lo que pdf.js no da fiable: estado de casillas y radios (con los PDFName crudos, la misma fuente con la que se escribe) y, en el editor, el tamaño de letra real
-  fbtn = new Map(); fbsel = new Map(); fextra = new Map();
+  fbtn = new Map(); fbsel = new Map(); fextra = new Map(); fdup = new Set();
   const hayBtn = [...fcampos.values()].some(v => { const t = tipoDe(v.a); return t === 'casilla' || t === 'radio'; }), edit = tool === 'formulario';
   if (!fcampos.size || (!hayBtn && !edit)) return;
   try {
@@ -1582,7 +1582,7 @@ async function leerForm(doc, my) {                                          // l
         const chk = f instanceof PDFCheckBox, ons = ws.map((w, i) => onDeW(w, i, chk)); let labs = []; try { labs = chk ? [] : f.getOptions(); } catch {}
         const V = f.acroField.getValue().asString(); let sel = ons.some(o => o.asString() === V) ? V : '';
         if (!sel) { const k = ws.findIndex((w, i) => { const as = w.getAppearanceState(); return as && as.asString() !== '/Off' && as.asString() === ons[i].asString(); }); if (k >= 0) sel = ons[k].asString(); }
-        fbsel.set(f.getName(), sel);
+        fbsel.set(f.getName(), sel); if (new Set(ons.map(o => o.asString())).size < ons.length) fdup.add(f.getName());
         ws.forEach((w, i) => { const id = ref(w); if (id) fbtn.set(id, {on: ons[i].asString(), lab: labs[i] != null ? labs[i] : etqEstado(ons[i])}); });
       }
       if (edit) { const fs = fsActual(f) || 0; for (const w of ws) { const id = ref(w); if (id) fextra.set(id, {fs}); } }
@@ -1630,7 +1630,7 @@ function ctlRelleno(a, g, k) {
     el.onchange = () => { const antes = valor(n); ponerValor(n, el.checked ? on : ''); recordar(n, antes); sincro(n, el); el.classList.toggle('vacio', !el.checked); };
   } else if (t === 'radio') {
     const on = btnInfo(a).on;
-    el = nodo('input', {className: 'fc rd', type: 'radio', name: 'r:' + n, value: on});
+    el = nodo('input', {className: 'fc rd', type: 'radio', name: 'r:' + n + (fdup.has(n) ? ':' + a.id : ''), value: on});   // estados repetidos (RadiosInUnison): sin grupo nativo, o solo uno se vería marcado
     poner = v => { el.checked = v === on; el.classList.toggle('vacio', !v); };
     el.onchange = () => { if (!el.checked) return; const antes = valor(n); ponerValor(n, on); recordar(n, antes); sincro(n, el); };
   } else {                                                                  // desplegable o lista
@@ -1650,6 +1650,7 @@ function ctlRelleno(a, g, k) {
     };
   }
   Object.assign(el.style, {left: g.l + 'px', top: g.t + 'px', width: g.w + 'px', height: g.h + 'px'});
+  el.autocomplete = 'off';
   if (t !== 'firma') {
     const bc = hexDe(a.borderColor), bw = a.borderStyle?.width ?? 1;
     el.style.border = bc && bw > 0 ? `${Math.max(1, bw * k)}px solid ${bc}` : cb ? '1px solid #7a8394' : '0';
@@ -1765,14 +1766,21 @@ function fuenteDR(d, font) {                                                 // 
   let fo = dr.lookupMaybe(N('Font'), PDFDict); if (!fo) dr.set(N('Font'), fo = d.context.obj({}));
   if (!fo.has(N(font.name))) fo.set(N(font.name), font.ref);
 }
-function actualizarAp(f, font, fs) {                                         // pdf-lib escribe en el /DA el tamaño que calculó: si era automático se vuelve a dejar en 0
-  const fs0 = fs === undefined ? fsActual(f) : fs;
+function actualizarAp(f, font) {                                             // redibuja SOLO este campo; pdf-lib reescribe el /DA (fuente y tamaño): se deja como estaba
+  const dicts = [...f.acroField.getWidgets().map(w => w.dict), f.acroField.dict], das = dicts.map(dd => dd.get(N('DA')));
   f.defaultUpdateAppearances(font); fuenteDR(f.doc, font);
-  if (fs0 === 0) tamLetra(f, 0);
+  dicts.forEach((dd, i) => { if (das[i]) dd.set(N('DA'), das[i]); });
 }
 // Casillas y radios: el valor es el NOMBRE DEL ESTADO tal como está en el PDF ('/Casado', '/Visa#20Cuotas'), no un sí/no: así dos casillas con el mismo nombre
 // y distinto valor no se confunden y los nombres raros funcionan (se lee y se escribe con los mismos PDFName de pdf-lib, no con lo que decodifica pdf.js). /V y /AS se escriben a mano.
 const onDeW = (w, i, chk) => w.getOnValue() || N(chk ? 'Yes' : String(i));       // estado "marcado" de un widget (sin dibujo propio: el de por defecto)
+function apRadio(d, w, on) {                                                 // círculo (y punto si está marcado) para un radio sin apariencia: pdf-lib no lo dibuja
+  const c = d.context, r = w.getRectangle(), W = Math.max(1, r.width), H = Math.max(1, r.height), k = .5523, cx = W / 2, cy = H / 2, rx = W / 2 - .5, ry = H / 2 - .5;
+  const oval = (rx, ry) => `${cx + rx} ${cy} m ${cx + rx} ${cy + ry * k} ${cx + rx * k} ${cy + ry} ${cx} ${cy + ry} c ${cx - rx * k} ${cy + ry} ${cx - rx} ${cy + ry * k} ${cx - rx} ${cy} c ${cx - rx} ${cy - ry * k} ${cx - rx * k} ${cy - ry} ${cx} ${cy - ry} c ${cx + rx * k} ${cy - ry} ${cx + rx} ${cy - ry * k} ${cx + rx} ${cy} c`;
+  const mk = txt => c.register(c.stream(txt, {Type: 'XObject', Subtype: 'Form', BBox: [0, 0, W, H], Resources: c.obj({})}));
+  const base = `q 1 g 0 G 1 w ${oval(rx, ry)} B Q `, ap = c.obj({}), n = c.obj({});
+  n.set(N('Off'), mk(base)); n.set(on, mk(base + `q 0 g ${oval(rx * .45, ry * .45)} f Q`)); ap.set(N('N'), n); w.dict.set(N('AP'), ap);
+}
 function escribirBtn(f, font, est) {                                          // est = estado a marcar o '' para ninguno
   const chk = f instanceof PDFCheckBox, ws = f.acroField.getWidgets(), ons = ws.map((w, i) => onDeW(w, i, chk));
   const k = est ? ons.findIndex(o => o.asString() === est) : -1;
@@ -1780,7 +1788,7 @@ function escribirBtn(f, font, est) {                                          //
   const sel = k < 0 ? N('Off') : ons[k];
   f.acroField.dict.set(N('V'), sel);
   ws.forEach((w, i) => w.dict.set(N('AS'), k >= 0 && ons[i].asString() === sel.asString() ? ons[i] : N('Off')));
-  if (ws.some(w => !w.getOnValue())) actualizarAp(f, font);                      // sin dibujo propio: lo crea pdf-lib
+  if (ws.some(w => !w.getOnValue())) { if (chk) actualizarAp(f, font); else ws.forEach((w, i) => { if (!w.getOnValue()) apRadio(f.doc, w, ons[i]); }); }   // sin dibujo propio: pdf-lib lo crea para casillas, para radios se dibuja aquí
 }
 function escribirCh(f, font, vals) {                                          // desplegable o lista: vals = valores de EXPORTACIÓN; el dibujo usa el texto visible
   const ac = f.acroField, ctx = f.doc.context, ops = ac.getOptions(), por = v => ops.find(o => o.value.decodeText() === v);
@@ -1936,7 +1944,7 @@ function cambiarProp(id, clave, v) {                                         // 
       }
       case 'req': v ? f.enableRequired() : f.disableRequired(); break;
       case 'ro': v ? f.enableReadOnly() : f.disableReadOnly(); break;
-      case 'fs': f.setFontSize(v || 0); break;
+      case 'fs': f.setFontSize(v || 0); tamLetra(f, v || 0); break;           // también el /DA propio de cada widget
       case 'align': dict.set(N('Q'), PDFLib.PDFNumber.of(v)); break;
       case 'max': v ? f.setMaxLength(v) : f.removeMaxLength(); break;
       case 'multi': v ? f.enableMultiline() : f.disableMultiline(); break;
@@ -1963,7 +1971,9 @@ function pintarProps() {
   const box = $('fprops'); if (!box) return;
   const act = document.activeElement, foco = act && box.contains(act) ? act.dataset.p : null;
   box.replaceChildren();
-  const n = new Set([...fcampos.values()].map(v => v.a.fieldName)).size; $('fpn').textContent = n === 1 ? '1 campo' : n + ' campos';   // campos, no widgets: un grupo de radio es un campo
+  const vis = new Set([...fcampos.values()].filter(v => tipoDe(v.a) !== 'boton' && !esOculto(v.a)).map(v => v.a.fieldName)).size, ocu = new Set([...fcampos.values()].map(v => v.a.fieldName)).size - vis;   // mismo criterio que la barra superior
+  const n = fcampos.size;
+  $('fpn').textContent = (vis === 1 ? '1 campo' : vis + ' campos') + (ocu > 0 ? ` · ${ocu} oculto${ocu > 1 ? 's' : ''}` : '');   // campos, no widgets: un grupo de radio es un campo
   const info = fSel && fcampos.get(fSel);
   if (!info) {
     box.appendChild(nodo('p', {className: 'note', textContent: n ? 'Haz clic en un campo de la página para cambiarlo, o elige un tipo y arrastra para crear uno nuevo.' : 'Este PDF no tiene campos todavía. Elige un tipo arriba y arrastra sobre la página para crear el primero.'}));
@@ -2092,7 +2102,7 @@ async function aplicarVals() {                                               // 
         hechos.add(n);
       } catch { fallos.push(n); }
     }
-    if (fallos.length && !hechos.size) throw new Error('escribir ' + fallos.map(x => '«' + x + '»').join(', ') + ' en este PDF. Tu elección sigue en pantalla: vuelve a elegirla o quítala con Ctrl+Z');
+    if (fallos.length && !hechos.size) throw Object.assign(new Error('No se pudo guardar ' + fallos.map(x => '«' + x + '»').join(', ') + ' en este PDF. Tu elección sigue en pantalla: vuelve a elegirla o quítala con Ctrl+Z.'), {completo: true});
     return d.save({updateFieldAppearances: false});                          // la apariencia se hizo campo a campo: uno roto no frena a los demás
   }, 'Formulario rellenado', {sinPend: true});
   if (!ok) return false;
