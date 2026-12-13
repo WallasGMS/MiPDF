@@ -10,6 +10,8 @@ const sinAsar = p => p.replace('app.asar' + path.sep, 'app.asar.unpacked' + path
 
 let T = null, w = null, idioma = '', cola = Promise.resolve(), gen = 0, emitir = () => {}, soltar = null;
 
+// Ojo al empaquetar (package.json, build.files): tesseract.js 7 llama a getCore con un booleano en vez del OEM y acaba cargando siempre
+// el núcleo completo (tesseract-core*.js/.wasm), no el «-lstm». Por eso se empaquetan esos tres y no los -lstm. Si una versión futura lo arregla, hay que invertirlo.
 function lib() {
   if (T) return T;
   T = require('tesseract.js');
