@@ -18,10 +18,16 @@ function lib() {
   return T;
 }
 
-async function matar() {
-  gen++;                                    // lo que esté en curso queda invalidado
-  if (soltar) soltar({ error: 'cancelado', cancelado: true });   // y la página que esperaba respuesta se libera ya
+// Parte síncrona de la cancelación: invalida lo que esté en curso y entrega el worker viejo. Así el número de generación cambia
+// AHORA, y una cancelación que llegue mientras se espera a terminar el worker anterior no se pierde.
+function invalidar() {
+  gen++;
+  if (soltar) soltar({ error: 'cancelado', cancelado: true });   // la página que esperaba respuesta se libera ya
   const x = w; w = null; idioma = '';
+  return x;
+}
+async function matar() {
+  const x = invalidar();
   if (x) { try { await x.terminate(); } catch {} }
 }
 
@@ -29,8 +35,9 @@ async function matar() {
 async function preparar(langs) {
   if (!IDIOMAS.has(langs)) return { error: 'Idioma no válido.' };
   if (w && idioma === langs) return { ok: true };
-  await matar();
-  const mi = gen;
+  const viejo = invalidar(), mi = gen;
+  if (viejo) { try { await viejo.terminate(); } catch {} }
+  if (mi !== gen) return { error: 'cancelado', cancelado: true };
   try {
     const t = lib();
     const nuevo = await t.createWorker(langs.split('+'), t.OEM ? t.OEM.LSTM_ONLY : 1, {

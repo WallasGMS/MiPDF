@@ -3195,18 +3195,37 @@ const ocrNo = new Set();                                 // documentos cuyo avis
 let ocrP = null;
 const ocrCargar = () => ocrP ||= cargarScript('ocr-ui.js').catch(e => { ocrP = null; throw e; });
 const ocrAbrir = hacer(async () => { await ocrCargar(); ocrDialogo(); });
-const ocrSinTexto = t => t.items.map(it => it.str).join('').replace(/\s/g, '').length < 8;
-async function ocrDetectar(doc, my) {                    // muestra el aviso si alguna página (de una muestra de hasta 20) no tiene texto pero sí imágenes
+// Mientras el diálogo del OCR está abierto no se abre otro documento (el texto reconocido iría al equivocado): se deja en cola y se abre al cerrarlo.
+let ocrAbierto = false, ocrCola = null;
+const ocrEspera = fn => { if (!ocrAbierto) return false; ocrCola = fn; toast('Se abrirá al cerrar el diálogo del reconocimiento de texto.'); return true; };
+const ocrCaracteres = t => t.items.map(it => it.str).join('').replace(/\s/g, '').length;
+// ¿Es una página escaneada? Sin texto (<8 caracteres) y con alguna imagen; o con poco texto (<40: un pie, un sello, «Página 1 de 3») y una imagen que cubre casi toda la página.
+async function ocrEscaneada(doc, i) {
+  const car = ocrCaracteres(await textoPagina(doc, i));
+  if (car >= 40) return false;
+  const O = pdfjsLib.OPS, p = await doc.getPage(i);
+  try {
+    const ol = await p.getOperatorList(), area = p.view[2] - p.view[0] || 1, alto = p.view[3] - p.view[1] || 1, pila = [];
+    let m = [1, 0, 0, 1, 0, 0], hay = false, cubre = false;
+    const mul = (a, b) => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]];
+    const img = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintJpegXObject].filter(x => x !== undefined));
+    ol.fnArray.forEach((f, k) => {
+      if (f === O.save) pila.push(m); else if (f === O.restore) { if (pila.length) m = pila.pop(); }
+      else if (f === O.transform) m = mul(ol.argsArray[k], m);
+      else if (img.has(f)) { hay = true; if (Math.abs(m[0] * m[3] - m[1] * m[2]) >= .6 * area * alto) cubre = true; }   // la imagen es el cuadrado unidad bajo la matriz actual
+    });
+    return car < 8 ? hay : cubre;
+  } finally { p.cleanup(); }
+}
+async function ocrDetectar(doc, my) {                    // muestra el aviso si alguna página (de una muestra de hasta 20) parece escaneada
   const av = $('ocrb'); av.hidden = true;
   if (soloLectura || ocrNo.has(name)) return;
-  const n = doc.numPages, paso = Math.max(1, Math.ceil(n / 20)), O = pdfjsLib.OPS, imgs = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintJpegXObject].filter(x => x !== undefined));
+  const n = doc.numPages, paso = Math.max(1, Math.ceil(n / 20));
   for (let i = 1; i <= n; i += paso) {
     await new Promise(r => setTimeout(r, 40));           // sin competir con el dibujo de las páginas
     if (my !== seq) return;
     let ok = false;
-    try {
-      if (ocrSinTexto(await textoPagina(doc, i))) { const p = await doc.getPage(i); ok = (await p.getOperatorList()).fnArray.some(f => imgs.has(f)); p.cleanup(); }
-    } catch { return; }
+    try { ok = await ocrEscaneada(doc, i); } catch { return; }
     if (my !== seq) return;
     if (ok) { av.hidden = false; return; }
   }
@@ -3267,6 +3286,7 @@ async function guardarMini(ruta, doc) {               // miniatura de la primera
 // ---------- abrir ----------
 function nuevo(data, nombre) { return cargar(data, {nombre, ancla: 'inicio', nuevo: true}); }
 async function abrirFichero(f) {                      // f = {name, data, path|null}
+  if (ocrEspera(() => abrirFichero(f))) return;
   if (!await confirmarCambios()) return;
   guardarPos();
   const prev = {soloLectura, claveLect};
@@ -3295,7 +3315,8 @@ async function abrirFichero(f) {                      // f = {name, data, path|n
   } catch (e) { ({soloLectura, claveLect} = prev); return toast('No se pudo abrir «' + f.name + '»: ' + (/password|encrypt/i.test(e.message) ? 'está protegido con contraseña.' : 'el archivo no es un PDF válido o está dañado.')); }
   await api.setPath(f.path); pintarRecientes();
 }
-async function abrirImagen(f) {                       // una foto o captura abierta como documento: PDF nuevo de una página, sin ruta (se guarda con «Guardar como»)
+async function abrirImagen(f) {
+  if (ocrEspera(() => abrirImagen(f))) return;                       // una foto o captura abierta como documento: PDF nuevo de una página, sin ruta (se guarda con «Guardar como»)
   if (!await confirmarCambios()) return;
   try {
     await cargarPL(); const d = await PDFDocument.create();

@@ -55,10 +55,13 @@ let ocrTextos = new Map();                                      // página (0..)
 
 function ocrDialogo() {
   if (!pdf) return;
-  const n = pdf.numPages; let abortar = false, hecho = false;
+  const n = pdf.numPages; let abortar = false, hecho = false, aplicando = false;
+  ocrAbierto = true;                                              // mientras el diálogo esté abierto, abrir otro PDF se deja en cola (ver ocrEspera)
+  DT.addEventListener('close', () => { ocrAbierto = false; const f = ocrCola; ocrCola = null; if (f) setTimeout(f, 0); }, {once: true});
+  const ui = (id, fn) => { const e = $(id); if (e) fn(e); };     // el diálogo pudo cerrarse (Esc sin gesto previo): sin elemento no hay nada que pintar
   const lang0 = OCR_IDIOMAS.some(x => x[0] === cfg.ocrLang) ? cfg.ocrLang : 'spa';
   dialogo({titulo: 'Reconocer texto (OCR)', verbo: 'Reconocer texto', ancho: 460,
-    cancelar: () => { abortar = true; api.ocrCancel(); },       // termina el hilo del OCR de verdad, también a mitad de página
+    cancelar: () => { if (aplicando) { toast('Añadiendo el texto al PDF… un momento.'); return; } abortar = true; api.ocrCancel(); },       // termina el hilo del OCR de verdad, también a mitad de página
     cuerpo: box => {
       const f = campos(box, `<fieldset class="fs" id="oc-opt">
         <label class="fld"><span>Idioma del texto</span><select id="oc-l">${OCR_IDIOMAS.map(([v, t]) => `<option value="${v}"${v === lang0 ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -84,9 +87,14 @@ function ocrDialogo() {
       if (red.length) return 'Tienes zonas marcadas en «Ocultar». Aplica la redacción o quita las marcas antes de reconocer texto.';
       if (!await aplicarTodo()) return false;                     // trazos y campos pendientes quedan escritos antes
       const lang = $('oc-l').value; cfg.ocrLang = lang; saveCfg();
+      const doc0 = pdf, bytes0 = bytes;                           // el documento sobre el que se trabaja: si cambia a mitad, no se aplica nada
       let lista = idx, omitidas = 0;
       if ($('oc-skip').checked) {
-        lista = []; for (const i of idx) { if (ocrSinTexto(await textoPagina(pdf, i + 1))) lista.push(i); else omitidas++; }
+        lista = [];
+        for (const i of idx) {                                    // ya tiene texto: mucho texto, o algo de texto sin ser una imagen de página entera
+          const car = ocrCaracteres(await textoPagina(doc0, i + 1));
+          if (car >= 40 || (car >= 8 && !await ocrEscaneada(doc0, i + 1))) omitidas++; else lista.push(i);
+        }
         if (!lista.length) return 'Esas páginas ya tienen texto. Desmarca «Omitir las páginas que ya tienen texto» para reconocerlas igualmente.';
       }
       const barra = $('oc-bar'), est = $('oc-st'), total = lista.length, res = [], textos = new Map(), confs = [];
@@ -101,7 +109,7 @@ function ocrDialogo() {
           if (abortar) break;
           est.textContent = total === 1 ? `Reconociendo la página ${i + 1}…` : `Reconociendo la página ${i + 1} (${k + 1} de ${total})…`;
           ocrFrac = 0; ocrPag = () => { barra.value = Math.round((k + ocrFrac) / total * 1000); }; ocrPag();
-          const p = await pdf.getPage(i + 1), b0 = p.getViewport({scale: 1});
+          const p = await doc0.getPage(i + 1), b0 = p.getViewport({scale: 1});
           const s = Math.min(OCR_DPI / 72, OCR_MAX_LADO / Math.max(b0.width, b0.height), Math.sqrt(OCR_MAX_PX / (b0.width * b0.height))), vp = p.getViewport({scale: s});
           cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
           await p.render({canvasContext: cv.getContext('2d'), viewport: vp, background: '#fff', annotationMode: pdfjsLib.AnnotationMode.DISABLE}).promise;   // sin anotaciones: solo lo que hay impreso en la página
@@ -121,18 +129,21 @@ function ocrDialogo() {
       } finally {
         cv.width = cv.height = 0; ocrPag = null;
         await api.ocrEnd().catch(() => {});                          // libera la memoria del wasm
-        const op = $('oc-opt'), pp = $('oc-p');                      // el diálogo pudo cerrarse (Esc sin gesto previo): no hay nada que restaurar
-        if (op && pp) { op.disabled = false; pp.hidden = true; }
+        ui('oc-opt', e => { e.disabled = false; }); ui('oc-p', e => { e.hidden = true; });
       }
       if (abortar) { toast('Reconocimiento cancelado. El PDF no cambió.'); return false; }
       if (!res.length) return saltadas ? 'Ninguna página se pudo reconocer a tiempo.' : 'No se encontró texto en esas páginas. Si están giradas o muy borrosas, rótalas o prueba con otro idioma.';
-      est.textContent = 'Añadiendo el texto al PDF…'; $('oc-p').hidden = false; barra.removeAttribute('value');
+      if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió mientras se reconocía el texto; no se aplicó nada.';
+      est.textContent = 'Añadiendo el texto al PDF…'; ui('oc-p', e => { e.hidden = false; }); barra.removeAttribute('value');
+      aplicando = true; ui('tcancel', e => { e.disabled = true; });   // en esta fase ya no se puede cancelar
       const msg = res.length === 1 ? `Texto reconocido en la página ${res[0].i + 1}` : `Texto reconocido en ${res.length} páginas`;
-      const ok = await editar(d => ocrAplicar(d, res), msg, {ligera: res.map(r => r.i)});
-      $('oc-p').hidden = true;
+      let ok;
+      try { ok = await editar(d => ocrAplicar(d, res), msg, {ligera: res.map(r => r.i)}); }
+      finally { aplicando = false; ui('tcancel', e => { e.disabled = false; }); ui('oc-p', e => { e.hidden = true; }); }
       if (!ok) return editar.err || 'No se pudo añadir el texto al PDF.';
       ocrDetectar(pdf, seq);                                         // si aún quedan páginas sin texto, el aviso sigue
       ocrTextos = textos; hecho = true;
+      if (!DT.open) { toast(msg); return false; }                  // se cerró el diálogo mientras tanto: el texto ya está aplicado
       $('oc-opt').hidden = true; $('oc-res').hidden = false;
       const conf = Math.round(confs.reduce((a, c) => a + c, 0) / confs.length);
       DT.addEventListener('close', () => { $('tcancel').textContent = 'Cancelar'; }, {once: true});

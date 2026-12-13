@@ -7,11 +7,13 @@ Componentes de terceros incluidos en Mi PDF
   Son subconjuntos del original: latín, latín extendido, griego, cirílico, puntuación y moneda (pyftsubset de fonttools; sin renombrar glifos).
 - pdf.js 3.11.174 (lib/pdf.min.js, lib/pdf.worker.min.js). Licencia Apache 2.0.
 - pdf-lib 1.17.1 (lib/pdf-lib.min.js). Licencia MIT.
-- OCR (Mi PDF 1.4): todo se ejecuta en local, sin red. Texto completo de la licencia Apache 2.0 en lib/ocr/LICENSE-Apache-2.0.txt.
-  * tesseract.js 7.0.0 (node_modules/tesseract.js). Licencia Apache 2.0. https://github.com/naptha/tesseract.js
-  * tesseract.js-core 7.0.0 (node_modules/tesseract.js-core: tesseract-core-lstm / -simd-lstm / -relaxedsimd-lstm, .js y .wasm). Licencia Apache 2.0.
-    Es Tesseract OCR 5 (Apache 2.0, https://github.com/tesseract-ocr/tesseract) y Leptonica (BSD 2 cláusulas) compilados a WebAssembly.
+- OCR (Mi PDF 1.4): todo se ejecuta en local, sin red. Texto completo de la licencia Apache 2.0 en lib/ocr/LICENSE-Apache-2.0.txt
+  y de la licencia BSD de 2 cláusulas de Leptonica en lib/ocr/LICENSE-Leptonica-BSD2.txt.
+  * tesseract.js 7.0.0 (node_modules/tesseract.js, solo la parte para Node). Licencia Apache 2.0. https://github.com/naptha/tesseract.js
+  * tesseract.js-core 7.0.0 (node_modules/tesseract.js-core: tesseract-core.js/.wasm, tesseract-core-simd.js/.wasm y tesseract-core-relaxedsimd.js/.wasm).
+    Licencia Apache 2.0. Es Tesseract OCR 5 (Apache 2.0, https://github.com/tesseract-ocr/tesseract) y Leptonica (BSD 2 cláusulas,
+    http://www.leptonica.org) compilados a WebAssembly.
   * Datos de idioma español e inglés (lib/ocr/lang/spa.traineddata.gz y eng.traineddata.gz): tessdata_best en versión entera (4.0.0_best_int),
     del paquete npm @tesseract.js-data/spa y @tesseract.js-data/eng. Licencia Apache 2.0. https://github.com/tesseract-ocr/tessdata_best
-  * Dependencias de tesseract.js que se empaquetan: zlibjs 0.3.1 (MIT), regenerator-runtime 0.13.11 (MIT), is-url 1.2.4 (MIT), bmp-js 0.1.0 (MIT),
-    node-fetch 2.7.0 (MIT), wasm-feature-detect 1.10.1 (Apache 2.0), idb-keyval 6.3.0 (Apache 2.0).
+  * Dependencias de tesseract.js que se empaquetan: regenerator-runtime 0.13.11 (MIT), is-url 1.2.4 (MIT), bmp-js 0.1.0 (MIT) y
+    wasm-feature-detect 1.10.1 (Apache 2.0). No se empaquetan zlibjs, idb-keyval ni node-fetch (solo los usa la versión para navegador).
