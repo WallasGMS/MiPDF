@@ -49,7 +49,7 @@ Meta: acercar Mi PDF a las funciones de pago de Acrobat que se pueden hacer bien
 8. Comprimir/optimizar (object streams de pdf-lib; avisar que el ahorro es limitado).
 
 ## Fuera de alcance (no se puede bien en local sin librerías pesadas)
-- OCR, convertir a Word/Excel, editar el texto original del PDF.
+- Convertir a Word/Excel, editar el texto original del PDF. (El OCR entró en la 1.4.0: ver abajo.)
 
 ## Versión 1.3.0 (hecha)
 **Tanda A — visor completo**: contraseña al abrir (diálogo propio, reintento, cancelar), imprimir (Ctrl+P: todo, página o rango; 150/200 ppp),
@@ -71,3 +71,27 @@ Una entrada en `CMD` (app.js): `g` sección, `t` título, `d` descripción, `k` 
 - Campos de formulario con Unicode: la apariencia usa Noto, pero el `/DA` del campo sigue siendo Helvetica: otro programa que regenere el campo puede perder los caracteres no WinAnsi.
 - Recortar solo oculta (CropBox); no borra el contenido. Los marcadores que apuntan a páginas borradas no se limpian.
 - Imprimir rasteriza cada página (JPEG): se pierde el texto vectorial en el papel a cambio de poder usar el diálogo del sistema.
+
+## Versión 1.4.0 — OCR sin conexión (hecha)
+**Qué hace**: «Reconocer texto (OCR)» (Ctrl+K → Texto, o el aviso de arriba) deja el PDF escaneado buscable y seleccionable.
+- **Motor**: tesseract.js 7.0.0 + tesseract.js-core 7.0.0 (Tesseract 5, LSTM, WebAssembly) en un hilo del **proceso principal** (`ocr-main.js`, mismo patrón que qpdf: carga perezosa,
+  `asarUnpack`, tiempo máximo, mensajes sin rutas). El renderer no ejecuta wasm y la CSP no cambió. Los datos de idioma son `lib/ocr/lang/{spa,eng}.traineddata.gz`
+  (tessdata_best entero, 2,1 MB + 3,0 MB); se leen directo de la app con `cacheMethod:'none'`: sin red, sin descargas y sin escribir cachés. Licencias en `lib/LICENCIAS.txt`.
+- **Aviso**: al abrir un PDF se mira (en segundo plano, hasta 20 páginas repartidas) si alguna no tiene texto y sí imágenes; muestra una barra discreta con «Reconocer texto (OCR)» y una X
+  para descartarla (se recuerda solo durante la sesión).
+- **Diálogo** (`ocr-ui.js`, se carga solo al usarlo): idioma (Español / Inglés / Español e inglés, se recuerda), páginas (actual / todas / rango) y «Omitir las páginas que ya tienen texto» (activado).
+  Cada página se dibuja a 300 ppp (tope: 5200 px de lado y 24 Mpíxeles; una página enorme se reconoce a menos ppp), sin anotaciones, y viaja como PNG al hilo del OCR.
+- **Capa de texto**: palabra por palabra, modo de render 3 (invisible), Noto Sans incrustada (subconjunto), cada palabra con su espacio detrás (así «hola mundo» se busca bien) y estirada a su caja con `Tz`.
+  Las coordenadas salen del mismo viewport de pdf.js con el que se dibujó la imagen, así que respetan `/Rotate`, MediaBox/CropBox con desplazamiento y la inclinación de la línea base.
+  Se aplica con `editar()` (una sola edición: Ctrl+Z la deshace, Ctrl+S la guarda, los PDF con contraseña se vuelven a cifrar con el flujo de siempre) y recarga solo las páginas tocadas.
+- **Progreso y cancelación**: barra por página con avance dentro de la página; Cancelar o Esc terminan el hilo de verdad (también a mitad de página) y el PDF no cambia. Una página que tarda más de 3 min se salta.
+- **Extras**: «Copiar texto reconocido» y «Guardar como .txt» (UTF-8) al terminar.
+
+### Límites conocidos (OCR)
+- Texto en horizontal: una página cuyo contenido está girado (escaneada de lado) hay que rotarla antes; no hay detección automática de orientación ni de idioma.
+- No reconoce escritura a mano ni tablas complejas; el texto en columnas sale en el orden que decide Tesseract. Solo español e inglés (otros idiomas = otro `.traineddata.gz` en `lib/ocr/lang` y en la lista `IDIOMAS` de `ocr-main.js`).
+- Los caracteres que Noto Sans (la fuente incluida) no tiene se descartan de la capa de texto.
+- Cancelar descarta lo reconocido hasta ese momento (no se aplica nada a medias). Reconocer páginas que ya tenían texto añade una segunda capa (por eso «Omitir» está activado).
+- El PDF crece unos KB por página (el texto invisible); la imagen original no se toca ni se comprime.
+- Una página tarda unos 1–3 s en un equipo actual; los escaneos grandes o con mucho texto, bastante más.
+
