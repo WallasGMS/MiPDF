@@ -5,7 +5,7 @@ const path = require('path');
 
 const IDIOMAS = new Set(['spa', 'eng', 'spa+eng']);
 const MAX_IMG = 120 * 1024 * 1024;          // una página a 300 ppp pesa unos MB; esto es solo un tope de cordura
-const TIEMPO_PAGINA = 180000;               // una página que tarda más de 3 minutos se da por perdida
+let TIEMPO_PAGINA = 180000;               // una página que tarda más de 3 minutos se da por perdida
 const sinAsar = p => p.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);   // un Worker no lee de dentro del .asar
 
 let T = null, w = null, idioma = '', cola = Promise.resolve(), gen = 0, emitir = () => {}, soltar = null;
@@ -81,4 +81,4 @@ function registrar(ipcMain, enviar) {
   ipcMain.handle('ocr-cancel', async () => { await matar(); return true; });   // termina el hilo de verdad, también a mitad de página
   ipcMain.handle('ocr-end', async () => { await matar(); return true; });      // libera la memoria del wasm
 }
-module.exports = { registrar, matar, preparar, reconocer };
+module.exports = { registrar, matar, preparar, reconocer, _tiempo: ms => { TIEMPO_PAGINA = ms; } };   // _tiempo: solo para pruebas

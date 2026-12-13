@@ -121,7 +121,8 @@ function ocrDialogo() {
       } finally {
         cv.width = cv.height = 0; ocrPag = null;
         await api.ocrEnd().catch(() => {});                          // libera la memoria del wasm
-        if (!hecho) { $('oc-opt').disabled = false; $('oc-p').hidden = true; }
+        const op = $('oc-opt'), pp = $('oc-p');                      // el diálogo pudo cerrarse (Esc sin gesto previo): no hay nada que restaurar
+        if (op && pp) { op.disabled = false; pp.hidden = true; }
       }
       if (abortar) { toast('Reconocimiento cancelado. El PDF no cambió.'); return false; }
       if (!res.length) return saltadas ? 'Ninguna página se pudo reconocer a tiempo.' : 'No se encontró texto en esas páginas. Si están giradas o muy borrosas, rótalas o prueba con otro idioma.';
