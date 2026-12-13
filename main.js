@@ -270,6 +270,11 @@ ipcMain.handle('qpdf-encrypt', async (_e, { data, abrir, owner, info }) => {
   return { data: aBuf(r.out['out.pdf']) };
 });
 
+// --- OCR (tesseract.js, en su propio hilo; ocr-main.js no carga la librería hasta la primera página) ---
+const ocr = require('./ocr-main');
+ocr.registrar(ipcMain, send);
+app.on('before-quit', () => { ocr.matar(); });
+
 // --- fuentes y librerías empaquetadas (el renderer no puede hacer fetch de file://) ---
 const LIB_OK = new Set(['NotoSans-Regular.ttf', 'NotoSans-Bold.ttf']);
 ipcMain.handle('lib-bytes', (_e, name) => {

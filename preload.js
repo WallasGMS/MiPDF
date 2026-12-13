@@ -23,6 +23,11 @@ contextBridge.exposeInMainWorld('api', {
   openExternal: inv('open-external'),   // solo http/https/mailto; devuelve {ok} o {error}
   qpdfDecrypt: inv('qpdf-decrypt'),     // {data, password} -> {data sin cifrar, info} | {error:'clave'|texto}
   qpdfEncrypt: inv('qpdf-encrypt'),     // {data, abrir, owner, info} -> {data cifrado AES-256} | {error}
+  ocrInit: inv('ocr-init'),             // 'spa' | 'eng' | 'spa+eng' -> {ok} | {error}
+  ocrPage: inv('ocr-page'),             // PNG de una página -> {lineas:[{words:[{t,x0,y0,x1,y1,c}], bl}], conf} | {error, cancelado?, timeout?}
+  ocrCancel: inv('ocr-cancel'),         // termina el hilo del OCR aunque esté a mitad de página
+  ocrEnd: inv('ocr-end'),               // libera el OCR (memoria del wasm)
+  onOcrProgress: on('ocr-progress'),    // {p: 0..1} dentro de la página actual
   libBytes: inv('lib-bytes'),           // fuentes Noto empaquetadas: {data} | {error}
   print: inv('print'),                  // imprime el contenedor #printarea ya preparado por el renderer
   // cambios sin guardar
