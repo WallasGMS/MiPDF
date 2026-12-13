@@ -413,6 +413,23 @@ body[data-tool=formulario] .fb{pointer-events:auto}
 /* aviso de solo lectura */
 #ro{padding:8px 14px;background:var(--mark);color:#18202C;font-weight:600;border-bottom:1px solid var(--line)}
 #ro[hidden]{display:none}
+/* aviso de PDF escaneado (OCR) */
+#ocrb{display:flex;align-items:center;gap:12px;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--line);color:var(--ink)}
+#ocrb[hidden]{display:none}
+#ocrb>span{flex:1;min-width:0}
+#ocrb .btn{height:30px}
+/* OCR: progreso y resultado */
+.ocrp{display:flex;flex-direction:column;gap:8px}
+.ocrp[hidden],.ocrr[hidden],fieldset[hidden]{display:none}
+.ocrp progress{width:100%;height:10px;appearance:none;-webkit-appearance:none;border:0;border-radius:6px;background:var(--hover);overflow:hidden}
+.ocrp progress::-webkit-progress-bar{background:var(--hover);border-radius:6px}
+.ocrp progress::-webkit-progress-value{background:var(--ink);border-radius:6px;transition:width .2s}
+.ocrp small,.ocrr small{color:var(--muted)}
+.ocrr{display:flex;flex-direction:column;gap:10px}
+.ocrr .acts{display:flex;gap:8px;flex-wrap:wrap}
+.ocrr .btn{border-color:var(--line)}
+fieldset:disabled .rad,fieldset:disabled .fld{opacity:.55}
+@media (prefers-reduced-motion:reduce){.ocrp progress::-webkit-progress-value{transition:none}}
 /* contraseña */
 #dclave{width:420px;max-width:calc(100% - 32px)}
 #dclave h2{margin:0;padding:18px 22px 4px;font-size:16px}
@@ -458,7 +475,7 @@ body[data-vista=gris] .page>canvas,body[data-vista=gris] .thumb canvas{filter:gr
 #vmenu button[aria-checked=true]::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--mark);box-shadow:0 0 0 1.5px var(--ink)}
 #vmenu button[aria-checked=false]::before{content:'';width:8px;height:8px}
 /* pantalla completa (F11): solo el documento */
-body.fs #top,body.fs #side,body.fs #rail,body.fs #opts,body.fs #tools,body.fs #hint,body.fs #nav,body.fs #ro{display:none!important}
+body.fs #top,body.fs #side,body.fs #rail,body.fs #opts,body.fs #tools,body.fs #hint,body.fs #nav,body.fs #ro,body.fs #ocrb{display:none!important}
 body.fs #viewer{padding-left:0!important}
 
 /* recortar */

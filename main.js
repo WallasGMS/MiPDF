@@ -181,6 +181,14 @@ ipcMain.handle('save-many', async (_e, files) => {
   return n;
 });
 
+ipcMain.handle('save-text', async (_e, text, name) => {   // texto reconocido por el OCR -> .txt (UTF-8)
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(String(name || 'texto.txt')), filters: [{ name: 'Texto', extensions: ['txt'] }] });
+  if (r.canceled) return null;
+  const dest = /\.txt$/i.test(r.filePath) ? r.filePath : r.filePath + '.txt';
+  try { fs.writeFileSync(dest, String(text), 'utf8'); return { name: path.basename(dest) }; }
+  catch { return { error: `No se pudo guardar en «${path.basename(dest)}».` }; }
+});
+
 // --- imágenes para insertar ---
 ipcMain.handle('open-image', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg'] }] });

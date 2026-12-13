@@ -84,13 +84,14 @@ const ICONS = {
   unlock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   chev:'<path d="m9 6 6 6-6 6"/>',
   crop:'<path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/>',
-  expand:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'
+  expand:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  scan:'<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 9h10M7 12h10M7 15h6"/>'
 };
 const icono = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 document.querySelectorAll('i[data-i]').forEach(el => { el.outerHTML = icono(el.dataset.i); });
 
 // ---------- ajustes ----------
-const DEF = {theme:'system', zoom:130, size:14, auto:true, repo:'WallasGMS/MiPDF', fhl:true, vista:'normal', busca:{caso:false, palabra:false, tildes:true}};
+const DEF = {theme:'system', zoom:130, size:14, auto:true, repo:'WallasGMS/MiPDF', fhl:true, vista:'normal', ocrLang:'spa', busca:{caso:false, palabra:false, tildes:true}};
 const cfg = Object.assign({}, DEF, JSON.parse(localStorage.getItem('mipdf') || '{}'));
 const ANN0 = {resaltar:{color:'#FFD23F', opacity:55}, dibujar:{color:'#2F6FEB', width:3, opacity:100}, forma:{color:'#E5484D', width:3, opacity:100, shape:'rect'},
   texto:{color:'#000000'}, nota:{color:'#FFD23F'}, firmar:{color:'#2F6FEB'}, ocultar:{color:'#000000'}};
@@ -307,7 +308,7 @@ async function cargar(b, o = {}) {
   titulo(); pintarSel(); actualizarPagina(); pintarAviso();
   if (!$('find').hidden) buscar(false);
   if (jsBytes !== b) { jsBytes = b; sucio = false; scripts = []; jsListo = false; if ($('jsp').classList.contains('open')) cargarJS(); if (formN) revisarForm(); }
-  corregirTamanos(doc, my); pintarMarcadores(doc);     // en segundo plano
+  corregirTamanos(doc, my); pintarMarcadores(doc); ocrDetectar(doc, my);     // en segundo plano
 }
 async function corregirTamanos(doc, my) {             // lee el tamaño real de cada página sin bloquear la interfaz; el navegador mantiene lo que se está leyendo
   const pgs = $('viewer').children, ths = $('thumbs').children;
@@ -1695,7 +1696,8 @@ $('tform').onsubmit = async e => {
   e.preventDefault(); if (dtBusy || !dtOk) return;
   dtBusy = true; const lbl = $('tok').textContent, er = $('terr'); $('tok').disabled = true; $('tcancel').disabled = !dtAbort; er.textContent = ''; er.className = '';
   let r; try { r = await dtOk(); } catch (x) { r = 'No se pudo: ' + x.message; }
-  dtBusy = false; $('tcancel').disabled = false; $('tok').disabled = false; $('tok').textContent = lbl;
+  dtBusy = false; $('tcancel').disabled = false; $('tok').disabled = false; $('tok').textContent = r && r.verbo || lbl;
+  if (r && r.ok) dtOk = r.ok;                          // sigue abierto con otra acción (p. ej. «Listo» al acabar el OCR)
   if (typeof r === 'string') er.textContent = r; else if (r && r.info) { er.textContent = r.info; er.className = 'info'; } else if (r !== false) DT.close();
 };
 $('tcancel').onclick = () => { if (dtBusy) dtAbort && dtAbort(); else DT.close(); };
@@ -1712,10 +1714,10 @@ const enDoc = async (fn, msg) => (await editar(fn, msg)) ? undefined : (editar.e
 // fontkit (760 KB) y las fuentes se cargan la primera vez que hacen falta.
 const SOPORTA = /^[\t\n\r\u0020-\u007E\u00A0-\u024F\u0259\u02B0-\u036F\u0370-\u03FF\u0400-\u052F\u1E00-\u1EFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2116\u2122\u2190-\u2193\u2212\u2215\u221E\u2248\u2260\u2264\u2265\u25CF\u2713]*$/;   // lo que trae la fuente Noto incluida
 let fkP = null; const fuenteBytes = {};
-async function fuenteTexto(d, texto, negrita) {
+async function fuenteTexto(d, texto, negrita, noto) {      // noto = true: siempre Noto Sans (el texto invisible del OCR), aunque todo sea WinAnsi
   await cargarPL();
   const t = String(texto ?? '');
-  if (WINANSI.test(t)) return d.embedFont(negrita ? StandardFonts.HelveticaBold : StandardFonts.Helvetica);
+  if (!noto && WINANSI.test(t)) return d.embedFont(negrita ? StandardFonts.HelveticaBold : StandardFonts.Helvetica);
   if (!SOPORTA.test(t)) { const mal = [...new Set([...t].filter(c => !SOPORTA.test(c)))].slice(0, 5).join(' '); throw aviso('Hay caracteres que Mi PDF no sabe escribir en un PDF: ' + mal + '. Usa letras latinas, griegas o cirílicas, números y signos comunes.'); }
   fkP ||= cargarScript('lib/fontkit.umd.min.js').catch(e => { fkP = null; throw e; });
   await fkP; d.registerFontkit(fontkit);
@@ -3065,6 +3067,7 @@ const CMD = [
   {g: 'Modificar el documento', ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto suave sobre las páginas, como «Borrador».', f: () => marcaAgua(), edita: true},
   {g: 'Modificar el documento', ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: () => numeros(), edita: true, kw: 'encabezado pie paginacion'},
   {g: 'Modificar el documento', ic: 'bolt', t: 'Optimizar', d: 'Quita lo que sobra para que pese menos.', f: () => optimizar(), edita: true, kw: 'comprimir reducir tamaño'},
+  {g: 'Texto', ic: 'scan', t: 'Reconocer texto (OCR)', d: 'Hace buscable y seleccionable el texto de un PDF escaneado, sin salir de tu computadora.', f: () => ocrAbrir(), edita: true, kw: 'ocr escaneado escaner reconocer texto imagen buscar copiar'},
   {g: 'Imágenes', ic: 'download', t: 'Exportar como imágenes', d: 'Guarda páginas como archivos PNG.', f: () => exportarPng(), kw: 'png guardar paginas'},
   {g: 'Imágenes', ic: 'images', t: 'Crear PDF desde imágenes', d: 'Junta fotos o capturas en un PDF nuevo.', f: () => desdeImagenes(false), libre: true, kw: 'fotos jpg png'},
   {g: 'Imágenes', ic: 'imgplus', t: 'Añadir imágenes como páginas', d: 'Pon cada imagen en una página nueva, al final.', f: () => desdeImagenes(true), edita: true},
@@ -3185,6 +3188,31 @@ async function descifrar(f) {
 function pintarAviso() {
   $('ro').hidden = !soloLectura; $('ro').textContent = soloLectura; document.body.classList.toggle('ro', !!soloLectura);
 }
+
+// ---------- OCR: aviso de PDF escaneado y carga perezosa de la pantalla ----------
+// ocr-ui.js (diálogo, render a 300 ppp, capa de texto) y el motor del proceso principal solo se cargan al usar el OCR.
+const ocrNo = new Set();                                 // documentos cuyo aviso se descartó (solo esta sesión)
+let ocrP = null;
+const ocrCargar = () => ocrP ||= cargarScript('ocr-ui.js').catch(e => { ocrP = null; throw e; });
+const ocrAbrir = hacer(async () => { await ocrCargar(); ocrDialogo(); });
+const ocrSinTexto = t => t.items.map(it => it.str).join('').replace(/\s/g, '').length < 8;
+async function ocrDetectar(doc, my) {                    // muestra el aviso si alguna página (de una muestra de hasta 20) no tiene texto pero sí imágenes
+  const av = $('ocrb'); av.hidden = true;
+  if (soloLectura || ocrNo.has(name)) return;
+  const n = doc.numPages, paso = Math.max(1, Math.ceil(n / 20)), O = pdfjsLib.OPS, imgs = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintJpegXObject].filter(x => x !== undefined));
+  for (let i = 1; i <= n; i += paso) {
+    await new Promise(r => setTimeout(r, 40));           // sin competir con el dibujo de las páginas
+    if (my !== seq) return;
+    let ok = false;
+    try {
+      if (ocrSinTexto(await textoPagina(doc, i))) { const p = await doc.getPage(i); ok = (await p.getOperatorList()).fnArray.some(f => imgs.has(f)); p.cleanup(); }
+    } catch { return; }
+    if (my !== seq) return;
+    if (ok) { av.hidden = false; return; }
+  }
+}
+$('ocrgo').onclick = ocrAbrir;
+$('ocrno').onclick = () => { ocrNo.add(name); $('ocrb').hidden = true; };
 
 // ---------- vista de lectura y pantalla completa ----------
 const VISTAS = [['normal', 'Normal'], ['oscuro', 'Papel oscuro'], ['sepia', 'Sepia'], ['contraste', 'Alto contraste'], ['gris', 'Escala de grises']];
