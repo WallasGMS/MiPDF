@@ -210,7 +210,8 @@ function lienzo(doc, vp1, n, k, texto) {
   return c;
 }
 function ajustarTam(c, p) {                           // tamaño real de la página (el provisional era el de la primera)
-  const vp = p.getViewport({scale: 1}), w = vp.width * c._k, h = vp.height * c._k;
+  const vp = p.getViewport({scale: 1}), w = vp.width * c._k, h = vp.height * c._k, pg0 = c._txt && c.parentNode;
+  if (pg0) pg0._vp1 = vp;                             // siempre el real: lleva el origen (viewBox) para convertir coordenadas
   if (Math.abs(parseFloat(c.style.width) - w) < .5 && Math.abs(parseFloat(c.style.height) - h) < .5) return vp;
   c.style.width = w + 'px'; c.style.height = h + 'px';
   const pg = c._txt && c.parentNode;
@@ -305,7 +306,7 @@ async function cargar(b, o = {}) {
   document.body.classList.add('loaded');
   titulo(); pintarSel(); actualizarPagina(); pintarAviso();
   if (!$('find').hidden) buscar(false);
-  if (jsBytes !== b) { jsBytes = b; sucio = false; scripts = null; if ($('jsp').classList.contains('open')) cargarJS(); if (formN) revisarForm(); }
+  if (jsBytes !== b) { jsBytes = b; sucio = false; scripts = []; jsListo = false; if ($('jsp').classList.contains('open')) cargarJS(); if (formN) revisarForm(); }
   corregirTamanos(doc, my); pintarMarcadores(doc);     // en segundo plano
 }
 async function corregirTamanos(doc, my) {             // lee el tamaño real de cada página sin bloquear la interfaz; el navegador mantiene lo que se está leyendo
@@ -316,7 +317,7 @@ async function corregirTamanos(doc, my) {             // lee el tamaño real de 
     let p; try { p = await doc.getPage(n); } catch { return; }
     if (my !== seq) return;
     const pg = pgs[n - 1], vp = p.getViewport({scale: 1}); if (!pg) return;
-    if (Math.abs(pg._vp1.width - vp.width) < .01 && Math.abs(pg._vp1.height - vp.height) < .01 && pg._vp1.rotation === vp.rotation) continue;
+    if (Math.abs(pg._vp1.width - vp.width) < .01 && Math.abs(pg._vp1.height - vp.height) < .01 && pg._vp1.rotation === vp.rotation && pg._vp1.viewBox.every((v, j) => Math.abs(v - vp.viewBox[j]) < .01)) continue;
     const c = pg.querySelector('canvas'); ajustarTam(c, p); pg._vp1 = vp;
     const t = ths[n - 1] && ths[n - 1].querySelector('canvas'); if (t) { t.style.width = vp.width * t._k + 'px'; t.style.height = vp.height * t._k + 'px'; }
   }
@@ -483,9 +484,11 @@ async function editar(fn, ok, o = {}) {
     const doc = await leerPdf(bytes);
     const r = await fn(doc);
     const out = r instanceof Uint8Array ? r : await doc.save({updateFieldAppearances: false});   // pdf-lib redibujaría TODOS los campos (con Helvetica): cada acción redibuja solo el suyo
-    guardarUndo(bytes);
-    if (o.ligera && !formN && tool !== 'formulario' && await recargaLigera(out, o.ligera)) { /* solo se redibujan las páginas tocadas */ }
-    else await cargar(out);
+    const b0 = bytes; guardarUndo(b0);
+    try {
+      if (o.ligera && !formN && tool !== 'formulario' && await recargaLigera(out, o.ligera)) { /* solo se redibujan las páginas tocadas */ }
+      else await cargar(out);
+    } catch (e) { if (undo[undo.length - 1] === b0) { undo.pop(); undoMem -= b0.length; } throw e; }   // no cambió nada: que Deshacer no devuelva el mismo documento
     toast(ok, 'Deshacer', deshacer);
     return true;
   } catch (e) { editar.err = e.message; toast(e.completo ? e.message : 'No se pudo: ' + e.message); return false; }
@@ -610,16 +613,24 @@ async function subdoc(doc, idx) {
   return n.save();
 }
 const base = () => name.replace(/\.pdf$/i, '');
+// Las copias que salen de un PDF protegido (extraer, dividir) llevan la misma protección: si no, serían una forma de saltársela.
+async function conProteccion(data) {
+  if (!cif || cif.mantener === false) return data;
+  const e = await api.qpdfEncrypt({data, abrir: cif.abrir, owner: cif.owner || crypto.randomUUID(), info: cif.info});
+  if (!e || !e.data) throw aviso(e && e.error || 'No se pudo proteger la copia. Quita la protección del documento («Quitar la protección») si quieres guardarla sin contraseña.');
+  return new Uint8Array(e.data);
+}
+const avisoProt = uno => cif && cif.mantener !== false ? (uno ? (cif.abrir ? ' Lleva la misma contraseña.' : ' Lleva las mismas restricciones.') : (cif.abrir ? ' Llevan la misma contraseña.' : ' Llevan las mismas restricciones.')) : '';
 async function extraer() {
-  const f = await api.save(await subdoc(await leerPdf(bytes), orden()), base() + '_extracto.pdf');
-  if (f) toast('Guardado ' + f);
+  const f = await api.save(await conProteccion(await subdoc(await leerPdf(bytes), orden())), base() + '_extracto.pdf');
+  if (f) toast('Guardado ' + f + '.' + avisoProt(true));
 }
 $('brot').onclick = rotar; $('bdel').onclick = borrar; $('bext').onclick = hacer(extraer);
 $('bsplit').onclick = hacer(async () => {
   const doc = await leerPdf(bytes), idx = sel.size ? orden() : [...Array(doc.getPageCount()).keys()], files = [];
-  for (const i of idx) files.push({name: `${base()}_p${i + 1}.pdf`, data: await subdoc(doc, [i])});
+  for (const i of idx) files.push({name: `${base()}_p${i + 1}.pdf`, data: await conProteccion(await subdoc(doc, [i]))});
   const n = await api.saveMany(files);
-  if (n) toast(`${n} PDF guardados en la carpeta`);
+  if (n) toast(`${n} PDF guardados en la carpeta.` + avisoProt());
 });
 $('bmerge').onclick = hacer(async () => {
   if (soloLectura) return toast(soloLectura);
@@ -638,7 +649,7 @@ async function guardar(como) {                        // true si el archivo qued
   if (!bytes) return false;
   if (red.length) { toast('Tienes zonas marcadas sin aplicar. Pulsa «Aplicar redacción» o quita las marcas antes de guardar.'); return false; }   // guardarlo así dejaría el texto a la vista
   if (!await aplicarTodo()) return false;
-  if (sucio && !await editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF')) return false;   // el JS editado se guarda con el archivo
+  if (sucio && jsListo && scripts && !await editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF')) return false;   // el JS editado se guarda con el archivo
   if (!como && !cambios()) { toast('No hay cambios que guardar'); return true; }
   const data = bytes;
   let salida = data;
@@ -662,11 +673,12 @@ function preguntarProteccion() {                       // true = mantener, false
   return new Promise(res => {
     let v = null;
     dialogo({titulo: 'Este PDF tenía contraseña', verbo: 'Guardar', ancho: 460, cuerpo: box => {
-      campos(box, `<p>Abriste «${esc(name)}» con su contraseña y lo has editado. ¿Cómo quieres guardarlo?</p>
+      const pw = !!(cif && cif.abrir);                // false = solo tenía restricciones de uso, se abría sin contraseña
+      campos(box, `<p>${pw ? `Abriste «${esc(name)}» con su contraseña y lo has editado.` : `«${esc(name)}» tiene restricciones de uso (imprimir, copiar o editar) y lo has editado.`} ¿Cómo quieres guardarlo?</p>
         <fieldset class="fs"><legend class="sr">Protección al guardar</legend>
-        <label class="rad"><input type="radio" name="pk" value="1" checked>Mantener la contraseña (recomendado)</label>
-        <label class="rad"><input type="radio" name="pk" value="0">Guardar sin contraseña</label></fieldset>
-        <p class="note">Con la contraseña, el archivo queda cifrado (AES-256) y conserva sus permisos de impresión, copia y edición.</p>`);
+        <label class="rad"><input type="radio" name="pk" value="1" checked>${pw ? 'Mantener la contraseña (recomendado)' : 'Mantener las restricciones (recomendado)'}</label>
+        <label class="rad"><input type="radio" name="pk" value="0">${pw ? 'Guardar sin contraseña' : 'Guardar sin restricciones'}</label></fieldset>
+        <p class="note">${pw ? 'Con la contraseña, el archivo queda cifrado (AES-256) y conserva sus permisos de impresión, copia y edición.' : 'El archivo se abrirá sin contraseña y conservará sus permisos de impresión, copia y edición.'}</p>`);
     }, ok: () => { v = document.querySelector('input[name=pk]:checked').value === '1'; }});
     DT.addEventListener('close', () => res(v), {once: true});
   });
@@ -925,7 +937,7 @@ function ponerTexto({pg, c, i}, e) {
     if (hecho) return; hecho = true;
     const t = inp.value; inp.remove();
     if (!ok || !t.trim()) return;
-    const vp = pg._vp1, [px, py] = vp.convertToPdfPoint(x / k, y / k);
+    const vp = (await pdf.getPage(i + 1)).getViewport({scale: 1}), [px, py] = vp.convertToPdfPoint(x / k, y / k);
     // rotate = giro de la página: el texto sale derecho en pantalla
     editar(async d => {
       const font = await fuenteTexto(d, t);
@@ -1288,7 +1300,7 @@ async function irADestino(dest) {                     // nombre de destino o mat
     const i = d[0] && typeof d[0] === 'object' ? await pdf.getPageIndex(d[0]) : Number.isInteger(d[0]) ? d[0] : -1;
     const pg = $('p' + i); if (!pg) throw 0;
     const tipo = d[1] && d[1].name, y = tipo === 'XYZ' ? d[3] : tipo === 'FitH' || tipo === 'FitBH' ? d[2] : tipo === 'FitR' ? d[5] : null;
-    const top = y == null ? 0 : pg._vp1.convertToViewportPoint(0, y)[1] * scale;
+    const top = y == null ? 0 : (await pdf.getPage(i + 1)).getViewport({scale: 1}).convertToViewportPoint(0, y)[1] * scale;
     $('viewer').scrollTop = Math.max(0, pg.offsetTop + top - LECTURA);
     actualizarPagina();
   } catch { toast('Ese enlace apunta a un sitio que no está en este documento.'); }
@@ -1462,6 +1474,15 @@ function rectas(t, s, e) {                            // rectángulos (a escala 
   }
   return out;
 }
+function trozo(t, a, b) {                             // texto de las letras a..b de la página; pdf.js parte las líneas en trozos sin espacio: se añade uno donde acaba una línea
+  let r = '', st = 0;
+  for (const it of t.items) {
+    const L = it.str.length, x = Math.max(a, st), y = Math.min(b, st + L);
+    if (y > x) r += it.str.slice(x - st, y - st); if (it.hasEOL && st + L >= a && st + L <= b && !/\s$/.test(it.str)) r += ' ';
+    st += L; if (st >= b) break;
+  }
+  return r.replace(/\s+/g, ' ');
+}
 async function buscar(saltar) {
   const q = $('fq').value, my = ++bt;
   if (!q.trim() || !pdf) { S.matches = []; S.cur = -1; S.sinTexto = false; pintarResaltes(); pintarConteo(); pintarResultados(); return; }
@@ -1476,7 +1497,7 @@ async function buscar(saltar) {
         const fin = at + fq.length;
         if (o.palabra && ((at > 0 && LETRA.test(orig[at - 1])) || (fin < orig.length && LETRA.test(orig[fin])))) continue;   // solo palabras completas
         const a0 = Math.max(0, at - 34), b0 = Math.min(orig.length, fin + 50);
-        out.push({page: n - 1, rects: rectas(t, at, fin), ctx: [(a0 > 0 ? '…' : '') + orig.slice(a0, at).replace(/\s+/g, ' '), orig.slice(at, fin), orig.slice(fin, b0).replace(/\s+/g, ' ') + (b0 < orig.length ? '…' : '')]});
+        out.push({page: n - 1, rects: rectas(t, at, fin), ctx: [(a0 > 0 ? '…' : '') + trozo(t, a0, at), trozo(t, at, fin).trim(), trozo(t, fin, b0) + (b0 < orig.length ? '…' : '')]});
       }
     }
   } catch { return; }                                 // el documento cambió durante la búsqueda: cargar() la repite
@@ -1649,10 +1670,11 @@ function pintarJS() {
 }
 $('bjsx').onclick = () => $('jsp').classList.remove('open');
 $('jsadd').onclick = () => {
+  if (!jsListo || !scripts) return;
   scripts.push({name: 'script' + (scripts.length + 1), code: '// Se ejecuta al abrir el PDF en Acrobat u otro lector\napp.alert("Hola");'});
   pintarJS(); marcar(); $('jslist').scrollTop = 1e6;
 };
-$('jsapply').onclick = () => editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF');
+$('jsapply').onclick = () => jsListo && scripts && editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF');
 $('jsclear').onclick = () => editar(d => quitarTodoJS(d), 'JavaScript quitado del PDF');
 
 // ---------- herramientas de documento (menú Herramientas) ----------
@@ -1995,8 +2017,10 @@ async function desdeImagenes(anadir) {
     if (anadir) return enDoc(d => armarImagenes(d, imgs, o), n === 1 ? 'Se añadió 1 página' : `Se añadieron ${n} páginas`);
     if (!await confirmarCambios()) return false;
     const d = await crearPdf(); await armarImagenes(d, imgs, o);
-    await nuevo(await d.save(), n === 1 ? imgs[0].name.replace(/\.[^.]+$/, '') + '.pdf' : 'Imágenes.pdf');
-    await api.setPath(null); savedBytes = null; titulo();     // documento nuevo sin ruta: Ctrl+S pedirá «Guardar como»
+    const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;     // es un documento nuevo: nada del anterior (protección, solo lectura, ruta) se hereda
+    try { await nuevo(await d.save(), n === 1 ? imgs[0].name.replace(/\.[^.]+$/, '') + '.pdf' : 'Imágenes.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
+    cif = null; cifSucio = false; rutaAbierta = null;
+    await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();     // documento nuevo sin ruta: Ctrl+S pedirá «Guardar como»
     toast(n === 1 ? 'PDF creado. Guárdalo con Ctrl+S' : `PDF creado con ${n} páginas. Guárdalo con Ctrl+S`);
   }});
 }
@@ -3138,7 +3162,18 @@ async function descifrar(f) {
   for (;;) {
     const r = await api.qpdfDecrypt({data: f.data, password: pw});
     if (r && r.error === 'clave') { const p = await pedirClave(f.name, intento++ > 0); if (p === null) return null; pw = p; continue; }
-    if (r && r.data) return {data: new Uint8Array(r.data), cif: r.info ? {abrir: pw, info: r.info, mantener: null} : null, ro: '', clave: undefined};
+    if (r && r.data) {
+      let c = null, aviso = '';
+      if (r.info) {
+        c = {abrir: pw, info: r.info, mantener: null};
+        if (r.rol === 'owner' && pw) {                  // se abrió con la contraseña de propietario: esa es la de propietario, y la de apertura original no se conoce
+          c.owner = pw;
+          if (r.abrirOrig !== undefined) c.abrir = r.abrirOrig;
+          else aviso = 'Lo abriste con la contraseña de propietario. Si lo guardas con contraseña, esa misma servirá para abrirlo; usa «Cambiar la contraseña» si quieres otra para abrirlo.';
+        }
+      }
+      return {data: new Uint8Array(r.data), cif: c, ro: '', clave: undefined, aviso};
+    }
     break;                                             // qpdf no disponible o falló: solo lectura con pdf.js
   }
   let clave;
@@ -3161,11 +3196,11 @@ function ponerVista(v) { cfg.vista = v; saveCfg(); aplicarVista(); }
 function cerrarVMenu(foco) { if ($('vmenu').hidden) return; $('vmenu').hidden = true; $('bvista').setAttribute('aria-expanded', 'false'); if (foco) $('bvista').focus(); }
 $('bvista').onclick = () => {
   const m = $('vmenu'); if (!m.hidden) return cerrarVMenu(true);
-  m.replaceChildren(...VISTAS.map(([k, t]) => { const b = Object.assign(document.createElement('button'), {type: 'button', textContent: t}); b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', k === cfg.vista); b.dataset.v = k; b.onclick = () => { ponerVista(k); cerrarVMenu(true); }; return b; }));
+  m.replaceChildren(...VISTAS.map(([k, t]) => { const b = Object.assign(document.createElement('button'), {type: 'button', textContent: t}); b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', k === cfg.vista); b.dataset.v = k; b.onclick = () => { ponerVista(k); cerrarVMenu(true); }; return b; }), Object.assign(document.createElement('p'), {className: 'vnota', textContent: 'Papel oscuro invierte también las imágenes y las firmas. Solo cambia cómo lo ves: el archivo no se modifica.'}));
   m.hidden = false; $('bvista').setAttribute('aria-expanded', 'true'); (m.querySelector('[aria-checked=true]') || m.firstChild).focus();
 };
 $('vmenu').addEventListener('keydown', e => {
-  const bs = [...$('vmenu').children], i = bs.indexOf(document.activeElement);
+  const bs = [...$('vmenu').querySelectorAll('button')], i = bs.indexOf(document.activeElement);
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); }
   else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrarVMenu(true); }
   else if (e.key === 'Tab') cerrarVMenu(false);
@@ -3209,16 +3244,24 @@ async function abrirFichero(f) {                      // f = {name, data, path|n
   const prev = {soloLectura, claveLect};
   try {
     let datos = f.data; soloLectura = ''; claveLect = undefined;
-    let nuevoCif = null;
-    if (esCifrado(f.data)) {
-      const r = await descifrar(f);
-      if (!r) { ({soloLectura, claveLect} = prev); return; }       // canceló la contraseña
-      datos = r.data; soloLectura = r.ro; claveLect = r.clave; nuevoCif = r.cif;
-    }
+    let nuevoCif = null, descifrado = false, avisoClave = '';
+    const descif = async () => {
+      const r = await descifrar(f); if (!r) return false;     // false = canceló la contraseña
+      datos = r.data; soloLectura = r.ro; claveLect = r.clave; nuevoCif = r.cif; descifrado = true; avisoClave = r.aviso || ''; return true;
+    };
+    if (esCifrado(f.data) && !await descif()) { ({soloLectura, claveLect} = prev); return; }
     const pos = f.path ? lsObj(LS_POS)[f.path] : null, z0 = scale;
     if (pos && pos.z) { scale = Math.min(4, Math.max(.25, pos.z / 100)); $('zoomv').textContent = Math.round(scale * 100) + '%'; }
-    try { await nuevo(datos, f.name); } catch (e) { scale = z0; $('zoomv').textContent = Math.round(scale * 100) + '%'; throw e; }
+    const alZoom = () => { scale = z0; $('zoomv').textContent = Math.round(scale * 100) + '%'; };
+    try { await nuevo(datos, f.name); }
+    catch (e) {
+      if (descifrado || !e || e.name !== 'PasswordException') { alZoom(); throw e; }
+      // el aviso «/Encrypt» no se vio a simple vista (PDF raro) pero pdf.js sí pide contraseña: se pasa por el mismo camino
+      if (!await descif()) { ({soloLectura, claveLect} = prev); alZoom(); return; }
+      try { await nuevo(datos, f.name); } catch (e2) { alZoom(); throw e2; }
+    }
     cif = nuevoCif; cifSucio = false; rutaAbierta = f.path || null; titulo(); pintarSel();
+    if (avisoClave) toast(avisoClave);
     if (pos && pos.p > 0) irAPagina(pos.p);
     if (f.path && !nuevoCif && !claveLect) guardarMini(f.path, pdf);
   } catch (e) { ({soloLectura, claveLect} = prev); return toast('No se pudo abrir «' + f.name + '»: ' + (/password|encrypt/i.test(e.message) ? 'está protegido con contraseña.' : 'el archivo no es un PDF válido o está dañado.')); }
@@ -3277,7 +3320,7 @@ function filtrarRecientes() {
     s.append(Object.assign(document.createElement('b'), {textContent: r.name}), Object.assign(document.createElement('small'), {textContent: r.dir}));
     b.appendChild(s); b.onclick = () => abrirRuta(r.path);
     x.type = 'button'; x.className = 'btn ic recx'; x.innerHTML = icono('close'); x.title = 'Quitar de la lista'; x.setAttribute('aria-label', 'Quitar «' + r.name + '» de la lista de recientes');
-    x.onclick = async () => { await api.recentsRemove(r.path); const mm = lsObj(LS_MINI); for (const k of Object.keys(mm)) if (k.toLowerCase() === r.path.toLowerCase()) delete mm[k]; lsSet(LS_MINI, mm); pintarRecientes(); toast('Quitado de recientes. El archivo no se ha borrado.'); };
+    x.onclick = async () => { await api.recentsRemove(r.path); const mm = lsObj(LS_MINI); for (const k of Object.keys(mm)) if (k.toLowerCase() === r.path.toLowerCase()) delete mm[k]; lsSet(LS_MINI, mm); const pp = lsObj(LS_POS); for (const k of Object.keys(pp)) if (k.toLowerCase() === r.path.toLowerCase()) delete pp[k]; lsSet(LS_POS, pp); pintarRecientes(); toast('Quitado de recientes. El archivo no se ha borrado.'); };
     li.append(b, x); ul.appendChild(li);
   }
 }

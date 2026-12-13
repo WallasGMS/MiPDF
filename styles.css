@@ -274,7 +274,8 @@ kbd{font:600 11.5px var(--mono);padding:2px 7px;border-radius:5px;background:var
 [data-theme=dark] #serr{color:#FF8A80}
 #dsign footer .fa{display:flex;gap:6px}
 @media (max-width:1100px){#top .btn .t{display:none}#top .btn{padding:0;width:34px;justify-content:center}}
-@container (max-width:900px){#tools .t{display:none}}
+@container (max-width:1340px){#tools .t{display:none}}
+@container (max-width:1700px){#formbar .t{display:none}}
 @container (max-width:760px){#nav .t{display:none}#find{right:12px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 
@@ -450,6 +451,7 @@ body[data-vista=contraste] .page>canvas,body[data-vista=contraste] .thumb canvas
 body[data-vista=gris] .page>canvas,body[data-vista=gris] .thumb canvas{filter:grayscale(1)}
 #vmenu{position:absolute;z-index:8;bottom:70px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;min-width:210px;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
 #vmenu[hidden]{display:none}
+#vmenu .vnota{margin:4px 6px 2px;padding-top:6px;border-top:1px solid var(--line);font-size:12px;line-height:1.4;color:var(--muted);max-width:220px}
 #vmenu button{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border:0;border-radius:8px;background:transparent;text-align:left}
 #vmenu button:hover,#vmenu button:focus-visible{background:var(--hover)}
 #vmenu button[aria-checked=true]{font-weight:600}

@@ -60,7 +60,7 @@
     ],
     "compression": "maximum",
     "electronLanguages": [
-      "es",
+      "es", "es-419",
       "en-US"
     ]
   }

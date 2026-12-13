@@ -49,6 +49,8 @@ function createWindow() {
   win.on('enter-full-screen', () => send('fullscreen-changed', true)); win.on('leave-full-screen', () => send('fullscreen-changed', false));
   win.once('ready-to-show', () => win.show());          // sin ventana en blanco: se muestra cuando ya hay algo pintado
   setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible()) win.show(); }, 4000).unref();
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));      // nada abre ventanas nuevas
+  win.webContents.on('will-navigate', e => e.preventDefault());           // ni sale de index.html (p. ej. al soltar un archivo fuera de la zona)
   win.webContents.setVisualZoomLevelLimits(1, 1);   // el zoom lo maneja la app, no el navegador
   win.loadFile('index.html');
   win.on('close', e => {
@@ -224,11 +226,14 @@ ipcMain.handle('save-images', async (_e, files) => {   // como save-many, pero s
 // --- contraseñas con qpdf (WebAssembly, en un hilo aparte) ---
 // El worker y su wasm van desempaquetados (asarUnpack): un Worker no lee de dentro del .asar.
 const sinAsar = p => p.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+// secretos: contraseñas que nunca deben salir en un mensaje de error (qpdf las repite en su registro)
+const sinSecretos = (t, sec) => (sec || []).filter(s => s && String(s).length).reduce((a, s) => a.split(String(s)).join('***'), String(t));
 function qpdf(args, files, outs) {
   return new Promise(res => {
     let w; try { w = new Worker(sinAsar(path.join(__dirname, 'qpdf-worker.js')), { workerData: { args, files, outs } }); }
     catch (e) { return res({ code: -1, log: String(e.message || e), out: {} }); }
-    let fin = false; const f = r => { if (!fin) { fin = true; res(r); } };
+    let fin = false; const f = r => { if (!fin) { fin = true; clearTimeout(tm); res(r); } };
+    const tm = setTimeout(() => { f({ code: -1, log: 'qpdf tardó más de 60 segundos', out: {}, timeout: true }); w.terminate(); }, 60000);   // un PDF enorme o dañado no deja la app esperando para siempre
     w.once('message', f); w.once('error', e => f({ code: -1, log: String(e.message || e), out: {} }));
     w.once('exit', c => f({ code: -1, log: 'qpdf terminó sin respuesta (' + c + ')', out: {} }));
   });
@@ -240,23 +245,28 @@ ipcMain.handle('qpdf-decrypt', async (_e, { data, password }) => {
   const pw = '--password=' + String(password || '');
   const r = await qpdf([pw, '--decrypt', '/in.pdf', '/out.pdf'], { 'in.pdf': data }, ['out.pdf']);
   if (claveMala(r.log)) return { error: 'clave' };
-  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo quitar la protección del PDF: ' + r.log.trim().split('\n').pop() };
+  if (r.timeout) return { error: 'El PDF tardó demasiado en procesarse (más de 60 s). Prueba con un archivo más pequeño.' };
+  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo quitar la protección del PDF: ' + sinSecretos(r.log.trim().split('\n').pop(), [password]) };
   const s = await qpdf([pw, '--show-encryption', '/in.pdf'], { 'in.pdf': data }, []);
   if (/not encrypted/i.test(s.log)) return { data: aBuf(r.out['out.pdf']), info: null };    // «/Encrypt» sin cifrado real
+  const rol = /supplied password is owner password/i.test(s.log) ? 'owner' : /supplied password is user password/i.test(s.log) ? 'user' : '';
+  const um = /^User password = (.*)$/m.exec(s.log);       // qpdf solo la da en cifrados antiguos (RC4/AES-128) y abriendo con la de propietario
   const ok = t => new RegExp(t + ': allowed').test(s.log);
   const info = {
     imprimir: ok('print high resolution') ? 'full' : ok('print low resolution') ? 'low' : 'none',
     copiar: ok('extract for any purpose'),
     modificar: ok('modify anything') ? 'all' : ok('modify annotations') ? 'annotate' : ok('modify forms') ? 'form' : ok('modify document assembly') ? 'assembly' : 'none'
   };
-  return { data: aBuf(r.out['out.pdf']), info };
+  return { data: aBuf(r.out['out.pdf']), info, rol, abrirOrig: um && um[1].replace(/\r/g, '') ? um[1].replace(/\r/g, '') : undefined };   // vacío = no la sabe (cifrado AES-256)
 });
 // {data, abrir, owner, info} -> {data cifrado AES-256} | {error}
 ipcMain.handle('qpdf-encrypt', async (_e, { data, abrir, owner, info }) => {
   const i = info || {}, pr = ['none', 'low', 'full'].includes(i.imprimir) ? i.imprimir : 'full', md = ['none', 'assembly', 'form', 'annotate', 'all'].includes(i.modificar) ? i.modificar : 'all';
-  const args = ['--encrypt', String(abrir || ''), String(owner || abrir || ''), '256', '--print=' + pr, '--extract=' + (i.copiar === false ? 'n' : 'y'), '--modify=' + md, '--', '/in.pdf', '/out.pdf'];
+  // formato con «=»: una contraseña que empieza por «-» o «@» no se confunde con una opción
+  const args = ['--encrypt', '--user-password=' + String(abrir || ''), '--owner-password=' + String(owner || abrir || ''), '--bits=256', '--print=' + pr, '--extract=' + (i.copiar === false ? 'n' : 'y'), '--modify=' + md, '--', '/in.pdf', '/out.pdf'];
   const r = await qpdf(args, { 'in.pdf': data }, ['out.pdf']);
-  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo proteger el PDF: ' + r.log.trim().split('\n').pop() };
+  if (r.timeout) return { error: 'El PDF tardó demasiado en procesarse (más de 60 s). Prueba con un archivo más pequeño.' };
+  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo proteger el PDF: ' + sinSecretos(r.log.trim().split('\n').pop(), [abrir, owner]) };
   return { data: aBuf(r.out['out.pdf']) };
 });
 
@@ -278,7 +288,7 @@ ipcMain.handle('open-external', async (_e, url) => {
 // MIPDF_TEST_PRINT_TO=ruta.pdf (solo pruebas): escribe un PDF con printToPDF en vez de abrir el diálogo del sistema.
 ipcMain.handle('print', async () => {
   if (!win || win.isDestroyed()) return { error: 'No hay ventana para imprimir.' };
-  const wc = win.webContents, aPdf = process.env.MIPDF_TEST_PRINT_TO;
+  const wc = win.webContents, aPdf = app.isPackaged ? null : process.env.MIPDF_TEST_PRINT_TO;     // solo en desarrollo: la app instalada no escribe PDF por variable de entorno
   if (aPdf) {
     try { fs.writeFileSync(aPdf, await wc.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { marginType: 'none' } })); return { ok: true }; }
     catch (e) { return { error: String(e.message || e) }; }
