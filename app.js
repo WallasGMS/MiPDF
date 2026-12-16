@@ -2765,8 +2765,10 @@ function sinSaltos(pg) {                              // un enlace interno hacia
 }
 // Fugas posibles al copiar páginas "limpias": /Resources compartidos (arrastran XObjects, patrones, etc. de la página tapada), campos de
 // formulario (el /Parent del widget lleva a los /Kids de la tapada) y enlaces internos. Se corta cada vía y al final se BUSCA el texto tapado.
+// byte -> carácter 1 a 1 (U+0000..U+00FF). TextDecoder('latin1') NO sirve: en WHATWG es windows-1252 y 27 bytes (0x80, 0x82-0x8C, 0x8E, 0x91-0x9C, 0x9E, 0x9F) no vuelven igual al reescribir.
+const bytesATexto = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return s; };
 const textoStream = o => {                              // null si no se puede leer: entonces no se poda nada (mejor conservar de más que perder contenido)
-  try { const u = o instanceof PDFRawStream ? decodePDFRawStream(o).decode() : o.getUnencodedContents(); return new TextDecoder('latin1').decode(u); } catch { return null; }
+  try { const u = o instanceof PDFRawStream ? decodePDFRawStream(o).decode() : o.getUnencodedContents(); return bytesATexto(u); } catch { return null; }
 };
 const nomPdf = s => s.replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
 const CATS = {XObject: ['Do'], Pattern: ['scn', 'SCN', 'sc', 'SC'], ExtGState: ['gs'], Shading: ['sh'], Properties: ['BDC', 'DP']};   // categoría de /Resources -> operadores que usan sus nombres
@@ -3206,7 +3208,7 @@ const ocrEspera = fn => { if (!ocrAbierto) return false; ocrCola = fn; toast('Se
 // Extraer imágenes, recortar una zona y «Quitar texto»: contenido.js (tokenizador y quitarTextoDoc) + extraer-ui.js (diálogos), también perezosos.
 let extP = null;
 const extraerCargar = () => extP ||= cargarScript('contenido.js').then(() => cargarScript('extraer-ui.js')).then(cargarPL).catch(e => { extP = null; throw e; });
-const extraerHerr = nombre => hacer(async () => { if (!pdf) return; await extraerCargar(); globalThis[nombre](); });
+const extraerHerr = nombre => hacer(async () => { if (!pdf) return; await extraerCargar(); if (!await aplicarTodo()) return; globalThis[nombre](); });   // lo pendiente (trazos, campos) se escribe ANTES: los diálogos fijan el documento ya definitivo
 const ocrCaracteres = t => t.items.map(it => it.str).join('').replace(/\s/g, '').length;
 // ¿Es una página escaneada? Sin texto (<8 caracteres) y con alguna imagen; o con poco texto (<40: un pie, un sello, «Página 1 de 3») y una imagen que cubre casi toda la página.
 async function ocrEscaneada(doc, i) {

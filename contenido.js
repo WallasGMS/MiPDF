@@ -54,13 +54,27 @@ function csOps(s) {
       const dict = []; let q;
       while ((q = siguiente()) >= 0) { const k = fin(q), tk = s.slice(q, k); i = k; if (tk === 'ID') break; dict.push(tk); }
       let d0 = i; if (d0 < n && CS_WS(s.charCodeAt(d0))) { if (s.charCodeAt(d0) === 13 && s.charCodeAt(d0 + 1) === 10) d0++; d0++; }
-      let d1 = n, e = n;
-      for (let k = d0; (k = s.indexOf('EI', k)) >= 0; k += 2) {   // EI con blanco antes y después, y texto normal detrás (los datos binarios pueden contener «EI»)
-        if (k > d0 && !CS_WS(s.charCodeAt(k - 1))) continue;
-        const z = s.charCodeAt(k + 2); if (k + 2 < n && !CS_WS(z) && !CS_DL(z)) continue;
-        let bien = true; for (let m = k + 2; m < Math.min(n, k + 14); m++) { const x = s.charCodeAt(m); if (x > 126 || (x < 32 && !CS_WS(x))) { bien = false; break; } }
-        if (!bien) continue;
-        d1 = k > d0 ? k - 1 : k; e = k + 2; break;
+      let d1 = -1, e = -1;
+      const dv = (a, b) => { for (let m = 0; m + 1 < dict.length; m += 2) { const kk = nomPdf(dict[m].slice(1)); if (kk === a || kk === b) return dict[m + 1]; } return null; };
+      const tras = k => { let z = k; while (z < n && CS_WS(s.charCodeAt(z))) z++; return s.startsWith('EI', z) && (z + 2 >= n || CS_WS(s.charCodeAt(z + 2)) || CS_DL(s.charCodeAt(z + 2))) ? z + 2 : -1; };   // ¿va un EI justo después (con o sin blancos)?
+      const filt = dv('F', 'Filter') || '';
+      if (/^\[?\s*\/(A85|ASCII85Decode)/.test(filt)) { const k = s.indexOf('~>', d0); if (k >= 0 && tras(k + 2) >= 0) { d1 = k + 2; e = tras(k + 2); } }   // ASCII85 termina en ~> y el EI puede ir pegado
+      else if (/^\[?\s*\/(AHx|ASCIIHexDecode)/.test(filt)) { const k = s.indexOf('>', d0); if (k >= 0 && tras(k + 1) >= 0) { d1 = k + 1; e = tras(k + 1); } }
+      else if (!filt) {                                      // sin filtro la longitud se sabe: ancho × alto × bits × componentes (o /L)
+        const W = parseFloat(dv('W', 'Width')), H = parseFloat(dv('H', 'Height')), im = dv('IM', 'ImageMask') === 'true', bpc = im ? 1 : parseFloat(dv('BPC', 'BitsPerComponent')), cs = dv('CS', 'ColorSpace') || '', L = parseFloat(dv('L', 'Length'));
+        const comp = im ? 1 : /^\/(G|DeviceGray|CalGray)$/.test(cs) ? 1 : /^\/(RGB|DeviceRGB|CalRGB)$/.test(cs) ? 3 : /^\/(CMYK|DeviceCMYK)$/.test(cs) ? 4 : /^\[\s*\/(I|Indexed)\b/.test(cs) ? 1 : 0;
+        const len = L > 0 ? L : W > 0 && H > 0 && bpc > 0 && comp ? Math.ceil(W * bpc * comp / 8) * H : 0;
+        if (len > 0 && d0 + len <= n && tras(d0 + len) >= 0) { d1 = d0 + len; e = tras(d0 + len); }
+      }
+      if (e < 0) {                                           // sin certeza: EI con blanco antes y después y texto normal detrás (los datos binarios pueden contener «EI»)
+        d1 = n; e = n;
+        for (let k = d0; (k = s.indexOf('EI', k)) >= 0; k += 2) {
+          if (k > d0 && !CS_WS(s.charCodeAt(k - 1))) continue;
+          const z = s.charCodeAt(k + 2); if (k + 2 < n && !CS_WS(z) && !CS_DL(z)) continue;
+          let bien = true; for (let m = k + 2; m < Math.min(n, k + 14); m++) { const x = s.charCodeAt(m); if (x > 126 || (x < 32 && !CS_WS(x))) { bien = false; break; } }
+          if (!bien) continue;
+          d1 = k > d0 ? k - 1 : k; e = k + 2; break;
+        }
       }
       i = e; out.push({op: 'BI', a: [], s: st, e, dict, d0, d1}); args = []; a0 = -1; continue;
     }
@@ -76,31 +90,47 @@ const nomDe = t => nomPdf(t.slice(1));
 // Quita todos los operadores de texto y deja el resto tal cual (colores, trazos, imágenes, q/Q...). Dentro de BT…ET se conservan los operadores que no son de texto
 // (un «1 0 0 rg» dentro del BT sigue valiendo para lo que se pinte después del ET). q/Q no se tocan, así que quedan equilibrados.
 // conserva(tag, props) -> true si ese contenido marcado (BMC/BDC) es una marca de agua que hay que dejar intacta.
-// Devuelve {s, forms:Set(nombres de XObject usados), pats:Set(nombres de patrón), quitados, clips, conservado}.
-function csQuitarTexto(s, conserva) {
-  const r = {s: '', forms: new Set(), pats: new Set(), quitados: 0, clips: 0, conservado: false}, parts = [], pila = [], gs = []; let dentro = 0, tr7 = false, mostro = false;
+// Devuelve {s, forms:Map(nombre de XObject -> ¿se llama con modo de recorte Tr 4-7 heredado?), pats:Set(nombres de patrón), quitados, clips, conservado}.
+// trIni = el modo de recorte ya viene puesto (un Form llamado desde un texto con Tr 4-7 lo hereda).
+// Si una marca de agua conservada empieza DENTRO de un BT, ese BT se conserva (con los operadores de estado de texto que necesita: Tf, Tc, Tw, Tz, TL, Ts, Tr, Td, TD, Tm, T*)
+// y solo se quitan los Tj/TJ/'/" que no son de la marca (' y " se sustituyen por T* para no mover el texto conservado).
+const CS_ESTADO = new Set(['Tc', 'Tw', 'Tz', 'TL', 'Tf', 'Tr', 'Ts']);
+function csQuitarTexto(s, conserva, trIni) {
+  const r = {s: '', forms: new Map(), pats: new Set(), quitados: 0, clips: 0, conservado: false}, parts = [], pila = [], gs = [], previo = new Map(), estado = [];
+  let dentro = 0, tr7 = !!trIni, clip = false, enBT = false, btOut = false;
+  const sacarBT = () => { if (enBT && !btOut) { parts.push(...previo.values(), ...estado); btOut = true; } };   // vuelca el BT y su estado ya visto
   for (const o of csOps(s)) {
-    const op = o.op;
-    if (op === 'BMC' || op === 'BDC') { const m = !!conserva && conserva(o.a[0] || '', o.a[1] || ''); pila.push(m); if (m) dentro++; parts.push(s.slice(o.s, o.e)); continue; }
-    if (op === 'EMC') { if (pila.length && pila.pop()) dentro--; parts.push(s.slice(o.s, o.e)); continue; }
-    if (dentro) { if (CS_TEXTO.has(op)) r.conservado = true; if (op === 'Do' && o.a[0]) r.conservado = true; parts.push(s.slice(o.s, o.e)); continue; }
+    const op = o.op, seg = s.slice(o.s, o.e);
+    if (op === 'BMC' || op === 'BDC') { const m = !!conserva && conserva(o.a[0] || '', o.a[1] || ''); pila.push(m); if (m) { sacarBT(); dentro++; } parts.push(seg); continue; }
+    if (op === 'EMC') { if (pila.length && pila.pop()) dentro--; parts.push(seg); continue; }
+    if (dentro) {
+      if (CS_TEXTO.has(op)) r.conservado = true;
+      if (op === 'Do' && o.a[0]) r.conservado = true;
+      if (op === 'BT') { enBT = true; btOut = true; } else if (op === 'ET') { enBT = false; btOut = false; }
+      parts.push(seg); continue;
+    }
     if (CS_TEXTO.has(op)) {
       r.quitados++;
-      if (op === 'Tr') tr7 = /^\s*[4-7]\s*$/.test(o.a[0] || '');       // modos 4-7: el texto, además de pintarse, recorta lo que viene después
-      else if (CS_MUESTRA.has(op)) mostro = true;
+      if (op === 'BT') { enBT = true; btOut = false; estado.length = 0; estado.push(seg); }
       else if (op === 'ET') {
         // El recorte del texto no se puede dejar (recortaría con formas que ya no existen) ni quitar sin más (se vería todo lo que tapaba: un
         // rectángulo o una foto entera donde antes solo se veía la forma de las letras). Se cambia por un recorte VACÍO: lo que se pinte dentro de ese
         // q…Q desaparece, que es exactamente lo que se veía a través de las letras. El estado gráfico queda equilibrado.
-        if (tr7 && mostro) { r.clips++; parts.push('0 0 0 0 re W n'); }
-        mostro = false;
+        if (btOut) parts.push(seg);
+        if (clip) { r.clips++; parts.push('0 0 0 0 re W n'); }
+        clip = false; enBT = false; btOut = false;
+      } else {
+        if (op === 'Tr') tr7 = /^\s*[4-7]\s*$/.test(o.a[0] || '');     // modos 4-7: el texto, además de pintarse, recorta lo que viene después
+        if (CS_ESTADO.has(op)) previo.set(op, seg);
+        if (CS_MUESTRA.has(op)) { if (tr7) clip = true; if (btOut && (op === "'" || op === '"')) parts.push('T*'); }
+        else if (enBT) (btOut ? parts : estado).push(seg);
       }
       continue;
     }
     if (op === 'q') gs.push(tr7); else if (op === 'Q' && gs.length) tr7 = gs.pop();      // Tr forma parte del estado gráfico
-    if (op === 'Do' && o.a[0] && o.a[0][0] === '/') r.forms.add(nomDe(o.a[0]));
+    if (op === 'Do' && o.a[0] && o.a[0][0] === '/') { const nm = nomDe(o.a[0]); r.forms.set(nm, r.forms.get(nm) || tr7); }
     else if ((op === 'scn' || op === 'SCN' || op === 'sc' || op === 'SC') && o.a.length && o.a[o.a.length - 1][0] === '/') r.pats.add(nomDe(o.a[o.a.length - 1]));
-    parts.push(s.slice(o.s, o.e));
+    parts.push(seg);
   }
   r.s = parts.join('\n');
   return r;
@@ -117,7 +147,7 @@ function esFormMarca(stm) {                               // Form XObject de una
 // Devuelve estadísticas {paginas, quitados, formas, clips, noLeidos, fuentes}.
 async function quitarTextoDoc(d, idx, o = {}) {
   const cx = d.context, st = {paginas: 0, quitados: 0, formas: 0, clips: 0, noLeidos: 0};
-  const memo = new Map();                                  // stream original -> {obj, ref, conserva}: un Form compartido se limpia una sola vez y NUNCA se modifica el original
+  const memo = [new Map(), new Map()];                     // [sin Tr de recorte heredado, con él]; stream original -> {obj, ref, conserva}: un Form compartido se limpia una sola vez y NUNCA se modifica el original
   const sub = (res, cat) => res && res.lookupMaybe(N(cat), PDFDict);
   const props = res => (tag, p) => {                       // ¿este contenido marcado es una marca de agua? (/Artifact con /Subtype /Watermark, o una capa llamada «marca de agua»)
     try {
@@ -131,16 +161,16 @@ async function quitarTextoDoc(d, idx, o = {}) {
     return false;
   };
   // texto + recursos de un contenido; devuelve {s, res (copia propia o null si no cambia nada), cambio, conserva}
-  const procesa = (texto, res) => {
-    const r = csQuitarTexto(texto, o.conservar ? props(res) : null);
+  const procesa = (texto, res, tr) => {
+    const r = csQuitarTexto(texto, o.conservar ? props(res) : null, tr);
     st.quitados += r.quitados; st.clips += r.clips;
     let nueva = null, copiados = new Set(), cambio = r.quitados > 0, conserva = r.conservado;
     const propia = () => nueva ||= copiaDict(res), propiaSub = cat => { const p = propia(); if (!copiados.has(cat)) { p.set(N(cat), copiaDict(sub(res, cat))); copiados.add(cat); } return p.lookup(N(cat)); };
     for (const [cat, nombres, ok] of [['XObject', r.forms, x => String(x.dict.get(N('Subtype'))) === '/Form'], ['Pattern', r.pats, x => String(x.dict.get(N('PatternType'))) === '1']]) {
       const sb = sub(res, cat); if (!sb) continue;
-      for (const nom of nombres) {
+      for (const [nom, trf] of cat === 'XObject' ? nombres : [...nombres].map(n => [n, false])) {
         const x = sb.lookup(N(nom)); if (!(x instanceof PDFStream) || !ok(x)) continue;
-        const h = limpiaStream(x, res);
+        const h = limpiaStream(x, res, trf);
         if (h.conserva) conserva = true;
         if (h.obj !== x) { propiaSub(cat).set(N(nom), h.ref); cambio = true; }
       }
@@ -149,19 +179,24 @@ async function quitarTextoDoc(d, idx, o = {}) {
     return {s: r.s, res: nueva, cambio, conserva};
   };
   const copiaDict = x => { const n = cx.obj({}); if (x) for (const [k, v] of x.entries()) n.set(k, v); return n; };
-  function limpiaStream(x, padre) {
-    if (memo.has(x)) return memo.get(x);
-    const sinCambio = {obj: x, ref: null, conserva: false}; memo.set(x, sinCambio);   // también corta ciclos (un Form que se llama a sí mismo)
+  function limpiaStream(x, padre, tr) {
+    const memo1 = memo[tr ? 1 : 0];
+    if (memo1.has(x)) return memo1.get(x);
+    const sinCambio = {obj: x, ref: null, conserva: false}; memo1.set(x, sinCambio);   // también corta ciclos (un Form que se llama a sí mismo)
     if (o.conservar && esFormMarca(x)) return Object.assign(sinCambio, {conserva: true});
     const t = textoStream(x); if (t === null) { st.noLeidos++; return sinCambio; }
-    const own = x.dict.lookupMaybe(N('Resources'), PDFDict), p = procesa(t, own || padre);
+    const own = x.dict.lookupMaybe(N('Resources'), PDFDict), p = procesa(t, own || padre, tr);
     if (!p.cambio) return Object.assign(sinCambio, {conserva: p.conserva});
     const ns = cx.flateStream(bytesDe(p.s));
     for (const [k, v] of x.dict.entries()) if (!sinCodif.has(k.decodeText())) ns.dict.set(k, v);
     if (p.res) ns.dict.set(N('Resources'), p.res); else if (own) ns.dict.set(N('Resources'), own);
     st.formas++;
-    const h = {obj: ns, ref: cx.register(ns), conserva: p.conserva}; memo.set(x, h); return h;
+    const h = {obj: ns, ref: cx.register(ns), conserva: p.conserva}; memo1.set(x, h); return h;
   }
+  // Campos de formulario: su valor (/V) solo se borra si TODOS sus widgets están en páginas elegidas; si no, otra página se quedaría con el campo a medias.
+  const raizCampo = a => { let f = a; for (let g = 0; f && g < 8; g++) { if (f.get(N('FT'))) return f; f = f.lookupMaybe(N('Parent'), PDFDict); } return null; };
+  const widgetsDe = (f, out = [], n = 0) => { const kids = f.lookupMaybe(N('Kids'), PDFArray); if (!kids || n > 8) { out.push(f); return out; } for (let q = 0; q < kids.size(); q++) { const kd = kids.lookupMaybe(q, PDFDict); if (kd) widgetsDe(kd, out, n + 1); } return out; };
+  const elegidos = new Set();                              // widgets (diccionarios) que están en las páginas elegidas
   const anotaciones = node => {                            // campos de texto y listas, texto libre y sellos: su apariencia (AP) también es texto
     const an = node.lookupMaybe(N('Annots'), PDFArray); if (!an) return;
     for (let k = 0; k < an.size(); k++) {
@@ -177,23 +212,24 @@ async function quitarTextoDoc(d, idx, o = {}) {
           let nd = x instanceof PDFDict && !(x instanceof PDFStream) ? copiaDict(x) : null;
           for (const [kk, y] of cada) {
             if (!(y instanceof PDFStream)) continue;
-            const h = limpiaStream(y, null); if (h.obj === y) continue;
+            const h = limpiaStream(y, null, false); if (h.obj === y) continue;
             cambio = true; if (nd) nd.set(kk, h.ref); else nap.set(k2, h.ref);
           }
           if (nd) nap.set(k2, nd);
         }
         if (cambio) a.set(N('AP'), nap);
       }
-      if (campo) { for (let f = a, g = 0; f && g < 8; f = f.lookupMaybe(N('Parent'), PDFDict), g++) { f.delete(N('V')); f.delete(N('RV')); } }   // el valor del campo es texto: si no, un visor lo volvería a dibujar
+      if (campo) { const raiz = raizCampo(a); if (raiz && widgetsDe(raiz).every(w => elegidos.has(w))) for (let f = a, g = 0; f && g < 8; f = f.lookupMaybe(N('Parent'), PDFDict), g++) { f.delete(N('V')); f.delete(N('RV')); if (f === raiz) break; } }   // el valor del campo es texto: si no, un visor lo volvería a dibujar
       else if (tipo === '/FreeText') { a.delete(N('Contents')); a.delete(N('RC')); }
     }
   };
+  if (o.anot) for (const i of idx) { const an = d.getPage(i).node.lookupMaybe(N('Annots'), PDFArray); if (an) for (let q = 0; q < an.size(); q++) { const w = an.lookupMaybe(q, PDFDict); if (w) elegidos.add(w); } }
   let k = 0;
   for (const i of idx) {
     if (o.cancelado && o.cancelado()) throw Object.assign(new Error('Cancelado. El PDF no cambió.'), {cancelado: true, completo: true});
     const node = d.getPage(i).node, t = contenidoPag(node);
     if (t === null) { st.noLeidos++; continue; }
-    const p = procesa(t, node.Resources ? node.Resources() : node.lookupMaybe(N('Resources'), PDFDict));
+    const p = procesa(t, node.Resources ? node.Resources() : node.lookupMaybe(N('Resources'), PDFDict), false);
     if (p.cambio || p.res) {
       node.set(N('Contents'), cx.register(cx.flateStream(bytesDe(p.s))));
       if (p.res) node.set(N('Resources'), p.res);
