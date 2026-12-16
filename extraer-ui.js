@@ -52,6 +52,20 @@ const extRango = id => { const r = $(id + '-r'); if (r) r.oninput = () => { docu
 const extProgreso = (id, lbl) => `<div class="ocrp" id="${id}-p" hidden><progress id="${id}-bar" max="1000" value="0" aria-label="${lbl}"></progress><small id="${id}-st" aria-live="polite"></small></div>`;
 const extUi = (id, fn) => { const e = $(id); if (e) fn(e); };
 
+// Guardado en tandas: se pide la carpeta (o el nombre) UNA vez y las imágenes van al proceso principal en grupos de ~24 MB, no todas en un solo mensaje.
+// produce = función generadora asíncrona de {tipo, pagina, n, ext, data}. Devuelve {n, name} | {error} | {n: 0} (canceló el diálogo).
+async function extGuardarTandas(total, muestra, produce) {
+  const ini = await api.saveGenIni(total, muestra);
+  if (ini.error) return ini; if (!ini.ok) return {n: 0};
+  let lote = [], tam = 0, n = 0, name = null;
+  const vacia = async () => { if (!lote.length) return null; const r = await api.saveGenLote(lote); lote = []; tam = 0; if (r.error) return r; n += r.n; name = name || r.name; return null; };
+  try {
+    for await (const it of produce()) { lote.push(it); tam += it.data.length; if (tam > 24e6 || lote.length >= 40) { const e = await vacia(); if (e) return e; } }
+    const e = await vacia(); if (e) return e;
+  } finally { api.saveGenFin().catch(() => {}); }
+  return {n, name};
+}
+
 // ---------- 1. Quitar texto ----------
 function quitarTextoDialogo() {
   if (!pdf) return;
@@ -85,6 +99,8 @@ function quitarTextoDialogo() {
           est.textContent = 'Comprobando…';
           const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false}).promise;   // comprobación: la búsqueda y la copia de texto ya no ven nada
           try { for (const i of idx) if ((await (await chk.getPage(i + 1)).getTextContent()).items.some(t => t.str.trim())) resid.push(i + 1); } finally { chk.destroy(); }
+          if (abortar) throw Object.assign(new Error('Cancelado. El PDF no cambió.'), {completo: true});   // última ocasión: después de esto el cambio se aplica
+          if (pdf !== doc0 || bytes !== bytes0) throw aviso('El documento cambió mientras se quitaba el texto; no se aplicó nada.');
           return out;
         }, idx.length === 1 ? `Texto quitado de la página ${idx[0] + 1}` : `Texto quitado de ${idx.length} páginas`, {ligera: idx});
       } finally { extUi('qt-opt', e => { e.disabled = false; }); extUi('qt-p', e => { e.hidden = true; }); }
@@ -134,10 +150,12 @@ function extObjeto(cx, t, res) {                       // token en bruto de una 
   return PDFNumber.of(parseFloat(t) || 0);
 }
 // Recorre las páginas y devuelve las imágenes distintas (por objeto) en orden de aparición: [{stm, ref, w, h, pag, n, tambien, jpeg, filtro, inline}]
-function extBuscar(d, idx, cancelado) {
+async function extBuscar(d, idx, cancelado) {
   const cx = d.context, items = new Map(), lista = []; let noLeidos = 0;
+  let hechas = 0;
   for (const i of idx) {
     if (cancelado()) break;
+    if (hechas++ % 4 === 3) await new Promise(r => setTimeout(r));      // deja respirar a la interfaz: Cancelar y Esc responden
     const node = d.getPage(i).node, vistos = new Set(); let m = 0;
     const reg = (clave, mk) => {
       let it = items.get(clave);
@@ -222,21 +240,22 @@ function imagenesDialogo() {
   if (!pdf) return;
   const n = pdf.numPages; let abortar = false, vivo = true, dec = null, lista = [], sel = new Set(); extFijar();
   DT.addEventListener('close', () => { vivo = false; if (dec) dec.destroy().catch(() => {}); dec = null; }, {once: true});
-  const doc0 = pdf, bytes0 = bytes;
+  let doc0 = pdf, bytes0 = bytes;                      // se fijan otra vez tras aplicarTodo() en ok()
   const guardar = async () => {
     const ch = lista.filter((_, k) => sel.has(k)); if (!ch.length) return 'Elige al menos una imagen.';
     if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió mientras tanto; cierra este diálogo y vuelve a abrirlo.';
-    abortar = false; const files = [];
-    for (const [q, it] of ch.entries()) {
-      if (abortar) return false;
-      $('tok').textContent = `Preparando ${q + 1} de ${ch.length}…`;
-      if (it.jpeg) files.push({tipo: 'imagen', pagina: it.pag, n: it.n, ext: 'jpg', data: new Uint8Array(it.stm.contents)});
-      else { const cv = await extPixeles(dec, lista.indexOf(it), it); try { files.push({tipo: 'imagen', pagina: it.pag, n: it.n, ext: 'png', data: await pngDeLienzo(cv)}); } finally { cv.width = cv.height = 0; } }
-      if (q % 3 === 2) await new Promise(r => setTimeout(r));
-    }
-    $('tok').textContent = 'Guardando…';
-    const r = await api.saveGen(files);
+    abortar = false;
+    const r = await extGuardarTandas(ch.length, {tipo: 'imagen', pagina: ch[0].pag, n: ch[0].n, ext: ch[0].jpeg ? 'jpg' : 'png'}, async function* () {
+      for (const [q, it] of ch.entries()) {
+        if (abortar) return;
+        $('tok').textContent = `Guardando ${q + 1} de ${ch.length}…`;
+        if (it.jpeg) yield {tipo: 'imagen', pagina: it.pag, n: it.n, ext: 'jpg', data: new Uint8Array(it.stm.contents)};
+        else { const cv = await extPixeles(dec, lista.indexOf(it), it); try { yield {tipo: 'imagen', pagina: it.pag, n: it.n, ext: 'png', data: await pngDeLienzo(cv)}; } finally { cv.width = cv.height = 0; } }
+        if (q % 3 === 2) await new Promise(r2 => setTimeout(r2));
+      }
+    });
     if (r.error) return r.error;
+    if (abortar) { toast(`Cancelado. Se guardaron ${r.n} de ${ch.length}.`); return false; }
     if (!r.n) return false;
     toast(r.n === 1 ? `Imagen guardada${r.name ? ' «' + r.name + '»' : ''}` : `${r.n} imágenes guardadas`);
   };
@@ -252,11 +271,12 @@ function imagenesDialogo() {
       abortar = false;
       const idx = extPaginas(n, 'xi'); if (typeof idx === 'string') return idx;
       if (!await aplicarTodo()) return false;
+      doc0 = pdf; bytes0 = bytes;
       $('xi-opt').hidden = true; $('xi-p').hidden = false; $('tcancel').focus(); $('xi-st').textContent = 'Buscando imágenes…'; $('xi-bar').removeAttribute('value');
       let d, r;
       try {
         d = await leerPdf(bytes, {updateMetadata: false});
-        r = extBuscar(d, idx, () => abortar);
+        r = await extBuscar(d, idx, () => abortar);
         if (abortar) { extUi('xi-opt', e => { e.hidden = false; }); extUi('xi-p', e => { e.hidden = true; }); return false; }
         if (!r.lista.length) { extUi('xi-opt', e => { e.hidden = false; }); extUi('xi-p', e => { e.hidden = true; }); return 'No encontré imágenes en esas páginas.' + (r.noLeidos ? ` (${r.noLeidos} elemento${r.noLeidos === 1 ? '' : 's'} no se pudo leer.)` : '') + ' Si lo que buscas es un dibujo o un sello hecho con trazos, usa «Recortar zona como imagen».'; }
         lista = r.lista; $('xi-st').textContent = 'Preparando miniaturas…';
@@ -299,8 +319,8 @@ function imagenesDialogo() {
 // ---------- 3. Recortar zona como imagen / página sin texto ----------
 const EXT_PPP = [150, 300, 600];
 // Un PDF de una o varias páginas con el texto quitado (copia temporal; el documento abierto no se toca)
-async function extSinTexto(idx) {
-  const d = await leerPdf(bytes, {updateMetadata: false});
+async function extSinTexto(idx, fuente) {               // fuente = documento de pdf-lib ya cargado (se reutiliza entre llamadas); si no, se carga uno
+  const d = fuente || await leerPdf(bytes, {updateMetadata: false});
   await quitarTextoDoc(d, idx, {anot: true});
   const nd = await crearPdf(), cop = await nd.copyPages(d, idx); cop.forEach(p => nd.addPage(p));
   return pdfjsLib.getDocument({data: await nd.save({updateFieldAppearances: false}), isEvalSupported: false}).promise;
@@ -319,10 +339,12 @@ function zonaDialogo() {
   if (!pdf) return;
   const n = pdf.numPages, doc0 = pdf, bytes0 = bytes; let pag = curPage, W = 1, H = 1, k = 1, Z = {x: 0, y: 0, w: 1, h: 1}, vivo = true, my = 0, sinT = new Map(); extFijar();
   DT.addEventListener('close', () => { vivo = false; for (const p of sinT.values()) p.then(dd => dd.destroy(), () => {}); sinT.clear(); }, {once: true});
+  let srcP = null;                                     // el PDF se carga con pdf-lib UNA vez por diálogo (cada página solo se limpia una vez y se copia a su propio documento)
+  const fuente = () => srcP ||= leerPdf(bytes, {updateMetadata: false}).catch(e => { srcP = null; throw e; });
   const incluir = () => $('zn-txt').checked;
   const docPag = async () => {                          // documento de pdf.js que se dibuja: el abierto, o una copia sin texto (una por página, se guarda)
     if (incluir()) return {doc: doc0, num: pag + 1};
-    if (!sinT.has(pag)) sinT.set(pag, extSinTexto([pag]));
+    if (!sinT.has(pag)) sinT.set(pag, fuente().then(d => extSinTexto([pag], d)));
     return {doc: await sinT.get(pag), num: 1};
   };
   const caja = () => { const el = $('zn-box'); if (!el) return; el.style.cssText = `left:${Z.x * k}px;top:${Z.y * k}px;width:${Z.w * k}px;height:${Z.h * k}px`; el.hidden = false; $('zn-size').textContent = medida(); };
@@ -381,7 +403,7 @@ function zonaDialogo() {
     },
     ok: async () => {
       const png = await hacerPng(true); if (typeof png === 'string') return png; if (!png) return false;
-      const r = await api.saveGen([{tipo: 'zona', pagina: pag + 1, n: 1, ext: 'png', data: png}]);
+      const r = await extGuardarTandas(1, {tipo: 'zona', pagina: pag + 1, n: 1, ext: 'png'}, async function* () { yield {tipo: 'zona', pagina: pag + 1, n: 1, ext: 'png', data: png}; });
       if (r.error) return r.error; if (!r.n) return false; toast(`Imagen guardada${r.name ? ' «' + r.name + '»' : ''}`);
     }});
   async function hacerPng(avisar) {
@@ -395,7 +417,7 @@ function zonaDialogo() {
 
 function paginaSinTextoDialogo() {
   if (!pdf) return;
-  const n = pdf.numPages, doc0 = pdf, bytes0 = bytes; let abortar = false; extFijar();
+  const n = pdf.numPages; let doc0 = pdf, bytes0 = bytes, abortar = false; extFijar();
   dialogo({titulo: 'Exportar páginas sin texto', verbo: 'Guardar PNG', ancho: 460, cancelar: () => { abortar = true; },
     cuerpo: box => {
       campos(box, `<fieldset class="fs" id="pt-opt">${extHtmlPaginas(n, 'pt')}
@@ -410,20 +432,24 @@ function paginaSinTextoDialogo() {
       if (soloLectura) return soloLectura;
       const idx = extPaginas(n, 'pt'); if (typeof idx === 'string') return idx;
       if (!await aplicarTodo()) return false;
-      if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió mientras tanto; cierra este diálogo y vuelve a abrirlo.';
-      const ppp = +$('pt-ppp').value, tr = $('pt-tr').checked, barra = $('pt-bar'), est = $('pt-st'), files = [];
+      doc0 = pdf; bytes0 = bytes;                       // se fija DESPUÉS de aplicarTodo(): los trazos pendientes cambian los bytes
+      const ppp = +$('pt-ppp').value, tr = $('pt-tr').checked, barra = $('pt-bar'), est = $('pt-st');
       $('pt-opt').disabled = true; $('pt-p').hidden = false; $('tcancel').focus(); est.textContent = 'Quitando el texto…'; barra.removeAttribute('value');
-      let dd;
+      let dd, r;
       try {
-        dd = await extSinTexto(idx);
-        for (const [q, i] of idx.entries()) {
-          if (abortar) return false;
-          est.textContent = idx.length === 1 ? `Dibujando la página ${i + 1}…` : `Dibujando la página ${i + 1} (${q + 1} de ${idx.length})…`; barra.value = Math.round(q / idx.length * 1000);
-          const p = await dd.getPage(q + 1), b = p.getViewport({scale: 1}), {cv, ppp: pp, bajo} = await extZona(p, {x: 0, y: 0, w: b.width, h: b.height}, ppp, tr); p.cleanup();
-          try { files.push({tipo: 'sin-texto', pagina: i + 1, n: 1, ext: 'png', data: await pngDeLienzo(cv)}); if (bajo && q === 0) toast(`Las páginas son muy grandes: se guardan a ${pp} ppp.`); } finally { cv.width = cv.height = 0; }
-        }
+        r = await extGuardarTandas(idx.length, {tipo: 'sin-texto', pagina: idx[0] + 1, n: 1, ext: 'png'}, async function* () {
+          est.textContent = 'Quitando el texto…';
+          dd = await extSinTexto(idx);
+          for (const [q, i] of idx.entries()) {
+            if (abortar) return;
+            est.textContent = idx.length === 1 ? `Dibujando la página ${i + 1}…` : `Dibujando la página ${i + 1} (${q + 1} de ${idx.length})…`; barra.value = Math.round(q / idx.length * 1000);
+            const p = await dd.getPage(q + 1), b = p.getViewport({scale: 1}), {cv, ppp: pp, bajo} = await extZona(p, {x: 0, y: 0, w: b.width, h: b.height}, ppp, tr); p.cleanup();
+            try { if (bajo && q === 0) toast(`Las páginas son muy grandes: se guardan a ${pp} ppp.`); yield {tipo: 'sin-texto', pagina: i + 1, n: 1, ext: 'png', data: await pngDeLienzo(cv)}; } finally { cv.width = cv.height = 0; }
+          }
+        });
       } finally { if (dd) dd.destroy().catch(() => {}); extUi('pt-opt', e => { e.disabled = false; }); extUi('pt-p', e => { e.hidden = true; }); }
-      const r = await api.saveGen(files);
-      if (r.error) return r.error; if (!r.n) return false; toast(r.n === 1 ? 'Imagen guardada' : `${r.n} imágenes guardadas`);
+      if (r.error) return r.error;
+      if (abortar) { toast(`Cancelado. Se guardaron ${r.n} de ${idx.length}.`); return false; }
+      if (!r.n) return false; toast(r.n === 1 ? 'Imagen guardada' : `${r.n} imágenes guardadas`);
     }});
 }

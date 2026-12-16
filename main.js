@@ -250,31 +250,46 @@ const libre = (dir, nombre) => {                          // nunca pisa un archi
   const e = path.extname(nombre), b = nombre.slice(0, -e.length);
   for (let k = 1; ; k++) { const n = k === 1 ? nombre : `${b} (${k})${e}`; if (!fs.existsSync(path.join(dir, n))) return n; }
 };
-ipcMain.handle('save-gen', async (_e, items) => {
-  if (!Array.isArray(items) || !items.length || items.length > 5000) return { error: 'No hay nada que guardar.' };
-  const lista = [];
-  let total = 0;
-  for (const f of items) { const n = nombreGen(f); if (!n) return { error: 'Una de las imágenes no es válida.' }; total += f.data.length; lista.push([n, f.data]); }
-  if (total > MAX_GEN) return { error: 'Es demasiado grande para guardarlo de una vez. Elige menos imágenes.' };
+// Guardado en tandas: 1) save-gen-ini(cuántos) pide la carpeta (o el nombre, si es una sola imagen) UNA vez; 2) save-gen-lote(items) escribe cada tanda (el renderer
+// no acumula gigas en un solo mensaje); 3) save-gen-fin cierra la sesión. El destino solo vive en este proceso: el renderer nunca ve ni manda rutas.
+let genSes = null;
+ipcMain.handle('save-gen-ini', async (_e, cuantos, muestra) => {
+  genSes = null;
+  if (!entero(cuantos, 5000)) return { error: 'No hay nada que guardar.' };
   let dir = process.env.MIPDF_TEST_SAVE_DIR && !app.isPackaged ? process.env.MIPDF_TEST_SAVE_DIR : null, uno = null;   // la variable solo vale en desarrollo (pruebas)
   try {
-    if (!dir && lista.length === 1) {
-      const ext = path.extname(lista[0][0]).slice(1);
-      const r = await dialog.showSaveDialog(win, { title: 'Guardar imagen', defaultPath: lista[0][0], filters: [{ name: ext === 'png' ? 'Imagen PNG' : 'Imagen JPEG', extensions: [ext] }] });
-      if (r.canceled || !r.filePath) return { n: 0 };
-      uno = r.filePath.replace(/\.[^.\\/]*$/, '') + '.' + ext;
-      fs.writeFileSync(uno, Buffer.from(lista[0][1])); return { n: 1, name: path.basename(uno) };
-    }
-    if (!dir) {
+    if (!dir && cuantos === 1) {
+      const r = await dialog.showSaveDialog(win, { title: 'Guardar imagen', defaultPath: (muestra && nombreGen({ ...muestra, data: muestra.ext === 'jpg' ? Uint8Array.of(0xFF, 0xD8, 0xFF) : Uint8Array.of(0x89, 0x50, 0x4E, 0x47) })) || 'imagen.png', filters: [{ name: 'Imagen PNG o JPEG', extensions: ['png', 'jpg'] }] });
+      if (r.canceled || !r.filePath) return { ok: false };
+      uno = r.filePath;
+    } else if (!dir) {
       const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Elige la carpeta donde guardar las imágenes' });
-      if (r.canceled) return { n: 0 };
+      if (r.canceled) return { ok: false };
       dir = r.filePaths[0];
     }
+  } catch { return { error: 'No se pudo abrir el selector de carpetas.' }; }
+  genSes = { dir, uno, restan: cuantos, bytes: 0 };
+  return { ok: true };
+});
+ipcMain.handle('save-gen-lote', (_e, items) => {
+  const s = genSes;
+  if (!s) return { error: 'La operación ya terminó. Vuelve a intentarlo.' };
+  if (!Array.isArray(items) || !items.length || items.length > s.restan) return { error: 'Una de las imágenes no es válida.' };
+  const lista = [];
+  for (const f of items) { const n = nombreGen(f); if (!n) return { error: 'Una de las imágenes no es válida.' }; s.bytes += f.data.length; lista.push([n, f.data]); }
+  if (s.bytes > MAX_GEN) return { error: 'Es demasiado grande para guardarlo de una vez. Elige menos imágenes.' };
+  try {
     const nombres = [];
-    for (const [n, d] of lista) { const l = libre(dir, n); fs.writeFileSync(path.join(dir, l), Buffer.from(d)); nombres.push(l); }
-    return { n: nombres.length, nombres };
+    if (s.uno) {                                            // una sola imagen: el nombre lo eligió el usuario; la extensión la fija el contenido
+      const ext = path.extname(lista[0][0]), cand = s.uno.replace(/\.[^.\\/]*$/, '') + ext, d = path.dirname(cand);
+      const destino = cand !== s.uno && fs.existsSync(cand) ? path.join(d, libre(d, path.basename(cand))) : cand;   // si se cambió la extensión, no se pisa un archivo que ya estaba
+      fs.writeFileSync(destino, Buffer.from(lista[0][1])); nombres.push(path.basename(destino));
+    } else for (const [n, d] of lista) { const l = libre(s.dir, n); fs.writeFileSync(path.join(s.dir, l), Buffer.from(d)); nombres.push(l); }
+    s.restan -= items.length;
+    return { n: nombres.length, nombres, name: nombres[0] };
   } catch (e) { return { error: 'No se pudo guardar: ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'no tienes permiso para escribir ahí.' : e.code === 'ENOSPC' ? 'no hay espacio en el disco.' : 'revisa la carpeta elegida.') }; }
 });
+ipcMain.handle('save-gen-fin', () => { genSes = null; return true; });
 ipcMain.handle('copy-png', (_e, data) => {
   if (!(data instanceof Uint8Array) || tipoImg(data) !== 'png' || data.length > 200 * 1024 * 1024) return { error: 'Imagen no válida.' };
   const img = nativeImage.createFromBuffer(Buffer.from(data));
