@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme, clipboard, nativeImage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
@@ -229,6 +229,57 @@ ipcMain.handle('save-images', async (_e, files) => {   // como save-many, pero s
     fs.writeFileSync(path.join(r.filePaths[0], nombre), Buffer.from(f.data)); n++;
   }
   return n;
+});
+
+// --- extraer imágenes, zonas y páginas sin texto ---
+// El renderer NO manda rutas ni nombres: manda {tipo, pagina, n, ext, data} y los nombres los genera este proceso
+// (pagina-3-imagen-2.jpg, pagina-3-zona-1.png, pagina-3-sin-texto.png). El contenido se comprueba por sus primeros bytes: .png ha de ser PNG y .jpg, JPEG.
+const entero = (v, max) => Number.isInteger(v) && v >= 1 && v <= max;
+const MAX_GEN = 1.5 * 1024 * 1024 * 1024;
+function nombreGen(f) {
+  if (!f || !entero(f.pagina, 1e6) || !entero(f.n, 1e6) || !(f.ext === 'png' || f.ext === 'jpg')) return null;
+  const d = f.data instanceof Uint8Array ? f.data : null;
+  if (!d || !d.length || tipoImg(d) !== f.ext) return null;
+  if (f.tipo === 'imagen') return `pagina-${f.pagina}-imagen-${f.n}.${f.ext}`;
+  if (f.ext !== 'png') return null;
+  if (f.tipo === 'zona') return `pagina-${f.pagina}-zona-${f.n}.png`;
+  if (f.tipo === 'sin-texto') return `pagina-${f.pagina}-sin-texto.png`;
+  return null;
+}
+const libre = (dir, nombre) => {                          // nunca pisa un archivo que ya existe: añade (2), (3)...
+  const e = path.extname(nombre), b = nombre.slice(0, -e.length);
+  for (let k = 1; ; k++) { const n = k === 1 ? nombre : `${b} (${k})${e}`; if (!fs.existsSync(path.join(dir, n))) return n; }
+};
+ipcMain.handle('save-gen', async (_e, items) => {
+  if (!Array.isArray(items) || !items.length || items.length > 5000) return { error: 'No hay nada que guardar.' };
+  const lista = [];
+  let total = 0;
+  for (const f of items) { const n = nombreGen(f); if (!n) return { error: 'Una de las imágenes no es válida.' }; total += f.data.length; lista.push([n, f.data]); }
+  if (total > MAX_GEN) return { error: 'Es demasiado grande para guardarlo de una vez. Elige menos imágenes.' };
+  let dir = process.env.MIPDF_TEST_SAVE_DIR && !app.isPackaged ? process.env.MIPDF_TEST_SAVE_DIR : null, uno = null;   // la variable solo vale en desarrollo (pruebas)
+  try {
+    if (!dir && lista.length === 1) {
+      const ext = path.extname(lista[0][0]).slice(1);
+      const r = await dialog.showSaveDialog(win, { title: 'Guardar imagen', defaultPath: lista[0][0], filters: [{ name: ext === 'png' ? 'Imagen PNG' : 'Imagen JPEG', extensions: [ext] }] });
+      if (r.canceled || !r.filePath) return { n: 0 };
+      uno = r.filePath.replace(/\.[^.\\/]*$/, '') + '.' + ext;
+      fs.writeFileSync(uno, Buffer.from(lista[0][1])); return { n: 1, name: path.basename(uno) };
+    }
+    if (!dir) {
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Elige la carpeta donde guardar las imágenes' });
+      if (r.canceled) return { n: 0 };
+      dir = r.filePaths[0];
+    }
+    const nombres = [];
+    for (const [n, d] of lista) { const l = libre(dir, n); fs.writeFileSync(path.join(dir, l), Buffer.from(d)); nombres.push(l); }
+    return { n: nombres.length, nombres };
+  } catch (e) { return { error: 'No se pudo guardar: ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'no tienes permiso para escribir ahí.' : e.code === 'ENOSPC' ? 'no hay espacio en el disco.' : 'revisa la carpeta elegida.') }; }
+});
+ipcMain.handle('copy-png', (_e, data) => {
+  if (!(data instanceof Uint8Array) || tipoImg(data) !== 'png' || data.length > 200 * 1024 * 1024) return { error: 'Imagen no válida.' };
+  const img = nativeImage.createFromBuffer(Buffer.from(data));
+  if (img.isEmpty()) return { error: 'No se pudo preparar la imagen para copiarla.' };
+  clipboard.writeImage(img); return { ok: true };
 });
 
 // --- contraseñas con qpdf (WebAssembly, en un hilo aparte) ---

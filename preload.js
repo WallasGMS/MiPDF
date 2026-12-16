@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('api', {
   openImage: inv('open-image'),         // diálogo png/jpg; devuelve {name, type, data} o {error}
   openImages: inv('open-images'),       // varias imágenes: {files:[{name,type,data}], errors:[texto]} o null si cancela
   saveImages: inv('save-images'),       // [{name:'x_p1.png', data}] -> pide carpeta; devuelve cuántas guardó
+  saveGen: inv('save-gen'),             // [{tipo:'imagen'|'zona'|'sin-texto', pagina, n, ext, data}] -> {n} | {error}; los nombres los pone el proceso principal
+  copyPng: inv('copy-png'),             // PNG al portapapeles -> {ok} | {error}
   pathFor: f => webUtils.getPathForFile(f),
   openExternal: inv('open-external'),   // solo http/https/mailto; devuelve {ok} o {error}
   qpdfDecrypt: inv('qpdf-decrypt'),     // {data, password} -> {data sin cifrar, info} | {error:'clave'|texto}
