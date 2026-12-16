@@ -1,7 +1,7 @@
 {
   "name": "mi-pdf",
   "productName": "Mi PDF",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Visor y editor de PDF personal",
   "main": "main.js",
   "author": "WallasGMS",
@@ -29,6 +29,8 @@
       "qpdf-worker.js",
       "ocr-main.js",
       "ocr-ui.js",
+      "contenido.js",
+      "extraer-ui.js",
       "lib/**",
       "icon.png",
       "!**/*.map",

@@ -34,6 +34,7 @@ const ICONS = {
   plus:'<path d="M12 5v14M5 12h14"/>',
   minus:'<path d="M5 12h14"/>',
   text:'<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+  notext:'<path d="M4 7V5h12M20 5v2M12 5v14M9 19h6"/><path d="m3 3 18 18"/>',
   undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
   search:'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 5 5"/>',
   up:'<path d="m6 15 6-6 6 6"/>',
@@ -3068,6 +3069,10 @@ const CMD = [
   {g: 'Modificar el documento', ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: () => numeros(), edita: true, kw: 'encabezado pie paginacion'},
   {g: 'Modificar el documento', ic: 'bolt', t: 'Optimizar', d: 'Quita lo que sobra para que pese menos.', f: () => optimizar(), edita: true, kw: 'comprimir reducir tamaño'},
   {g: 'Texto', ic: 'scan', t: 'Reconocer texto (OCR)', d: 'Hace buscable y seleccionable el texto de un PDF escaneado, sin salir de tu computadora.', f: () => ocrAbrir(), edita: true, kw: 'ocr escaneado escaner reconocer texto imagen buscar copiar'},
+  {g: 'Texto', ic: 'notext', t: 'Quitar texto', d: 'Borra solo las letras de las páginas y deja imágenes, sellos, logotipos y dibujos.', f: () => extraerHerr('quitarTextoDialogo')(), edita: true, kw: 'borrar eliminar texto letras limpiar sin texto marca de agua'},
+  {g: 'Imágenes', ic: 'images', t: 'Extraer imágenes', d: 'Saca las fotos, logotipos y sellos que son imágenes dentro del PDF.', f: () => extraerHerr('imagenesDialogo')(), kw: 'extraer imagenes fotos logo sello guardar jpg png'},
+  {g: 'Imágenes', ic: 'crop', t: 'Recortar zona como imagen', d: 'Guarda un logotipo, sello o dibujo como PNG transparente, sin texto.', f: () => extraerHerr('zonaDialogo')(), kw: 'recortar zona logo sello marca de agua dibujo vectorial png transparente captura'},
+  {g: 'Imágenes', ic: 'download', t: 'Exportar páginas sin texto', d: 'Guarda páginas como PNG sin letras y con fondo transparente.', f: () => extraerHerr('paginaSinTextoDialogo')(), kw: 'png sin texto transparente fondo'},
   {g: 'Imágenes', ic: 'download', t: 'Exportar como imágenes', d: 'Guarda páginas como archivos PNG.', f: () => exportarPng(), kw: 'png guardar paginas'},
   {g: 'Imágenes', ic: 'images', t: 'Crear PDF desde imágenes', d: 'Junta fotos o capturas en un PDF nuevo.', f: () => desdeImagenes(false), libre: true, kw: 'fotos jpg png'},
   {g: 'Imágenes', ic: 'imgplus', t: 'Añadir imágenes como páginas', d: 'Pon cada imagen en una página nueva, al final.', f: () => desdeImagenes(true), edita: true},
@@ -3197,7 +3202,11 @@ const ocrCargar = () => ocrP ||= cargarScript('ocr-ui.js').catch(e => { ocrP = n
 const ocrAbrir = hacer(async () => { await ocrCargar(); ocrDialogo(); });
 // Mientras el diálogo del OCR está abierto no se abre otro documento (el texto reconocido iría al equivocado): se deja en cola y se abre al cerrarlo.
 let ocrAbierto = false, ocrCola = null;
-const ocrEspera = fn => { if (!ocrAbierto) return false; ocrCola = fn; toast('Se abrirá al cerrar el diálogo del reconocimiento de texto.'); return true; };
+const ocrEspera = fn => { if (!ocrAbierto) return false; ocrCola = fn; toast('Se abrirá al cerrar el diálogo que tienes abierto.'); return true; };
+// Extraer imágenes, recortar una zona y «Quitar texto»: contenido.js (tokenizador y quitarTextoDoc) + extraer-ui.js (diálogos), también perezosos.
+let extP = null;
+const extraerCargar = () => extP ||= cargarScript('contenido.js').then(() => cargarScript('extraer-ui.js')).then(cargarPL).catch(e => { extP = null; throw e; });
+const extraerHerr = nombre => hacer(async () => { if (!pdf) return; await extraerCargar(); globalThis[nombre](); });
 const ocrCaracteres = t => t.items.map(it => it.str).join('').replace(/\s/g, '').length;
 // ¿Es una página escaneada? Sin texto (<8 caracteres) y con alguna imagen; o con poco texto (<40: un pie, un sello, «Página 1 de 3») y una imagen que cubre casi toda la página.
 async function ocrEscaneada(doc, i) {

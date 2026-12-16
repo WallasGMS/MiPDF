@@ -484,3 +484,19 @@ body.fs #viewer{padding-left:0!important}
 .crp canvas{display:block}
 #cr-box{position:absolute;border:1.5px dashed #FFD23F;box-shadow:0 0 0 9999px #000A;pointer-events:none}
 .crw small{color:var(--muted)}
+
+/* extraer imágenes / zona como PNG */
+.eg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;max-height:380px;overflow:auto;padding:2px}
+.ei{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line);border-radius:10px;position:relative;cursor:pointer;font-size:12.5px;line-height:1.35}
+.ei:hover{background:var(--hover)}
+.ei:has(input:checked){border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.ei:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:2px}
+.ei input{position:absolute;top:8px;left:8px;z-index:1;width:16px;height:16px}
+.ei .th,.crp.chk{background:conic-gradient(#C9CDD4 25%,#fff 0 50%,#C9CDD4 0 75%,#fff 0) 0 0/14px 14px}
+.ei .th{display:flex;align-items:center;justify-content:center;height:110px;border-radius:6px;overflow:hidden}
+.ei .th canvas{max-width:100%;max-height:100%}
+.ei .th.mal{opacity:.5}
+.ei .meta small{color:var(--muted)}
+.zbox{position:absolute;border:1.5px dashed #FFD23F;outline:1.5px solid #0008;pointer-events:none;background:#FFD23F22}
+#xi-gal{display:flex;flex-direction:column;gap:10px}#xi-gal[hidden]{display:none}
+#xi-gal .acts{display:flex;gap:8px;flex-wrap:wrap}
