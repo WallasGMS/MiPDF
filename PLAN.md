@@ -95,3 +95,32 @@ Una entrada en `CMD` (app.js): `g` sección, `t` título, `d` descripción, `k` 
 - El PDF crece unos KB por página (el texto invisible); la imagen original no se toca ni se comprime.
 - Una página tarda unos 1–3 s en un equipo actual; los escaneos grandes o con mucho texto, bastante más.
 
+
+## Versión 1.5.0 — Extraer imágenes, zonas y quitar texto (hecha)
+Cuatro acciones nuevas (Ctrl+K → «Texto» e «Imágenes»). Los módulos `contenido.js` y `extraer-ui.js` se cargan solo al usarlas (`extraerCargar` en app.js); no hay dependencias nuevas.
+- **Quitar texto** (`quitarTextoDoc` en `contenido.js`): páginas actual / todas / rango. Un tokenizador de verdad de content streams (`csOps`: cadenas con paréntesis anidados y escapes, hex, diccionarios, comentarios e imágenes en línea BI/ID/EI;
+  los `nombresUsados`/`operandos` de app.js son expresiones regulares y solo sirven para mirar) corta los operadores de texto (BT, ET, Tc Tw Tz TL Tf Tr Ts, Td TD Tm T*, Tj TJ ' ") de la página, de los Form XObjects (recursivo) y de los patrones de mosaico,
+  y deja todo lo demás tal cual: dentro de un BT…ET se conservan los colores, `gs`, etc. (un `rg` dentro del BT sigue valiendo después), y q/Q no se tocan, así que quedan equilibrados.
+  Un Form compartido NUNCA se modifica: se clona (una vez por documento) y solo se enlaza desde las páginas elegidas; las páginas no elegidas siguen usando el original. Después se quitan los `/Font` de esos recursos y `limpiarHuerfanos` descarta las fuentes y streams que ya nadie usa.
+  Una sola edición con `editar()` (Ctrl+Z, Ctrl+S, PDF cifrados con su flujo de siempre, recarga solo las páginas tocadas) y comprobación con pdf.js (`getTextContent` vacío) antes de aplicar.
+  Opciones: «Quitar también el texto de campos de formulario y anotaciones» (apariencia /AP de campos de texto y listas, FreeText y Stamp, y el valor `/V` del campo; por defecto no) y «Conservar las marcas de agua de texto» (por defecto no): contenido marcado
+  `/Artifact` con `/Subtype /Watermark` (en línea o por `/Properties`), capas (`/OC`) llamadas «marca de agua»/«watermark»/«filigrana», y Form XObjects con `/PieceInfo /ADBE_CompoundType /Private /Watermark`. La capa invisible del OCR también es texto y se quita.
+  **Recortes con forma de letras (Tr 4–7)**: se quita el texto y su recorte se cambia por un recorte VACÍO (`0 0 0 0 re W n`) en el mismo punto (el ET): lo que se pintara después dentro de ese q…Q desaparece, que es justo lo que se veía a través de las letras; no se revela nada que antes estuviera tapado.
+  **Fuentes Type3**: son dibujos, pero se usan como texto (Tj), así que se tratan como texto y se quitan con él.
+- **Extraer imágenes** (`imagenesDialogo`): recorrido con pdf-lib + `csOps`, así cada imagen conserva su referencia de objeto (se deduplica por ella; «también en páginas…») y se encuentran las de Form XObjects anidados, patrones, apariencias de anotaciones (sellos) e imágenes en línea.
+  Galería con miniaturas, página, tamaño en píxeles y formato; elegir algunas o todas; copiar una al portapapeles. **JPEG** (un solo filtro DCTDecode, Gray/RGB/ICC de 1 o 3 canales, sin /SMask, /Mask ni /Decode): los bytes salen tal cual en `.jpg` (idénticos al original).
+  **El resto** (Flate, CMYK, Indexed, ICC, 1/2/4/8/16 bpc, /SMask, /Mask, JPX, CCITT, JBIG2, JPEG con máscara o CMYK) se decodifica con pdf.js —no se reimplementan los espacios de color— sobre un PDF temporal con una página por imagen, y se escribe como PNG propio (filtro Sub + deflate del navegador, con alfa solo si lo hay).
+  Nombres `pagina-N-imagen-M.ext` (N = primera página donde aparece, M = orden dentro de esa página).
+- **Recortar zona como imagen** (`zonaDialogo`): vista previa de la página (con damero si el fondo es transparente), se arrastra un rectángulo o se escriben medidas en mm, 150/300/600 ppp, «Fondo transparente» (activado) e «Incluir el texto» (desactivado). Sin texto se dibuja con pdf.js una copia temporal de la página a la que se le ha quitado el texto (anotaciones incluidas).
+  Copiar al portapapeles o guardar `pagina-N-zona-1.png`. **Exportar páginas sin texto** (`paginaSinTextoDialogo`): lo mismo para toda la página, actual/todas/rango, con progreso y Cancelar.
+- **Guardar** (main.js, `save-gen`): el renderer envía `{tipo, pagina, n, ext, data}` y el proceso principal genera el nombre (nunca recibe rutas ni nombres), comprueba que `.png`/`.jpg` coincidan con los primeros bytes, no pisa archivos existentes (añade « (2)») y pide carpeta (varios) o nombre (uno).
+- Cada diálogo fija el documento (`doc0/bytes0`): si cambia a mitad, no se aplica ni se guarda nada, y abrir otro PDF mientras tanto se deja en cola (`ocrEspera`).
+
+### Límites conocidos (1.5)
+- El texto dentro de una máscara suave (`/SMask` de un ExtGState), de un patrón de sombreado o en el flujo de una máscara de transparencia no se limpia; si queda algo, el diálogo avisa (la comprobación mira `getTextContent`).
+- Una marca de agua de texto solo se conserva si el PDF la marca como tal (Artifact/Watermark, capa con nombre, PieceInfo). Las que hizo otro programa sin marcarlas son texto normal y se quitan.
+- Un contenido con un filtro que pdf-lib no decodifica (p. ej. LZW dañado) no se toca: el diálogo cuenta cuántos elementos no se pudieron leer. Un PDF abierto en solo lectura (cifrado sin poder descifrar) no admite quitar texto ni recortar «sin texto».
+- Los logotipos y sellos vectoriales no son imágenes: se sacan con «Recortar zona como imagen» (se rasteriza). Si el logotipo lleva letras como texto real, se quitan con el resto del texto.
+- PNG de imágenes con transparencia parcial: pdf.js entrega píxeles premultiplicados, así que el color de los píxeles casi invisibles (alfa < 16) puede variar unos niveles; a partir de alfa 64 la diferencia es de ≤ 2/255. CMYK se convierte con la fórmula de pdf.js (la misma que ve el visor), no con perfil ICC.
+- Tope de tamaño: imágenes de más de 16 000 px de lado o 120 Mpíxeles no se decodifican; las zonas a 600 ppp se reducen solas si no caben (y se avisa).
+- Las imágenes ocultas por capas opcionales (OCG apagadas) también se listan; las que están en el PDF pero ninguna página dibuja, no.
