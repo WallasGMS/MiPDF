@@ -91,13 +91,14 @@ const nomDe = t => nomPdf(t.slice(1));
 // (un «1 0 0 rg» dentro del BT sigue valiendo para lo que se pinte después del ET). q/Q no se tocan, así que quedan equilibrados.
 // conserva(tag, props) -> true si ese contenido marcado (BMC/BDC) es una marca de agua que hay que dejar intacta.
 // Devuelve {s, forms:Map(nombre de XObject -> ¿se llama con modo de recorte Tr 4-7 heredado?), pats:Set(nombres de patrón), quitados, clips, conservado}.
-// trIni = el modo de recorte ya viene puesto (un Form llamado desde un texto con Tr 4-7 lo hereda).
+// trIni / previoIni = estado de texto heredado del punto donde se llama a un Form (Tr de recorte y Tc, Tw, Tz, TL, Tf, Ts, Tr): el estado de texto forma parte del estado gráfico, así que q/Q lo guarda y restaura
+// y un Form parte del que tenía quien lo llamó. Td/Tm NO se heredan: cada BT reinicia la matriz.
 // Si una marca de agua conservada empieza DENTRO de un BT, ese BT se conserva (con los operadores de estado de texto que necesita: Tf, Tc, Tw, Tz, TL, Ts, Tr, Td, TD, Tm, T*)
 // y solo se quitan los Tj/TJ/'/" que no son de la marca (' y " se sustituyen por T* para no mover el texto conservado).
 const CS_ESTADO = new Set(['Tc', 'Tw', 'Tz', 'TL', 'Tf', 'Tr', 'Ts']);
-function csQuitarTexto(s, conserva, trIni) {
-  const r = {s: '', forms: new Map(), pats: new Set(), quitados: 0, clips: 0, conservado: false}, parts = [], pila = [], gs = [], previo = new Map(), estado = [];
-  let dentro = 0, tr7 = !!trIni, clip = false, enBT = false, btOut = false;
+function csQuitarTexto(s, conserva, trIni, previoIni) {
+  const r = {s: '', forms: new Map(), pats: new Set(), quitados: 0, clips: 0, conservado: false}, parts = [], pila = [], gs = [], estado = [];
+  let previo = new Map(previoIni || []), dentro = 0, tr7 = !!trIni, clip = false, enBT = false, btOut = false;
   const sacarBT = () => { if (enBT && !btOut) { parts.push(...previo.values(), ...estado); btOut = true; } };   // vuelca el BT y su estado ya visto
   for (const o of csOps(s)) {
     const op = o.op, seg = s.slice(o.s, o.e);
@@ -107,6 +108,8 @@ function csQuitarTexto(s, conserva, trIni) {
       if (CS_TEXTO.has(op)) r.conservado = true;
       if (op === 'Do' && o.a[0]) r.conservado = true;
       if (op === 'BT') { enBT = true; btOut = true; } else if (op === 'ET') { enBT = false; btOut = false; }
+      if (op === 'q') gs.push({tr: tr7, pv: new Map(previo)}); else if (op === 'Q' && gs.length) { const g = gs.pop(); tr7 = g.tr; previo = g.pv; }   // q/Q dentro de una marca conservada también cuentan
+      else if (CS_ESTADO.has(op)) { previo.set(op, seg); if (op === 'Tr') tr7 = /^\s*[4-7]\s*$/.test(o.a[0] || ''); }
       parts.push(seg); continue;
     }
     if (CS_TEXTO.has(op)) {
@@ -127,8 +130,8 @@ function csQuitarTexto(s, conserva, trIni) {
       }
       continue;
     }
-    if (op === 'q') gs.push(tr7); else if (op === 'Q' && gs.length) tr7 = gs.pop();      // Tr forma parte del estado gráfico
-    if (op === 'Do' && o.a[0] && o.a[0][0] === '/') { const nm = nomDe(o.a[0]); r.forms.set(nm, r.forms.get(nm) || tr7); }
+    if (op === 'q') gs.push({tr: tr7, pv: new Map(previo)}); else if (op === 'Q' && gs.length) { const g = gs.pop(); tr7 = g.tr; previo = g.pv; }      // el estado de texto (Tr, Tf, Tz...) forma parte del estado gráfico; Q de más se ignora
+    if (op === 'Do' && o.a[0] && o.a[0][0] === '/') { const nm = nomDe(o.a[0]); if (!r.forms.has(nm)) r.forms.set(nm, {tr: tr7, pv: new Map(previo)}); }
     else if ((op === 'scn' || op === 'SCN' || op === 'sc' || op === 'SC') && o.a.length && o.a[o.a.length - 1][0] === '/') r.pats.add(nomDe(o.a[o.a.length - 1]));
     parts.push(seg);
   }
@@ -146,8 +149,9 @@ function esFormMarca(stm) {                               // Form XObject de una
 // d = documento de pdf-lib; idx = páginas (0..); o = {conservar, anot, alAvanzar(k), cancelado()}.
 // Devuelve estadísticas {paginas, quitados, formas, clips, noLeidos, fuentes}.
 async function quitarTextoDoc(d, idx, o = {}) {
+  const EST0 = () => ({tr: false, pv: new Map()});
   const cx = d.context, st = {paginas: 0, quitados: 0, formas: 0, clips: 0, noLeidos: 0};
-  const memo = [new Map(), new Map()];                     // [sin Tr de recorte heredado, con él]; stream original -> {obj, ref, conserva}: un Form compartido se limpia una sola vez y NUNCA se modifica el original
+  const memo = new Map();                                  // stream original -> (estado de texto heredado -> {obj, ref, conserva}): un Form compartido se limpia una sola vez y NUNCA se modifica el original
   const sub = (res, cat) => res && res.lookupMaybe(N(cat), PDFDict);
   const props = res => (tag, p) => {                       // ¿este contenido marcado es una marca de agua? (/Artifact con /Subtype /Watermark, o una capa llamada «marca de agua»)
     try {
@@ -161,14 +165,14 @@ async function quitarTextoDoc(d, idx, o = {}) {
     return false;
   };
   // texto + recursos de un contenido; devuelve {s, res (copia propia o null si no cambia nada), cambio, conserva}
-  const procesa = (texto, res, tr) => {
-    const r = csQuitarTexto(texto, o.conservar ? props(res) : null, tr);
+  const procesa = (texto, res, est) => {
+    const r = csQuitarTexto(texto, o.conservar ? props(res) : null, est.tr, est.pv);
     st.quitados += r.quitados; st.clips += r.clips;
     let nueva = null, copiados = new Set(), cambio = r.quitados > 0, conserva = r.conservado;
     const propia = () => nueva ||= copiaDict(res), propiaSub = cat => { const p = propia(); if (!copiados.has(cat)) { p.set(N(cat), copiaDict(sub(res, cat))); copiados.add(cat); } return p.lookup(N(cat)); };
     for (const [cat, nombres, ok] of [['XObject', r.forms, x => String(x.dict.get(N('Subtype'))) === '/Form'], ['Pattern', r.pats, x => String(x.dict.get(N('PatternType'))) === '1']]) {
       const sb = sub(res, cat); if (!sb) continue;
-      for (const [nom, trf] of cat === 'XObject' ? nombres : [...nombres].map(n => [n, false])) {
+      for (const [nom, trf] of cat === 'XObject' ? nombres : [...nombres].map(n => [n, EST0()])) {
         const x = sb.lookup(N(nom)); if (!(x instanceof PDFStream) || !ok(x)) continue;
         const h = limpiaStream(x, res, trf);
         if (h.conserva) conserva = true;
@@ -179,19 +183,21 @@ async function quitarTextoDoc(d, idx, o = {}) {
     return {s: r.s, res: nueva, cambio, conserva};
   };
   const copiaDict = x => { const n = cx.obj({}); if (x) for (const [k, v] of x.entries()) n.set(k, v); return n; };
-  function limpiaStream(x, padre, tr) {
-    const memo1 = memo[tr ? 1 : 0];
-    if (memo1.has(x)) return memo1.get(x);
-    const sinCambio = {obj: x, ref: null, conserva: false}; memo1.set(x, sinCambio);   // también corta ciclos (un Form que se llama a sí mismo)
+  function limpiaStream(x, padre, est) {
+    const clave = (est.tr ? 1 : 0) + '|' + [...est.pv.values()].join('\u0001');
+    if (!memo.has(x)) memo.set(x, new Map());
+    const memo1 = memo.get(x);
+    if (memo1.has(clave)) return memo1.get(clave);
+    const sinCambio = {obj: x, ref: null, conserva: false}; memo1.set(clave, sinCambio);   // también corta ciclos (un Form que se llama a sí mismo)
     if (o.conservar && esFormMarca(x)) return Object.assign(sinCambio, {conserva: true});
     const t = textoStream(x); if (t === null) { st.noLeidos++; return sinCambio; }
-    const own = x.dict.lookupMaybe(N('Resources'), PDFDict), p = procesa(t, own || padre, tr);
+    const own = x.dict.lookupMaybe(N('Resources'), PDFDict), p = procesa(t, own || padre, est);
     if (!p.cambio) return Object.assign(sinCambio, {conserva: p.conserva});
     const ns = cx.flateStream(bytesDe(p.s));
     for (const [k, v] of x.dict.entries()) if (!sinCodif.has(k.decodeText())) ns.dict.set(k, v);
     if (p.res) ns.dict.set(N('Resources'), p.res); else if (own) ns.dict.set(N('Resources'), own);
     st.formas++;
-    const h = {obj: ns, ref: cx.register(ns), conserva: p.conserva}; memo1.set(x, h); return h;
+    const h = {obj: ns, ref: cx.register(ns), conserva: p.conserva}; memo1.set(clave, h); return h;
   }
   // Campos de formulario: su valor (/V) solo se borra si TODOS sus widgets están en páginas elegidas; si no, otra página se quedaría con el campo a medias.
   const raizCampo = a => { let f = a; for (let g = 0; f && g < 8; g++) { if (f.get(N('FT'))) return f; f = f.lookupMaybe(N('Parent'), PDFDict); } return null; };
@@ -212,7 +218,7 @@ async function quitarTextoDoc(d, idx, o = {}) {
           let nd = x instanceof PDFDict && !(x instanceof PDFStream) ? copiaDict(x) : null;
           for (const [kk, y] of cada) {
             if (!(y instanceof PDFStream)) continue;
-            const h = limpiaStream(y, null, false); if (h.obj === y) continue;
+            const h = limpiaStream(y, null, EST0()); if (h.obj === y) continue;
             cambio = true; if (nd) nd.set(kk, h.ref); else nap.set(k2, h.ref);
           }
           if (nd) nap.set(k2, nd);
@@ -229,7 +235,7 @@ async function quitarTextoDoc(d, idx, o = {}) {
     if (o.cancelado && o.cancelado()) throw Object.assign(new Error('Cancelado. El PDF no cambió.'), {cancelado: true, completo: true});
     const node = d.getPage(i).node, t = contenidoPag(node);
     if (t === null) { st.noLeidos++; continue; }
-    const p = procesa(t, node.Resources ? node.Resources() : node.lookupMaybe(N('Resources'), PDFDict), false);
+    const p = procesa(t, node.Resources ? node.Resources() : node.lookupMaybe(N('Resources'), PDFDict), EST0());
     if (p.cambio || p.res) {
       node.set(N('Contents'), cx.register(cx.flateStream(bytesDe(p.s))));
       if (p.res) node.set(N('Resources'), p.res);
