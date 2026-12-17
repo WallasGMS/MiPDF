@@ -164,12 +164,27 @@ async function quitarTextoDoc(d, idx, o = {}) {
     } catch {}
     return false;
   };
+  const hijosDe = r => [['XObject', r.forms, x => String(x.dict.get(N('Subtype'))) === '/Form'], ['Pattern', r.pats, x => String(x.dict.get(N('PatternType'))) === '1']];
+  const idObj = new WeakMap(); let idN = 0;
+  const ident = x => { if (!idObj.has(x)) idObj.set(x, ++idN); return idObj.get(x); };
+  // firma de los sub-Forms: la identidad del objeto RESULTANTE (no el estado con que se les llama), así dos estados que dan el mismo hijo comparten clon del padre
+  const firmaHijos = (res, r) => {
+    const out = [];
+    for (const [cat, nombres, ok] of hijosDe(r)) {
+      const sb = sub(res, cat); if (!sb) continue;
+      for (const [nom, trf] of cat === 'XObject' ? nombres : [...nombres].map(n => [n, EST0()])) {
+        const x = sb.lookup(N(nom)); if (!(x instanceof PDFStream) || !ok(x)) continue;
+        out.push(cat[0] + nom + ':' + ident(limpiaStream(x, res, trf).obj));
+      }
+    }
+    return out.join(',');
+  };
   // texto + recursos de un contenido; devuelve {s, res (copia propia o null si no cambia nada), cambio, conserva}
   const procesa = (texto, res, r) => {
     st.quitados += r.quitados; st.clips += r.clips;
     let nueva = null, copiados = new Set(), cambio = r.quitados > 0, conserva = r.conservado;
     const propia = () => nueva ||= copiaDict(res), propiaSub = cat => { const p = propia(); if (!copiados.has(cat)) { p.set(N(cat), copiaDict(sub(res, cat))); copiados.add(cat); } return p.lookup(N(cat)); };
-    for (const [cat, nombres, ok] of [['XObject', r.forms, x => String(x.dict.get(N('Subtype'))) === '/Form'], ['Pattern', r.pats, x => String(x.dict.get(N('PatternType'))) === '1']]) {
+    for (const [cat, nombres, ok] of hijosDe(r)) {
       const sb = sub(res, cat); if (!sb) continue;
       for (const [nom, trf] of cat === 'XObject' ? nombres : [...nombres].map(n => [n, EST0()])) {
         const x = sb.lookup(N(nom)); if (!(x instanceof PDFStream) || !ok(x)) continue;
@@ -191,7 +206,7 @@ async function quitarTextoDoc(d, idx, o = {}) {
     if (o.conservar && esFormMarca(x)) return Object.assign(sinCambio, {conserva: true});
     const t = textoStream(x); if (t === null) { st.noLeidos++; return sinCambio; }
     const own = x.dict.lookupMaybe(N('Resources'), PDFDict), r = csQuitarTexto(t, o.conservar ? props(own || padre) : null, est.tr, est.pv);
-    const sig = r.s + '\u0002' + [...r.forms].map(([n, f]) => n + (f.tr ? 1 : 0) + [...f.pv.values()].join('\u0001')).join('\u0003') + '\u0002' + [...r.pats].join(',') + r.conservado;
+    const sig = r.s + '\u0002' + firmaHijos(own || padre, r) + '\u0002' + r.conservado + r.quitados;
     if (memoRes.has(sig)) { const h = memoRes.get(sig); memo1.set(clave, h); return h; }
     const p = procesa(t, own || padre, r);
     if (!p.cambio) { Object.assign(sinCambio, {conserva: p.conserva}); memoRes.set(sig, sinCambio); return sinCambio; }
