@@ -218,6 +218,45 @@ ipcMain.handle('open-images', async () => {            // varias imágenes a la 
   return { files, errors };
 });
 
+// --- abrir varios archivos (T0): {filtro:'pdf'|'imagen'|'office'|'html', multi} -> {files:[{id, name, data}], errors:[texto]} | null si cancela ---
+// Nunca devuelve rutas: id es opaco. Los primeros bytes han de coincidir con el tipo y el tamaño tiene tope.
+const MB = 1024 * 1024;
+const FILTROS_ABRIR = {
+  pdf: { filtros: [{ name: 'Documentos PDF', extensions: ['pdf'] }], max: 200 * MB, que: 'un PDF',
+    ok: d => { const h = Buffer.from(d.subarray(0, 1024)).toString('latin1'); return h.includes('%PDF-'); } },     // como Acrobat y pdf.js: la cabecera puede ir en los primeros 1024 bytes
+  imagen: { filtros: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] }], max: 40 * MB, que: 'una imagen válida',
+    ok: d => !!tipoImg(d) || (d.length > 12 && d.subarray(0, 4).toString() === 'RIFF' && d.subarray(8, 12).toString() === 'WEBP') || (d[0] === 0x42 && d[1] === 0x4D) || d.subarray(0, 4).toString() === 'GIF8' },
+  office: { filtros: [{ name: 'Word y Excel', extensions: ['docx', 'xlsx'] }], max: 100 * MB, que: 'un documento de Office moderno (.docx o .xlsx)',
+    ok: d => d.length > 4 && d[0] === 0x50 && d[1] === 0x4B && d[2] === 3 && d[3] === 4 },
+  html: { filtros: [{ name: 'Páginas web', extensions: ['html', 'htm'] }], max: 20 * MB, que: 'una página HTML',
+    ok: d => Buffer.from(d.subarray(0, 4096)).toString('latin1').includes('<') && !Buffer.from(d.subarray(0, 4)).toString('latin1').startsWith('%PDF') }
+};
+let idArchivo = 0;
+function leerVarios(rutas, def) {
+  const files = [], errors = [];
+  for (const p of rutas) {
+    const n = path.basename(p);
+    try {
+      const st = fs.statSync(p);
+      if (!st.isFile()) { errors.push(`«${n}» no es un archivo`); continue; }
+      if (st.size > def.max) { errors.push(`«${n}» pesa más de ${Math.round(def.max / MB)} MB`); continue; }
+      const data = new Uint8Array(fs.readFileSync(p));
+      if (!data.length || !def.ok(Buffer.from(data.buffer, data.byteOffset, data.length))) { errors.push(`«${n}» no es ${def.que}`); continue; }
+      files.push({ id: 'f' + (++idArchivo), name: n, data });
+    } catch { errors.push(`«${n}» no se pudo leer`); }
+  }
+  return { files, errors };
+}
+ipcMain.handle('open-files', async (_e, o) => {
+  const def = o && FILTROS_ABRIR[o.filtro];
+  if (!def) return { files: [], errors: ['Tipo de archivo no permitido.'] };
+  const prueba = process.env.MIPDF_TEST_OPEN_FILES && !app.isPackaged ? process.env.MIPDF_TEST_OPEN_FILES : null;   // solo en desarrollo (pruebas): evita el diálogo
+  if (prueba) return leerVarios(prueba.split(';').filter(Boolean), def);
+  const r = await dialog.showOpenDialog(win, { properties: o.multi ? ['openFile', 'multiSelections'] : ['openFile'], filters: [...def.filtros, { name: 'Todos los archivos', extensions: ['*'] }] });
+  if (r.canceled) return null;
+  return leerVarios(r.filePaths.slice(0, 200), def);
+});
+
 ipcMain.handle('save-images', async (_e, files) => {   // como save-many, pero solo .png
   if (!Array.isArray(files) || !files.length) return 0;
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Elige la carpeta donde guardar las imágenes' });
@@ -236,7 +275,35 @@ ipcMain.handle('save-images', async (_e, files) => {   // como save-many, pero s
 // (pagina-3-imagen-2.jpg, pagina-3-zona-1.png, pagina-3-sin-texto.png). El contenido se comprueba por sus primeros bytes: .png ha de ser PNG y .jpg, JPEG.
 const entero = (v, max) => Number.isInteger(v) && v >= 1 && v <= max;
 const MAX_GEN = 1.5 * 1024 * 1024 * 1024;
+// Guardado genérico (T0): {sufijo, ext, n?, pagina?, data}. El nombre es <base del documento>-<sufijo>[-p<pagina>][-<n>].<ext>; el renderer solo elige de listas blancas.
+const SUFIJOS = new Set(['dividido', 'parte', 'extracto', 'pagina', 'pares', 'impares', 'comprimido', 'reparado', 'pdfa', 'convertido', 'imagen', 'texto', 'resumen']);
+const EXT_GEN = new Set(['pdf', 'jpg', 'png', 'docx', 'xlsx', 'pptx', 'md', 'txt']);
+const baseDoc = () => {                                    // nombre del documento abierto, sin extensión, sin caracteres prohibidos en Windows y con 80 como máximo
+  let b = String(docName || '').replace(/\.pdf$/i, '').replace(/[<>:"\/\\|?*\u0000-\u001f]/g, '').replace(/^\.+/, '').replace(/[. ]+$/, '').trim().slice(0, 80).replace(/[. ]+$/, '');
+  if (!b || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(b)) b = 'documento';
+  return b;
+};
+const bytesOk = (ext, d) => {                              // los primeros bytes han de coincidir con el tipo
+  if (!(d instanceof Uint8Array) || !d.length) return false;
+  if (ext === 'pdf') return d.length > 5 && d[0] === 0x25 && d[1] === 0x50 && d[2] === 0x44 && d[3] === 0x46 && d[4] === 0x2D;
+  if (ext === 'docx' || ext === 'xlsx' || ext === 'pptx') return d.length > 4 && d[0] === 0x50 && d[1] === 0x4B && d[2] === 3 && d[3] === 4;
+  if (ext === 'jpg' || ext === 'png') return tipoImg(d) === ext;
+  try { new TextDecoder('utf-8', { fatal: true }).decode(d); return true; } catch { return false; }   // md, txt
+};
+function nombreSuf(f, conDatos) {
+  if (!f || !SUFIJOS.has(f.sufijo) || !EXT_GEN.has(f.ext)) return null;
+  if (f.n !== undefined && !entero(f.n, 1e6)) return null;
+  if (f.pagina !== undefined && !entero(f.pagina, 1e6)) return null;
+  if (conDatos && !bytesOk(f.ext, f.data)) return null;
+  return `${baseDoc()}-${f.sufijo}${f.pagina ? '-p' + f.pagina : ''}${f.n ? '-' + f.n : ''}.${f.ext}`;
+}
+const FILTROS_GEN = { pdf: 'Documento PDF', jpg: 'Imagen JPEG', png: 'Imagen PNG', docx: 'Documento Word', xlsx: 'Hoja de Excel', pptx: 'Presentación', md: 'Markdown', txt: 'Texto' };
+function escribirSeguro(dest, data) {                      // temporal + renombrar: un fallo no deja un archivo a medias
+  const tmp = dest + '.mipdf-tmp';
+  try { fs.writeFileSync(tmp, Buffer.from(data)); fs.renameSync(tmp, dest); } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
+}
 function nombreGen(f) {
+  if (f && f.sufijo !== undefined) return nombreSuf(f, true);
   if (!f || !entero(f.pagina, 1e6) || !entero(f.n, 1e6) || !(f.ext === 'png' || f.ext === 'jpg')) return null;
   const d = f.data instanceof Uint8Array ? f.data : null;
   if (!d || !d.length || tipoImg(d) !== f.ext) return null;
@@ -259,11 +326,14 @@ ipcMain.handle('save-gen-ini', async (_e, cuantos, muestra) => {
   let dir = process.env.MIPDF_TEST_SAVE_DIR && !app.isPackaged ? process.env.MIPDF_TEST_SAVE_DIR : null, uno = null;   // la variable solo vale en desarrollo (pruebas)
   try {
     if (!dir && cuantos === 1) {
-      const r = await dialog.showSaveDialog(win, { title: 'Guardar imagen', defaultPath: (muestra && nombreGen({ ...muestra, data: muestra.ext === 'jpg' ? Uint8Array.of(0xFF, 0xD8, 0xFF) : Uint8Array.of(0x89, 0x50, 0x4E, 0x47) })) || 'imagen.png', filters: [{ name: 'Imagen PNG o JPEG', extensions: ['png', 'jpg'] }] });
+      const nuevo = muestra && muestra.sufijo !== undefined;
+      const r = nuevo
+        ? await dialog.showSaveDialog(win, { title: 'Guardar', defaultPath: nombreSuf(muestra, false) || 'documento.pdf', filters: [{ name: FILTROS_GEN[muestra.ext] || 'Archivo', extensions: [muestra.ext] }] })
+        : await dialog.showSaveDialog(win, { title: 'Guardar imagen', defaultPath: (muestra && nombreGen({ ...muestra, data: muestra.ext === 'jpg' ? Uint8Array.of(0xFF, 0xD8, 0xFF) : Uint8Array.of(0x89, 0x50, 0x4E, 0x47) })) || 'imagen.png', filters: [{ name: 'Imagen PNG o JPEG', extensions: ['png', 'jpg'] }] });
       if (r.canceled || !r.filePath) return { ok: false };
       uno = r.filePath;
     } else if (!dir) {
-      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Elige la carpeta donde guardar las imágenes' });
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Elige la carpeta donde guardar' });
       if (r.canceled) return { ok: false };
       dir = r.filePaths[0];
     }
@@ -274,17 +344,17 @@ ipcMain.handle('save-gen-ini', async (_e, cuantos, muestra) => {
 ipcMain.handle('save-gen-lote', (_e, items) => {
   const s = genSes;
   if (!s) return { error: 'La operación ya terminó. Vuelve a intentarlo.' };
-  if (!Array.isArray(items) || !items.length || items.length > s.restan) return { error: 'Una de las imágenes no es válida.' };
+  if (!Array.isArray(items) || !items.length || items.length > s.restan) return { error: 'Uno de los archivos no es válido.' };
   const lista = [];
-  for (const f of items) { const n = nombreGen(f); if (!n) return { error: 'Una de las imágenes no es válida.' }; s.bytes += f.data.length; lista.push([n, f.data]); }
+  for (const f of items) { const n = nombreGen(f); if (!n) return { error: 'Uno de los archivos no es válido.' }; s.bytes += f.data.length; lista.push([n, f.data]); }
   if (s.bytes > MAX_GEN) return { error: 'Es demasiado grande para guardarlo de una vez. Elige menos imágenes.' };
   try {
     const nombres = [];
     if (s.uno) {                                            // una sola imagen: el nombre lo eligió el usuario; la extensión la fija el contenido
       const ext = path.extname(lista[0][0]), cand = s.uno.replace(/\.[^.\\/]*$/, '') + ext, d = path.dirname(cand);
       const destino = cand !== s.uno && fs.existsSync(cand) ? path.join(d, libre(d, path.basename(cand))) : cand;   // si se cambió la extensión, no se pisa un archivo que ya estaba
-      fs.writeFileSync(destino, Buffer.from(lista[0][1])); nombres.push(path.basename(destino));
-    } else for (const [n, d] of lista) { const l = libre(s.dir, n); fs.writeFileSync(path.join(s.dir, l), Buffer.from(d)); nombres.push(l); }
+      escribirSeguro(destino, lista[0][1]); nombres.push(path.basename(destino));
+    } else for (const [n, d] of lista) { const l = libre(s.dir, n); escribirSeguro(path.join(s.dir, l), d); nombres.push(l); }
     s.restan -= items.length;
     return { n: nombres.length, nombres, name: nombres[0] };
   } catch (e) { return { error: 'No se pudo guardar: ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'no tienes permiso para escribir ahí.' : e.code === 'ENOSPC' ? 'no hay espacio en el disco.' : 'revisa la carpeta elegida.') }; }

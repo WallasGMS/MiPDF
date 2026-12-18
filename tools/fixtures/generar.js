@@ -1,0 +1,214 @@
+'use strict';
+// Equipo de pruebas común (PLAN-1.6.md): genera PDF y archivos de prueba SINTÉTICOS con pdf-lib (no usa archivos de nadie). No se empaqueta con la app.
+// Uso: node tools/fixtures/generar.js <carpeta de salida>     (p. ej. node tools/fixtures/generar.js C:\temp\fixtures)
+// Hace falta Node 18+. Las imágenes JPEG/WEBP (escaneado.pdf, fotos/) usan Python con Pillow si está instalado; sin él se omiten y se avisa.
+const fs = require('fs'), path = require('path'), zlib = require('zlib'), { Worker } = require('worker_threads'), { spawnSync } = require('child_process');
+const RAIZ = path.join(__dirname, '..', '..');
+const PL = require(path.join(RAIZ, 'lib', 'pdf-lib.min.js'));
+const fontkit = require(path.join(RAIZ, 'lib', 'fontkit.umd.min.js'));
+const { PDFDocument, StandardFonts, rgb, degrees, PDFName, PDFString, PDFHexString, PDFArray } = PL;
+const out = path.resolve(process.argv[2] || path.join(process.cwd(), 'fixtures'));
+fs.mkdirSync(path.join(out, 'fotos'), { recursive: true });
+const A4 = [595.28, 841.89], CARTA = [612, 792];
+const guardar = (n, d) => { fs.writeFileSync(path.join(out, n), d); console.log('  ' + n + '  ' + (d.length / 1024).toFixed(0) + ' KB'); };
+
+// ---------- piezas ----------
+async function nuevo() { const d = await PDFDocument.create(); d.registerFontkit(fontkit); return d; }
+const LOREM = ['El zorro marrón salta sobre el perro perezoso.', 'La rápida liebre cruza el campo antes del amanecer.', 'Un texto de prueba con acentos: canción, año, pingüino.', 'Los números 1234567890 también cuentan para las búsquedas.'];
+async function paginaTexto(d, f, fb, k, opts = {}) {
+  const p = d.addPage(opts.tam || A4), { width: W, height: H } = p.getSize();
+  p.drawText(opts.titulo || `Capítulo ${k}: tema de la página ${k}`, { x: 56, y: H - 80, size: 22, font: fb });
+  p.drawText('Subtítulo de la sección', { x: 56, y: H - 112, size: 15, font: fb, color: rgb(.2, .2, .4) });
+  let y = H - 145;
+  for (const l of (opts.lineas || LOREM)) { p.drawText(l, { x: 56, y, size: 11, font: f }); y -= 17; }
+  y -= 8;
+  for (const it of ['Primer punto de la lista', 'Segundo punto de la lista', 'Tercer punto de la lista']) { p.drawText('•', { x: 62, y, size: 11, font: f }); p.drawText(it, { x: 78, y, size: 11, font: f }); y -= 16; }
+  y -= 14;
+  const cols = [56, 190, 330], filas = [['Nombre', 'Cantidad', 'Precio'], ['Tornillo', '120', '0,05'], ['Tuerca', '80', '0,03'], ['Arandela', '200', '0,01']];
+  filas.forEach((fi, r) => { fi.forEach((c, j) => p.drawText(c, { x: cols[j] + 4, y: y - 14 - r * 20, size: 10, font: r ? f : fb })); });
+  for (let r = 0; r <= filas.length; r++) p.drawLine({ start: { x: 56, y: y - r * 20 }, end: { x: 460, y: y - r * 20 }, thickness: .6 });
+  for (const x of [...cols, 460]) p.drawLine({ start: { x, y }, end: { x, y: y - filas.length * 20 }, thickness: .6 });
+  p.drawText(`Página ${k}`, { x: W / 2 - 22, y: 30, size: 10, font: f });
+  return p;
+}
+async function simple(n, opts = {}) {
+  const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold);
+  for (let k = 1; k <= n; k++) await paginaTexto(d, f, fb, k, opts.pag ? opts.pag(k) : {});
+  return { d, f, fb };
+}
+function qpdf(args, files, outs) {
+  return new Promise(res => {
+    const w = new Worker(path.join(RAIZ, 'qpdf-worker.js'), { workerData: { args, files, outs } });
+    w.once('message', res); w.once('error', e => res({ code: -1, log: String(e), out: {} }));
+  });
+}
+function py(codigo, args) {                                   // Python con Pillow, solo para JPEG/WEBP
+  const r = spawnSync('python', ['-c', codigo, ...args], { encoding: 'utf8' });
+  return r.status === 0;
+}
+// zip sin comprimir (suficiente para .docx y .xlsx de prueba)
+const crcT = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c; });
+const crc32 = b => { let c = -1; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+function zip(arch) {
+  const locales = [], centrales = []; let pos = 0;
+  for (const [n, txt] of Object.entries(arch)) {
+    const nb = Buffer.from(n), d = Buffer.from(txt), c = crc32(d), h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt32LE(c, 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(d.length, 22); h.writeUInt16LE(nb.length, 26);
+    const e = Buffer.alloc(46); e.writeUInt32LE(0x02014b50, 0); e.writeUInt16LE(20, 4); e.writeUInt16LE(20, 6); e.writeUInt32LE(c, 16); e.writeUInt32LE(d.length, 20); e.writeUInt32LE(d.length, 24); e.writeUInt16LE(nb.length, 28); e.writeUInt32LE(pos, 42);
+    locales.push(h, nb, d); centrales.push(e, nb); pos += 30 + nb.length + d.length;
+  }
+  const cd = Buffer.concat(centrales), fin = Buffer.alloc(22);
+  fin.writeUInt32LE(0x06054b50, 0); fin.writeUInt16LE(Object.keys(arch).length, 8); fin.writeUInt16LE(Object.keys(arch).length, 10); fin.writeUInt32LE(cd.length, 12); fin.writeUInt32LE(pos, 16);
+  return Buffer.concat([...locales, cd, fin]);
+}
+
+(async () => {
+  console.log('Generando en ' + out);
+  // texto.pdf
+  { const { d } = await simple(10); d.setTitle('Texto de prueba'); guardar('texto.pdf', await d.save()); }
+
+  // grande.pdf: 300 páginas
+  { const { d } = await simple(300); guardar('grande.pdf', await d.save()); }
+
+  // mixto.pdf: A4 + Carta + apaisada
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold);
+    await paginaTexto(d, f, fb, 1); await paginaTexto(d, f, fb, 2, { tam: CARTA }); await paginaTexto(d, f, fb, 3, { tam: [A4[1], A4[0]] }); guardar('mixto.pdf', await d.save()); }
+
+  // girado.pdf: /Rotate 90 y 270 con CropBox desplazado
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold);
+    for (const [k, r] of [[1, 0], [2, 90], [3, 270], [4, 180]]) { const p = await paginaTexto(d, f, fb, k); p.setCropBox(40, 60, A4[0] - 90, A4[1] - 140); p.setRotation(degrees(r)); }
+    guardar('girado.pdf', await d.save()); }
+
+  // unicode.pdf
+  { const d = await nuevo(), f = await d.embedFont(fs.readFileSync(path.join(RAIZ, 'lib', 'fonts', 'NotoSans-Regular.ttf')), { subset: true }), p = d.addPage(A4);
+    ['Ñandú, ç, ü, ¿Qué tal? ¡Hola!', 'Ελληνικά: Καλημέρα κόσμε', 'Русский: Привет, мир', 'Mezcla: año 2026 — «comillas» € £'].forEach((l, i) => p.drawText(l, { x: 56, y: 760 - i * 28, size: 16, font: f }));
+    guardar('unicode.pdf', await d.save()); }
+
+  // form.pdf: texto, casilla, lista y radio (2 páginas)
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), form = d.getForm();
+    for (let pg = 1; pg <= 2; pg++) {
+      const p = d.addPage(A4); p.drawText('Formulario de prueba, página ' + pg, { x: 56, y: 780, size: 16, font: f });
+      p.drawText('Nombre:', { x: 56, y: 740, size: 11, font: f }); form.createTextField('nombre' + pg).addToPage(p, { x: 120, y: 732, width: 200, height: 20 });
+      p.drawText('Acepto:', { x: 56, y: 700, size: 11, font: f }); form.createCheckBox('acepto' + pg).addToPage(p, { x: 120, y: 696, width: 16, height: 16 });
+      p.drawText('País:', { x: 56, y: 660, size: 11, font: f }); const dd = form.createDropdown('pais' + pg); dd.addOptions(['España', 'México', 'Chile']); dd.addToPage(p, { x: 120, y: 652, width: 150, height: 20 });
+      const rg = form.createRadioGroup('tipo' + pg); rg.addOptionToPage('a', p, { x: 120, y: 612, width: 16, height: 16 }); rg.addOptionToPage('b', p, { x: 180, y: 612, width: 16, height: 16 });
+    }
+    guardar('form.pdf', await d.save()); }
+
+  // js.pdf
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), p = d.addPage(A4); p.drawText('PDF con JavaScript', { x: 56, y: 780, size: 16, font: f });
+    const js = d.context.obj({ S: 'JavaScript', JS: PDFString.of('app.alert("hola");') }); d.catalog.set(PDFName.of('OpenAction'), js);
+    guardar('js.pdf', await d.save()); }
+
+  // marcadores.pdf: 12 páginas, 3 marcadores de primer nivel (págs. 1, 5 y 9) con hijos, y enlaces internos entre páginas
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold);
+    for (let k = 1; k <= 12; k++) await paginaTexto(d, f, fb, k, { titulo: `Parte ${Math.ceil(k / 4)}, página ${k}` });
+    const ps = d.getPages(), ctx = d.context;
+    const mk = (titulo, i) => ctx.obj({ Title: PDFHexString.fromText(titulo), Dest: [ps[i].ref, 'Fit'] });
+    const marcas = [['Introducción', 0, [['Contexto', 1]]], ['Capítulo uno', 4, [['Sección 1.1', 5], ['Sección 1.2', 6]]], ['Capítulo dos', 8, []]];
+    const raiz = ctx.nextRef(); const refs = marcas.map(() => ctx.nextRef());
+    marcas.forEach(([t, i, hijos], k) => {
+      const o = ctx.obj({ Title: PDFHexString.fromText(t), Parent: raiz, Dest: [ps[i].ref, 'Fit'] });
+      if (k > 0) o.set(PDFName.of('Prev'), refs[k - 1]); if (k < marcas.length - 1) o.set(PDFName.of('Next'), refs[k + 1]);
+      if (hijos.length) { const hr = hijos.map(() => ctx.nextRef()); hijos.forEach(([ht, hi], j) => { const h = ctx.obj({ Title: PDFHexString.fromText(ht), Parent: refs[k], Dest: [ps[hi].ref, 'Fit'] }); if (j) h.set(PDFName.of('Prev'), hr[j - 1]); if (j < hijos.length - 1) h.set(PDFName.of('Next'), hr[j + 1]); ctx.assign(hr[j], h); });
+        o.set(PDFName.of('First'), hr[0]); o.set(PDFName.of('Last'), hr[hr.length - 1]); o.set(PDFName.of('Count'), ctx.obj(hijos.length)); }
+      ctx.assign(refs[k], o);
+    });
+    ctx.assign(raiz, ctx.obj({ Type: 'Outlines', First: refs[0], Last: refs[2], Count: 3 })); d.catalog.set(PDFName.of('Outlines'), raiz);
+    // enlaces: la página k lleva un enlace «ir a la página k+1» (la 4 apunta fuera de su parte, a la 5)
+    ps.forEach((p, k) => { if (k + 1 >= ps.length) return; const a = ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [56, 90, 300, 110], Border: [0, 0, 0], Dest: [ps[k + 1].ref, 'Fit'] }); p.node.set(PDFName.of('Annots'), ctx.obj([ctx.register(a)])); p.drawText('Ir a la página siguiente', { x: 58, y: 95, size: 10, font: f, color: rgb(0, 0, 1) }); });
+    guardar('marcadores.pdf', await d.save()); }
+
+  // anotado.pdf: nota, resaltado, enlace y texto libre
+  { const { d } = await simple(2), ps = d.getPages(), ctx = d.context;
+    const an = [
+      { Type: 'Annot', Subtype: 'Text', Rect: [300, 700, 320, 720], Contents: PDFHexString.fromText('Una nota'), Name: 'Note' },
+      { Type: 'Annot', Subtype: 'Highlight', Rect: [56, 690, 300, 705], QuadPoints: [56, 705, 300, 705, 56, 690, 300, 690], C: [1, 1, 0] },
+      { Type: 'Annot', Subtype: 'Link', Rect: [56, 600, 200, 620], Border: [0, 0, 0], A: { S: 'URI', URI: PDFString.of('https://example.com') } },
+      { Type: 'Annot', Subtype: 'FreeText', Rect: [56, 500, 260, 540], Contents: PDFHexString.fromText('Texto libre'), DA: PDFString.of('/Helv 12 Tf 0 g') }
+    ];
+    ps[0].node.set(PDFName.of('Annots'), ctx.obj(an.map(a => ctx.register(ctx.obj(a)))));
+    guardar('anotado.pdf', await d.save()); }
+
+  // v1.pdf / v2.pdf: palabra cambiada, párrafo añadido, página borrada y página movida
+  { const base = k => ({ titulo: `Informe, sección ${k}`, lineas: [`Este es el contenido único de la sección ${k}.`, 'Texto común que no cambia entre versiones.', `Identificador de sección: S-${k}-${k * 7}.`] });
+    const mk = async (ks, cambia) => { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold);
+      for (const k of ks) { const o = base(k); if (cambia && k === 2) o.lineas[0] = 'Este es el contenido único de la sección 2 revisado.'; if (cambia && k === 3) o.lineas.push('Párrafo nuevo que solo existe en la segunda versión del documento.'); await paginaTexto(d, f, fb, k, o); } return d.save(); };
+    guardar('v1.pdf', await mk([1, 2, 3, 4, 5, 6])); guardar('v2.pdf', await mk([1, 2, 3, 6, 4], true)); }
+
+  // tabla.pdf: con líneas, sin líneas y con celdas combinadas
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold), p = d.addPage(A4);
+    const datos = [['Producto', 'Unidades', 'Precio', 'Total'], ['Lápiz', '10', '1,20', '12,00'], ['Cuaderno', '5', '3,50', '17,50'], ['Goma', '8', '0,75', '6,00']];
+    p.drawText('Tabla con líneas', { x: 56, y: 790, size: 13, font: fb });
+    datos.forEach((fi, r) => { fi.forEach((c, j) => p.drawText(c, { x: 60 + j * 100, y: 765 - r * 22, size: 11, font: r ? f : fb })); p.drawLine({ start: { x: 56, y: 775 - r * 22 }, end: { x: 456, y: 775 - r * 22 }, thickness: .7 }); });
+    for (let j = 0; j <= 4; j++) p.drawLine({ start: { x: 56 + j * 100, y: 775 }, end: { x: 56 + j * 100, y: 775 - 4 * 22 }, thickness: .7 });
+    p.drawLine({ start: { x: 56, y: 775 - 4 * 22 }, end: { x: 456, y: 775 - 4 * 22 }, thickness: .7 });
+    p.drawText('Tabla sin líneas', { x: 56, y: 600, size: 13, font: fb });
+    datos.forEach((fi, r) => fi.forEach((c, j) => p.drawText(c, { x: 60 + j * 100, y: 575 - r * 20, size: 11, font: r ? f : fb })));
+    p.drawText('Tabla con celdas combinadas', { x: 56, y: 440, size: 13, font: fb });
+    p.drawRectangle({ x: 56, y: 340, width: 300, height: 80, borderWidth: .7, borderColor: rgb(0, 0, 0) }); p.drawLine({ start: { x: 56, y: 380 }, end: { x: 356, y: 380 }, thickness: .7 }); p.drawLine({ start: { x: 206, y: 340 }, end: { x: 206, y: 380 }, thickness: .7 });
+    p.drawText('Encabezado combinado (2 columnas)', { x: 62, y: 395, size: 11, font: fb }); p.drawText('Izquierda', { x: 62, y: 355, size: 11, font: f }); p.drawText('Derecha', { x: 212, y: 355, size: 11, font: f });
+    guardar('tabla.pdf', await d.save()); }
+
+  // campos-sin-form.pdf: 15 campos «impresos» (líneas, recuadros y casillas) sin AcroForm
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold), p = d.addPage(A4);
+    p.drawText('Solicitud (formulario impreso)', { x: 56, y: 790, size: 16, font: fb });
+    const lin = ['Nombre', 'Apellidos', 'Dirección', 'Ciudad', 'Teléfono', 'Correo', 'Profesión', 'Empresa'];
+    lin.forEach((t, i) => { p.drawText(t + ':', { x: 56, y: 745 - i * 32, size: 11, font: f }); p.drawLine({ start: { x: 150, y: 743 - i * 32 }, end: { x: 400, y: 743 - i * 32 }, thickness: .7 }); });
+    ['Código', 'Fecha', 'Importe'].forEach((t, i) => { p.drawText(t + ':', { x: 56, y: 470 - i * 40, size: 11, font: f }); p.drawRectangle({ x: 150, y: 462 - i * 40, width: 160, height: 22, borderWidth: .7, borderColor: rgb(0, 0, 0) }); });
+    ['Acepto las condiciones', 'Deseo recibir noticias', 'Soy mayor de edad', 'Soy socio'].forEach((t, i) => { p.drawRectangle({ x: 56, y: 330 - i * 28, width: 11, height: 11, borderWidth: .7, borderColor: rgb(0, 0, 0) }); p.drawText(t, { x: 76, y: 332 - i * 28, size: 11, font: f }); });
+    guardar('campos-sin-form.pdf', await d.save()); }
+
+  // danado.pdf: texto.pdf truncado y con la xref estropeada
+  { const b = fs.readFileSync(path.join(out, 'texto.pdf')); const t = Buffer.from(b.subarray(0, Math.floor(b.length * .8)));
+    const s = t.toString('latin1').replace(/startxref\s+\d+/, 'startxref\n99999999'); guardar('danado.pdf', Buffer.from(s, 'latin1')); }
+
+  // cifrados (con qpdf wasm): clave.pdf (AES-256, apertura «1234») y restringido.pdf (solo de propietario)
+  { const b = new Uint8Array(fs.readFileSync(path.join(out, 'texto.pdf')));
+    let r = await qpdf(['--encrypt', '--user-password=1234', '--owner-password=dueno1234', '--bits=256', '--', '/in.pdf', '/out.pdf'], { 'in.pdf': b }, ['out.pdf']); if (r.out['out.pdf']) guardar('clave.pdf', Buffer.from(r.out['out.pdf'])); else console.log('  clave.pdf: no se pudo (' + r.log + ')');
+    r = await qpdf(['--encrypt', '--user-password=', '--owner-password=dueno1234', '--bits=256', '--print=none', '--extract=n', '--modify=none', '--', '/in.pdf', '/out.pdf'], { 'in.pdf': b }, ['out.pdf']); if (r.out['out.pdf']) guardar('restringido.pdf', Buffer.from(r.out['out.pdf'])); else console.log('  restringido.pdf: no se pudo (' + r.log + ')'); }
+
+  // doc.docx, hoja.xlsx, pagina.html (mínimos)
+  guardar('doc.docx', zip({
+    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '_rels/.rels': '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    'word/document.xml': '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Documento de prueba</w:t></w:r></w:p><w:p><w:r><w:t>Segundo párrafo con acentos: canción.</w:t></w:r></w:p></w:body></w:document>'
+  }));
+  guardar('hoja.xlsx', zip({
+    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+    '_rels/.rels': '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    'xl/workbook.xml': '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Hoja1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/worksheets/sheet1.xml': '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1234.56</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>'
+  }));
+  guardar('pagina.html', Buffer.from('<!doctype html><html lang="es"><meta charset="utf-8"><title>Página</title><h1>Página de prueba</h1><p>Texto con acentos: canción.</p><table border="1"><tr><td>a</td><td>b</td></tr></table>'));
+
+  // imágenes con Pillow: escaneado.pdf (5 páginas JPEG a 300 ppp) y fotos/
+  const PIL = `
+import sys, os
+from PIL import Image, ImageDraw, ImageFont
+out = sys.argv[1]
+def fuente(n):
+    for f in ('arial.ttf', 'DejaVuSans.ttf'):
+        try: return ImageFont.truetype(f, n)
+        except Exception: pass
+    return ImageFont.load_default()
+for k in range(1, 6):
+    im = Image.new('L', (2480, 3508), 250); d = ImageDraw.Draw(im)
+    d.text((300, 300), 'Documento escaneado, pagina %d' % k, fill=20, font=fuente(90))
+    for i in range(18): d.text((300, 520 + i * 120), 'Linea %d de texto escaneado de prueba con palabras.' % (i + 1), fill=40, font=fuente(56))
+    im.save(os.path.join(out, 'esc%d.jpg' % k), quality=95, dpi=(300, 300))
+for o in (6, 8):
+    im = Image.new('RGB', (1200, 1600), (200, 220, 255)); d = ImageDraw.Draw(im); d.text((100, 100), 'ARRIBA (orientacion EXIF %d)' % o, fill=(0, 0, 0), font=fuente(70)); d.rectangle((50, 50, 1150, 1550), outline=(255, 0, 0), width=8)
+    ex = Image.Exif(); ex[0x0112] = o; im.save(os.path.join(out, 'fotos', 'foto-exif%d.jpg' % o), exif=ex, quality=90)
+im = Image.new('RGBA', (600, 400), (0, 0, 0, 0)); d = ImageDraw.Draw(im); d.ellipse((50, 50, 550, 350), fill=(255, 0, 0, 160)); im.save(os.path.join(out, 'fotos', 'alfa.png'))
+try: Image.new('RGB', (800, 600), (30, 160, 90)).save(os.path.join(out, 'fotos', 'imagen.webp'))
+except Exception as e: print('webp no disponible', e)
+`;
+  if (py(PIL, [out])) {
+    const d = await nuevo();
+    for (let k = 1; k <= 5; k++) { const jpg = await d.embedJpg(fs.readFileSync(path.join(out, `esc${k}.jpg`))); fs.unlinkSync(path.join(out, `esc${k}.jpg`)); const p = d.addPage([595.28, 841.89]); p.drawImage(jpg, { x: 0, y: 0, width: 595.28, height: 841.89 }); }
+    guardar('escaneado.pdf', await d.save());
+  } else console.log('  (sin Python/Pillow: escaneado.pdf y fotos/ omitidos)');
+  console.log('Listo.');
+})().catch(e => { console.error('Error al generar:', e); process.exit(1); });

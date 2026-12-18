@@ -36,10 +36,10 @@
       <button class="btn" id="bfind" title="Buscar en el documento (Ctrl+F)" aria-label="Buscar en el documento"><i data-i="search"></i><span class="t">Buscar</span></button>
       <button class="btn" id="bprint" title="Imprimir (Ctrl+P)" aria-label="Imprimir"><i data-i="printer"></i><span class="t">Imprimir</span></button>
       <span class="sep"></span>
-      <button class="btn" id="brot" title="Rotar 90° las páginas elegidas" aria-label="Rotar páginas"><i data-i="rotate"></i><span class="t">Rotar</span></button>
+      <button class="btn" id="brot" title="Girar a la derecha las páginas elegidas (Ctrl+R)" aria-label="Girar páginas"><i data-i="rotate"></i><span class="t">Rotar</span></button>
       <button class="btn danger" id="bdel" title="Borrar las páginas elegidas (Supr)" aria-label="Borrar páginas"><i data-i="trash"></i><span class="t">Borrar</span></button>
-      <button class="btn" id="bext" title="Guardar las páginas elegidas como un PDF nuevo" aria-label="Extraer páginas"><i data-i="extract"></i><span class="t">Extraer</span></button>
-      <button class="btn" id="bsplit" title="Guardar cada página como un PDF aparte" aria-label="Dividir en PDF sueltos"><i data-i="scissors"></i><span class="t">Dividir</span></button>
+      <button class="btn" id="bext" title="Guardar unas páginas como un PDF nuevo" aria-label="Extraer páginas"><i data-i="extract"></i><span class="t">Extraer</span></button>
+      <button class="btn" id="bsplit" title="Dividir el PDF en varios" aria-label="Dividir el PDF"><i data-i="scissors"></i><span class="t">Dividir</span></button>
       <button class="btn" id="bmerge" title="Añadir las páginas de otro PDF al final" aria-label="Unir otro PDF"><i data-i="plus"></i><span class="t">Unir</span></button>
       <span class="sep"></span>
       <button class="btn" id="bundo" title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><i data-i="undo"></i></button>
@@ -183,6 +183,15 @@
     <p id="terr" role="alert"></p>
     <footer><button type="button" class="btn" id="tcancel">Cancelar</button><button type="submit" class="btn solid" id="tok"></button></footer>
   </form>
+</dialog>
+
+<dialog id="dtarea" aria-labelledby="tatit">
+  <div class="ocrp tarea">
+    <h2 id="tatit"></h2>
+    <progress id="tabar" max="1000" value="0" aria-labelledby="tatit"></progress>
+    <small id="taest" role="status" aria-live="polite"></small>
+    <footer><button type="button" class="btn" id="tacan">Cancelar</button></footer>
+  </div>
 </dialog>
 
 <dialog id="dclave" aria-labelledby="cltit">

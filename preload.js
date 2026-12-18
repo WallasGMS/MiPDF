@@ -18,9 +18,10 @@ contextBridge.exposeInMainWorld('api', {
   saveMany: inv('save-many'),
   openImage: inv('open-image'),         // diálogo png/jpg; devuelve {name, type, data} o {error}
   openImages: inv('open-images'),       // varias imágenes: {files:[{name,type,data}], errors:[texto]} o null si cancela
+  openFiles: inv('open-files'),         // ({filtro:'pdf'|'imagen'|'office'|'html', multi}) -> {files:[{id,name,data}], errors:[texto]} | null si cancela; nunca rutas
   saveImages: inv('save-images'),       // [{name:'x_p1.png', data}] -> pide carpeta; devuelve cuántas guardó
-  saveGenIni: inv('save-gen-ini'),      // (cuántas, {tipo,pagina,n,ext} de ejemplo para el nombre sugerido) -> pide carpeta o nombre una vez -> {ok} | {ok:false} | {error}
-  saveGenLote: inv('save-gen-lote'),    // [{tipo:'imagen'|'zona'|'sin-texto', pagina, n, ext, data}] -> {n, name} | {error}; los nombres los pone el proceso principal
+  saveGenIni: inv('save-gen-ini'),      // (cuántas, {tipo,pagina,n,ext} o {sufijo,ext,n,pagina} de ejemplo para el nombre sugerido) -> pide carpeta o nombre una vez -> {ok} | {ok:false} | {error}
+  saveGenLote: inv('save-gen-lote'),    // [{tipo:'imagen'|'zona'|'sin-texto', pagina, n, ext, data} | {sufijo, ext:'pdf'|'jpg'|'png'|'docx'|'xlsx'|'pptx'|'md'|'txt', n?, pagina?, data}] -> {n, name} | {error}; los nombres los pone el proceso principal
   saveGenFin: inv('save-gen-fin'),
   copyPng: inv('copy-png'),             // PNG al portapapeles -> {ok} | {error}
   pathFor: f => webUtils.getPathForFile(f),
