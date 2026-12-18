@@ -1,0 +1,440 @@
+# Mi PDF — plan 1.6 / 1.7 / 1.8: todo lo de iLovePDF, bien hecho
+
+Meta: que Mi PDF tenga TODAS las herramientas de iLovePDF que se pueden hacer en local, y que cada una saque **≥ 8,5/10** con la rúbrica de la sección 3.
+Roles: **Opus** escribe las órdenes de cada tanda, revisa y puntúa. **Sonnet** implementa una tanda por pasada, en su rama.
+
+## 0. Reglas (las de PLAN.md siguen todas)
+- Todo local. La única red es el buscador de actualizaciones. Excepciones nuevas, las dos opcionales y apagadas por defecto: Ollama en **127.0.0.1** (T16) y, solo si el usuario lo aprueba, «HTML desde una dirección web» (T10).
+- Cada edición del documento abierto pasa por `editar()` (una sola edición, Ctrl+Z la deshace entera). Lo que crea archivos nuevos no toca el documento abierto.
+- Interfaz en español, en segunda persona y con frases cortas («Elige», «Guarda»). Tokens CSS, tema claro/oscuro, iconos SVG de trazo, sin emojis. `aria-label` + `title` en los botones de solo icono. Foco visible. Contraste 4,5:1 en ambos temas.
+- Seguridad: el **proceso principal genera los nombres** de archivo y las rutas; el renderer nunca manda rutas. Toda entrada IPC se valida (tipo, tamaño máximo, primeros bytes: `%PDF-`, `PK\x03\x04`, PNG, JPEG). Nunca se pisa un archivo (« (2)»). Nunca se sobrescribe el original en lotes.
+- Dependencias nuevas: solo JS/WASM, con licencia permisiva y copiadas en `lib/` (no CDN), anotadas en `lib/LICENCIAS.txt`. Cada módulo se carga perezoso (patrón `extraerCargar`/`cargarScript`). CSP sin cambios (`script-src 'self'`).
+- No romper nada de lo que hay: actualizar, ajustes, JS, rotar, borrar, extraer, dividir, unir, texto, OCR, quitar texto, extraer imágenes, ocultar, formularios, imprimir, contraseñas.
+
+### Criterios comunes (C1–C12): valen para CADA herramienta y no se repiten abajo
+- C1 Edición con `editar()`: una sola entrada de deshacer; Ctrl+Z deja los bytes idénticos a los de antes; mensaje de toast con «Deshacer».
+- C2 PDF cifrados: funciona sobre el descifrado y se vuelve a cifrar al guardar. Las copias o archivos que salen de él usan `conProteccion()`. En solo lectura se bloquea con el mensaje de siempre.
+- C3 Tareas de más de 1 s: barra con «Página X de N» (o «Archivo X de N»), `aria-live`, Cancelar o Esc la paran en menos de 1 s y **no queda nada a medias**.
+- C4 Documento fijado (`doc0/bytes0`): si cambia durante la tarea, no se aplica ni se guarda nada. Abrir otro PDF mientras tanto queda en cola.
+- C5 Errores en español, que digan qué hacer, sin rutas ni trazas. Nunca un «Error: undefined».
+- C6 Diálogo: etiquetas visibles, valores por defecto sensatos, el foco en el primer campo, Intro aplica, Esc cancela, todo usable con teclado y validación junto al campo (`#terr`).
+- C7 IPC validado y nombres generados en main (ver T0).
+- C8 Sin red (salvo las excepciones indicadas). Se comprueba con `session.webRequest` en pruebas.
+- C9 Módulo nuevo cargado solo al usarlo; el arranque no empeora más de 50 ms.
+- C10 Entrada en `CMD` (Ctrl+K) con `g/ic/t/d/kw/edita/libre/ok/no`; atajo en el panel `?` si lo tiene.
+- C11 Documentación: sección «hecho» y «límites conocidos» en este archivo (como PLAN.md 1.4/1.5).
+- C12 Prueba de humo sin regresiones: la lista de T0 pasa entera.
+
+### Equipo de pruebas común (lo crea T0: `tools/fixtures/generar.js`, con pdf-lib, no se empaqueta)
+`texto.pdf` (10 páginas, títulos, listas y tabla), `escaneado.pdf` (5 páginas JPEG a 300 ppp), `form.pdf` (AcroForm: texto, casilla, lista, radio), `clave.pdf` (AES-256, contraseña de apertura «1234»), `restringido.pdf` (solo de propietario), `girado.pdf` (/Rotate 90 y 270 con CropBox desplazado), `mixto.pdf` (A4 + Carta + apaisada), `grande.pdf` (300 páginas), `danado.pdf` (xref rota y bytes truncados), `unicode.pdf` (ñ, ç, griego, cirílico), `js.pdf`, `marcadores.pdf`, `anotado.pdf`, `fotos/` (JPEG de móvil con EXIF Orientation 6 y 8, PNG con alfa, WEBP), `v1.pdf`/`v2.pdf` (para comparar: una palabra cambiada, un párrafo añadido, una página borrada y otra movida), `tabla.pdf` (tablas con y sin líneas), `campos-sin-form.pdf` (formulario impreso con líneas «____», recuadros y ☐), `doc.docx`, `hoja.xlsx`, `pagina.html`.
+
+---
+
+## 1. Lo que ya tenemos (iLovePDF → Mi PDF)
+
+| iLovePDF | Mi PDF | Dónde / qué falta |
+|---|---|---|
+| **Unir PDF** | 🟡 | Botón «Unir» (`bmerge`): añade **un** PDF **al final**. Faltan: varios archivos, ordenarlos, rangos por archivo, posición de inserción y marcadores por archivo. |
+| **Dividir PDF** | 🟡 | «Dividir» (`bsplit`): un PDF por página (o por las elegidas). Faltan: rangos personalizados, cada N páginas, por marcadores, pares/impares. |
+| **Borrar páginas** | ✅🟡 | Elegir + Supr / menú contextual. Falta escribir un rango («2, 5-9, pares») y detectar páginas en blanco. |
+| **Extraer páginas** | ✅🟡 | «Extraer» (elegidas → un PDF). Falta rango escrito y «cada página en un PDF aparte» desde el mismo diálogo. |
+| **Organizar PDF** | ✅🟡 | Miniaturas: arrastrar, rotar, duplicar, en blanco, borrar, extraer. Faltan: insertar páginas de otro PDF en una posición, rotar a la izquierda o 180°, invertir el orden y una vista de cuadrícula grande. |
+| **Escanear a PDF** | ❌ | — |
+| **Comprimir PDF** | 🟡 | «Optimizar»: quita huérfanos y usa object streams. **No recomprime imágenes**, así que el ahorro es mínimo en escaneos. Faltan niveles. |
+| **Reparar PDF** | ❌ | qpdf ya está y sabe reconstruir la xref, pero no se usa para esto. |
+| **OCR PDF** | ✅ | 1.4.0 (español/inglés, capa invisible). Fuera de alcance de 1.6: más idiomas y orientación (ver sección 4). |
+| **JPG a PDF** | ✅🟡 | «Crear PDF desde imágenes» (ajustar/A4/Carta, margen, girar según la imagen). Faltan: **orientación EXIF** (las fotos de móvil salen tumbadas: se incrustan los bytes JPEG tal cual; verificar), miniaturas y arrastrar, WEBP/BMP/GIF y «un PDF por imagen». |
+| **Word a PDF** | ❌ | — |
+| **PowerPoint a PDF** | ❌ | **Se descarta** (ver T10). |
+| **Excel a PDF** | ❌ | — |
+| **HTML a PDF** | ❌ | — |
+| **PDF a JPG** | 🟡 | «Exportar como imágenes» (solo PNG, 72/144/216 ppp) + «Extraer imágenes» ✅ (modo de imágenes incrustadas de iLovePDF, ya superior). Faltan JPG con calidad y 300/600 ppp. |
+| **PDF a Word** | ❌ | — |
+| **PDF a PowerPoint** | ❌ | — |
+| **PDF a Excel** | ❌ | — |
+| **PDF a PDF/A** | ❌ | — |
+| **Rotar** | ✅🟡 | 90° a la derecha de las elegidas. Faltan izquierda/180 y varios archivos (T17). |
+| **Números de página** | 🟡 | Formato `{n}/{total}`, 6 posiciones, tamaño, margen y «empezar en». Faltan tipografía (fuente, negrita, color), saltar la portada, i/I/a, páginas enfrentadas y opacidad. |
+| **Marca de agua** | 🟡 | Texto centrado: tamaño, ángulo, opacidad y color. Faltan: **imagen**, posición (9), mosaico, debajo del contenido, tipografía y marcarla como Watermark. |
+| **Recortar** | ✅🟡 | Márgenes o arrastre; a la actual, las elegidas o todas. Falta detectar los márgenes blancos automáticamente. |
+| **Editar PDF** | ✅🟡 | Texto, imagen, formas, mano alzada, resaltar y notas. Falta tipografía en Texto (fuente, tamaño, negrita/cursiva, alineación). |
+| **Formularios** | ✅🟡 | Crear, editar, rellenar y aplanar ✅. Falta **detectar los campos automáticamente**. |
+| **Desbloquear** | ✅ | «Quitar la protección» (qpdf). |
+| **Proteger** | ✅ | AES-256 + permisos. |
+| **Firmar** (uno mismo) | ✅🟡 | Dibujar o escribir, firmas guardadas, sello de fecha. Faltan iniciales, firma desde imagen (con fondo quitado), nombre/texto y «en todas las páginas». |
+| **Pedir firmas** | ❌ | **No se hará**: necesita un servidor en la nube. |
+| **Ocultar (redactar)** | ✅🟡 | Zonas a mano; la página se rasteriza con comprobaciones de fugas muy completas. Faltan **buscar y ocultar** (términos y patrones), limpiar los metadatos y dejar buscable el resto (OCR). |
+| **Comparar PDF** | ❌ | — |
+| **Resumir (IA)** | ❌ | Opcional con Ollama local (T16). |
+| **Traducir (IA)** | ❌ | Opcional con Ollama local (T16). |
+| **PDF a Markdown** | ❌ | Sin IA, por heurística (T9). |
+| **Flujos / lotes** | ❌ | — |
+
+Extras que iLovePDF no tiene y Mi PDF sí: quitar texto, recortar zona como imagen, exportar páginas sin texto, editor de JS, ajustar a A4/Carta, propiedades, vistas de lectura, búsqueda avanzada, imprimir con rangos y todo sin subir nada a Internet.
+
+---
+
+## 2. Lo que vamos a agregar (tandas)
+
+Notas para cada tanda:
+- Sonnet trabaja en la rama `t<N>-<nombre>` desde `main`.
+- Las cifras de velocidad se miden en el PC del usuario con el equipo de pruebas.
+- Las «Notas esperadas» son la estimación honesta de Opus.
+
+### VERSIÓN 1.6.0 — Organizar y optimizar
+
+#### T0 · Base común (antes de todo; no se ve, pero todo lo usa)
+- **`rangos(texto, n)`** en app.js: entiende `1-3, 7, 10-`, `-4`, `pares`, `impares` y `última` (sin importar tildes ni mayúsculas). Devuelve índices ordenados y sin repetir, o `{error: 'La página 14 no existe: el documento tiene 12.'}`. Con autoprueba (`console.assert`) de 15 casos.
+- **`tarea({titulo, total, paso, cancelar})`**: barra de progreso y cancelación reutilizable, sacada de la del OCR (`ocr-ui.js`). Todas las herramientas largas la usan.
+- **Guardado genérico en main**: extender `save-gen-*` con `tipo ∈ {pdf, jpg, png, docx, xlsx, pptx, md, txt}` y `sufijo` de una lista blanca (`dividido`, `parte`, `comprimido`, `reparado`, `pdfa`, `convertido`…), más `n`/`pagina` enteros. Main compone `<base del documento>-<sufijo>[-n].<ext>` (base = nombre del archivo abierto sin caracteres prohibidos de Windows y con 80 caracteres como máximo), comprueba los primeros bytes por tipo (`%PDF-`, `PK\x03\x04`, UTF-8 válido para md/txt) y usa `libre()`.
+- **`open-files`** en main: varios archivos con filtros por tipo (`pdf`, `imagen`, `office`, `html`), tope de 200 MB por PDF y 40 MB por imagen, y comprobación de los primeros bytes. Devuelve `{files:[{id, name, data}], errors}`. `id` es opaco; nunca hay ruta.
+- `tools/fixtures/generar.js` + `tools/humo.md` (lista de prueba de humo para C12).
+- **Aceptación**: `rangos` pasa sus autopruebas; main rechaza un `tipo`/`sufijo` desconocido, unos bytes que no coinciden y nombres con `..\`; ninguna función existente cambia de comportamiento.
+
+#### T1 · Dividir, extraer y borrar con rangos; rotar más
+- **Dividir PDF…** (el botón `bsplit` abre ahora un diálogo; Ctrl+K «Organizar»). Modos (radio):
+  - «Cada página en un PDF» (por defecto si no hay selección).
+  - «Por rangos» (campo `1-3, 4-8, 9-`, cada rango es un archivo).
+  - «Cada N páginas» (N=2).
+  - «Por marcadores de primer nivel» (solo si hay outline).
+  - «Pares e impares en dos archivos».
+  - Vista previa en texto: «Se crearán 4 archivos: 1–3, 4–8, 9–12…».
+  - Opción «Unir los rangos en un solo PDF». Guarda con T0 (carpeta una vez).
+- **Extraer páginas…** (`bext`): campo de rango, rellenado con las elegidas («2, 5-7»), y casilla «Cada página en un archivo aparte».
+- **Borrar páginas…** (Ctrl+K): campo de rango + botón «Elegir páginas en blanco» (página en blanco = sin texto, sin anotaciones y casi blanca al dibujarla a 20 ppp: más del 99,5 % de píxeles con luminancia > 245). Marca las encontradas en las miniaturas para revisarlas antes. Pide confirmación con el número de páginas.
+- **Rotar**: menú contextual y Ctrl+K con «Girar a la derecha», «Girar a la izquierda» y «Girar 180°»; atajos Ctrl+R / Ctrl+Mayús+R. «Invertir el orden de las páginas».
+- Técnica: `subdoc()` ya conserva los formularios. Marcadores: al dividir por marcadores, cada parte se llama `-parte-N` y lleva su título en `/Title`.
+- Bordes: rango vacío o fuera de límites, con el error junto al campo; un rango que deja 0 páginas al borrar («Deja al menos una página»); PDF con formularios y cifrado (C2); 300 páginas.
+- **Aceptación**:
+  - Dividir `grande.pdf` en 300 archivos en < 15 s, con progreso y cancelación (al cancelar no queda ningún archivo a medias; los ya escritos se listan).
+  - Cada parte se abre en pdf.js y conserva el texto, los enlaces internos de su rango y los campos de formulario de sus páginas.
+  - Detectar páginas en blanco no falla en `escaneado.pdf` (ninguna en blanco) ni en una página con solo un pie «Página 3».
+  - Rotar 180° en `girado.pdf` respeta el CropBox.
+
+#### T2 · Unir de verdad e insertar
+- **Unir PDF…** (`bmerge` abre un diálogo; también «libre» sin documento abierto, y entonces crea uno nuevo sin ruta):
+  - Lista de archivos con miniatura de la 1.ª página, nombre, nº de páginas y campo «Páginas» (vacío = todas, admite rangos).
+  - Arrastrar para ordenar + botones Subir/Bajar (teclado) y Quitar.
+  - El documento abierto aparece como primer elemento y se puede mover.
+  - «Añadir archivos» (multi).
+  - Opciones: «Crear un marcador por archivo» (activada) y «Insertar una página en blanco entre archivos para imprimir a doble cara cuando un archivo tenga páginas impares».
+- **Insertar páginas de otro PDF…** (menú contextual de la miniatura: «Insertar PDF aquí…»): elige el archivo, el rango y «antes/después de la página X».
+- **Vista de cuadrícula** (Ctrl+K «Organizar páginas», o un botón en la pestaña Páginas): las miniaturas ocupan el visor (3–8 columnas según el ancho), con arrastre múltiple, Supr, menú contextual y Esc para volver. Reutiliza `moverPaginas()`.
+- Técnica: `copyPages` + `sinPaginaEnWidgets` + `unirCampos` (ya existen). Archivos cifrados: `descifrar()` uno a uno (contraseña por archivo, con el nombre en el diálogo). Marcadores: crear un outline nuevo con `/First`/`/Last`/`/Next` (pdf-lib a mano), conservando los outlines internos de cada archivo como hijos cuando sea posible; si no, solo el de primer nivel (escrito en límites).
+- **Aceptación**:
+  - Unir 10 archivos (500 páginas) en < 15 s, en el orden mostrado y con los rangos respetados.
+  - Formularios con nombres repetidos → `nombre_2`; nada de campos sin página.
+  - Un archivo dañado o con la contraseña mal se marca en rojo en la lista con el motivo y no bloquea a los demás.
+  - Deshacer devuelve el documento anterior entero.
+  - La cuadrícula funciona solo con teclado (flechas, Mayús+flechas para mover).
+
+#### T3 · Comprimir de verdad, reparar y optimizar para la web
+- **Comprimir PDF** (sustituye a «Optimizar»: el mismo id de CMD y `kw` «optimizar reducir»). Niveles (radio, con texto de ayuda):
+  - «Máxima compresión» (imágenes a 100 ppp, JPEG calidad 0,55).
+  - «Recomendada» (150 ppp, 0,72) — por defecto.
+  - «Poca compresión» (220 ppp, 0,85).
+  - «Sin tocar las imágenes» (lo de hoy).
+  - Casillas: «Quitar metadatos XMP», «Quitar miniaturas incrustadas y datos de edición (PieceInfo)», «Optimizar para ver en la web (linealizar)».
+  - Al terminar: «12,4 MB → 3,1 MB (−75 %)» + vista previa antes/después de la imagen más grande (zoom 1:1, en dos columnas).
+- Técnica (`comprimir.js`, perezoso):
+  1. Recorrer las imágenes con `extBuscar` (extraer-ui.js), deduplicadas por referencia.
+  2. Calcular los **ppp efectivos** con la mayor caja en la que se dibuja cada imagen: seguir `cm`/`q`/`Q` con `csOps` hasta el `Do` (Form XObjects incluidos).
+  3. Saltarse las imágenes de menos de 20 KB, las de 1 bit (CCITT/JBIG2/ImageMask), las que ya están por debajo del objetivo y las Indexed pequeñas.
+  4. Decodificar con `extPixeles` (pdf.js), reducir con canvas (`imageSmoothingQuality='high'`, en pasos de ½ para evitar aliasing) y codificar JPEG con `OffscreenCanvas.convertToBlob`.
+  5. Con `/SMask`: el color va a JPEG y la máscara a escala de grises Flate (deflate del navegador) del mismo tamaño.
+  6. Si el resultado pesa más que el original, se conserva el original.
+  7. Sustituir el stream (pdf-lib) manteniendo `/Width /Height /BitsPerComponent 8 /ColorSpace /DeviceRGB|/DeviceGray`, y quitar `/Decode`/`/DecodeParms`.
+  8. Después, `limpiarHuerfanos` + qpdf `--object-streams=generate --compress-streams=y --recompress-flate --compression-level=9` (y `--linearize` si se pidió; comprobar que el wasm lo soporta).
+  9. Hilo: el trabajo de píxeles en un Web Worker propio (`worker-src 'self' blob:` ya lo permite) para no congelar la interfaz.
+- **Reparar PDF** (Ctrl+K «Optimizar», y automático): si `cargar()` falla al abrir con un error que no es de contraseña, se ofrece el diálogo «Este PDF parece dañado. ¿Intento repararlo?».
+  - Paso 1: qpdf `in out` (reconstruye la xref; el código 3 = avisos vale).
+  - Paso 2, si falla: pdf.js con `stopAtErrors:false`, que dibuja las páginas que pueda; se ofrece «Reconstruir como imágenes» (la página rasterizada a 200 ppp + capa OCR opcional) con un aviso claro.
+  - Informe: «Recuperé 18 de 20 páginas. Las páginas 7 y 12 estaban vacías o dañadas.» El resultado se abre como documento nuevo sin ruta (Ctrl+S → Guardar como `-reparado`).
+- Bordes: imágenes CMYK (pasan a RGB: avisarlo en «límites»), JPX, 16 bpc, imágenes compartidas por muchas páginas, PDF con firmas digitales (avisar de que se invalidan), cifrado (C2), formularios intactos.
+- **Aceptación**:
+  - `escaneado.pdf` (JPEG q95 a 300 ppp) con «Recomendada»: ≥ 60 % menos y diferencia visual media < 3/255 al ver a 100 ppp.
+  - `texto.pdf`: el texto sigue vectorial (`getTextContent` idéntico), y también enlaces, marcadores y campos.
+  - Nunca devuelve un archivo mayor ni corrupto (reabrir con pdf.js + qpdf `--check` sin errores).
+  - 100 páginas escaneadas en < 60 s, con la interfaz fluida (sin bloqueos > 200 ms).
+  - `danado.pdf` se recupera con el informe correcto.
+  - El linealizado pasa `qpdf --check-linearization`.
+
+#### T4 · Imágenes ↔ PDF
+- **JPG/PNG a PDF** (mejora de `desdeImagenes`):
+  - Cuadrícula de miniaturas arrastrables (y Subir/Bajar con teclado) y girar cada imagen 90°.
+  - Tamaño: Ajustar a la imagen / A4 / Carta / Oficio. Orientación: Automática / Vertical / Horizontal. Margen: Ninguno / Pequeño (10 mm) / Grande (25 mm).
+  - «Un PDF con todas» o «Un PDF por imagen».
+  - Formatos: PNG, JPG, **WEBP, BMP, GIF** (primer fotograma), decodificados con `createImageBitmap` y reescritos como JPEG (fotos) o PNG (con alfa). Para HEIC/TIFF, mensaje: «Conviértela a JPG primero» (TIFF solo si se añade UTIF.js, ~45 KB: decide Opus en la revisión).
+- **Arreglo EXIF**: leer la etiqueta Orientation del JPEG (un parser de ~30 líneas). Si es distinta de 1, se dibuja la imagen ya girada (página con las medidas giradas y `drawImage` con rotación) **sin recomprimir** el JPEG.
+- **PDF a imágenes** (mejora de `exportarPng`): formato PNG/JPG (calidad 60–95, por defecto 85); resolución 72/150/200/300/600 ppp (por defecto 150); páginas por rango; tamaño estimado en px y MB antes de guardar. Guardado por tandas con T0 (`pagina-N.jpg`). Topes: 16 000 px de lado o 120 Mpx (se reduce y se avisa).
+- **Aceptación**:
+  - Las fotos EXIF 6 y 8 salen derechas en Mi PDF, en Chrome/Edge y en SumatraPDF (si está), y el JPEG incrustado es idéntico byte a byte al original.
+  - PNG con alfa: el fondo transparente queda blanco en la página.
+  - 50 fotos de 12 Mpx en < 20 s.
+  - 50 páginas a 150 ppp JPG en < 30 s, con cancelar.
+  - La cuadrícula se ordena con teclado y ratón.
+
+#### T5 · Marca de agua v2, números v2 y recortar automático
+- **Marca de agua**:
+  - Pestañas «Texto | Imagen».
+  - Texto: fuente (Helvetica, Times, Courier, Noto Sans), negrita/cursiva, tamaño, color, opacidad y ángulo (0/45/90/personalizado).
+  - Imagen: PNG/JPG, escala en % del ancho de la página y opacidad.
+  - Posición: rejilla de 9 + «Mosaico» (repetida, separación ajustable).
+  - Capa: «Encima del contenido» / «Debajo del contenido» (debajo = stream antepuesto con `wrapContentStreams`; en escaneos queda tapada: avisar).
+  - Páginas: rango.
+  - **Siempre** en un Form XObject marcado `/Artifact <</Type/Pagination/Subtype/Watermark>> BDC … EMC` y con `/PieceInfo /ADBE_CompoundType /Private /Watermark`: así «Quitar texto → Conservar marcas de agua» la respeta y otros programas la reconocen.
+  - Ctrl+K «Quitar marcas de agua de Mi PDF» (las detecta por esa marca).
+- **Números de página**:
+  - Fuente/negrita/tamaño/color.
+  - Estilo `1, 2, 3` / `i, ii` / `I, II` / `a, b`.
+  - «No numerar las primeras N páginas» + «Empezar a contar en».
+  - «Páginas enfrentadas» (izquierda/derecha alternan en las posiciones laterales).
+  - Margen horizontal y vertical separados.
+  - Opacidad.
+  - Plantillas rápidas: «1», «Página 1», «Página 1 de 10», «1 / 10».
+  - Se marca igual como `/Artifact /Pagination`.
+- **Recortar**: botón «Detectar márgenes» (dibuja la página a 50 ppp y calcula la caja de tinta con luminancia < 250, más 3 mm de holgura); en varias páginas, «misma caja para todas (la unión)» o «cada página la suya».
+- **Aceptación**:
+  - La vista previa (`previa()`) coincide con el resultado.
+  - Texto Unicode con Noto; Times/Courier solo WinAnsi (si no, aviso y Noto).
+  - Mosaico en A4 y apaisada sin huecos ni recortes raros.
+  - «Debajo del contenido» se ve en `texto.pdf`.
+  - `girado.pdf` coloca bien las 9 posiciones.
+  - Quitar texto con «Conservar marcas» conserva la marca nueva.
+  - Detectar márgenes en `texto.pdf` deja 3 mm ± 1 mm alrededor del texto.
+
+#### T6 · Firmar y editar v2
+- **Firma**: pestañas Dibujar | Escribir | **Imagen** (PNG/JPG; «Quitar el fondo blanco» con umbral ajustable y vista previa sobre damero). Tipos: Firma / **Iniciales** / Nombre / Fecha (formatos dd/mm/aaaa, «18 de diciembre de 2026»). «Colocar en todas las páginas / en estas páginas» (misma posición relativa).
+- **Texto** (herramienta T): fuente (Helvetica, Times, Courier, Noto), tamaño 6–96, negrita, cursiva, color y alineación; se recuerdan entre usos.
+- **Aceptación**: el fondo quitado no deja halo visible a 200 %; las iniciales en 30 páginas son una sola edición (un Ctrl+Z); la tipografía se ve igual en la vista previa, en el PDF guardado y en Edge.
+
+#### T7 · Ocultar por búsqueda y patrones
+- En «Ocultar», un panel nuevo «Buscar qué ocultar»:
+  - Campo de términos (varios, uno por línea).
+  - Casillas de patrones: correo, teléfono, DNI/NIE, IBAN, tarjeta (con Luhn), fechas, importes.
+  - «Distinguir mayúsculas», «Palabra completa».
+  - Lista de resultados con casilla y contexto («…pagar a **Juan Pérez** el día…»), página e ir a la coincidencia.
+  - «Marcar todas» → crea las zonas en `red` (el flujo actual de `aplicarRed()` hace el resto).
+- Geometría: la misma que ya usa Ctrl+F para resaltar (rects de la capa de texto) con 1 pt de holgura.
+- Opciones al aplicar: «Quitar también los datos del archivo (título, autor, asunto, palabras clave, XMP)» y **«Volver a hacer buscable el resto de la página (OCR)»** (reutiliza ocr-main sobre las páginas rasterizadas; la capa nueva nunca incluye lo tapado porque reconoce la imagen ya con el negro).
+- **Aceptación**:
+  - En un documento de prueba con 25 apariciones repartidas en 10 páginas, encuentra las 25 y ningún falso positivo con «palabra completa».
+  - Tras aplicar, `buscarFugas` y una búsqueda en bytes (descomprimidos con qpdf `--qdf`) no encuentran ningún término.
+  - Con OCR activado, el resto del texto vuelve a ser buscable y los términos ocultos no aparecen.
+  - Sigue funcionando la protección actual contra fugas (anotaciones, formularios, páginas copiadas).
+
+### VERSIÓN 1.7.0 — Convertir y comparar
+
+#### T8 · Comparar PDF
+- Ctrl+K «Comparar con otro PDF…» (y «libre»: elegir los dos). Vista a pantalla completa (overlay propio, Esc cierra) con dos columnas y desplazamiento sincronizado (se puede desacoplar).
+- **Modo Texto**: diff por palabras.
+  - Algoritmo Myers sobre tokens; jsdiff (BSD-3, ~30 KB) o propio, con autopruebas.
+  - Primero se alinean las páginas por similitud (programación dinámica) para detectar páginas insertadas, borradas o movidas.
+  - Borrado: rojo + tachado. Añadido: verde + subrayado (no solo color: C6).
+  - Panel con la lista de cambios («Página 3: “2025” → “2026”»), siguiente/anterior (F7 / Mayús+F7) y contadores.
+- **Modo Superponer**: dibuja las dos páginas a la misma escala y muestra la diferencia (magenta/cian), con deslizador de opacidad. Sirve para planos y escaneos.
+- «Guardar informe»: PDF con el documento nuevo y anotaciones de resaltado/tachado (pdf-lib, anotaciones reales) + una portada con el resumen.
+- **Aceptación**:
+  - `v1/v2` detecta exactamente la palabra cambiada, el párrafo añadido, la página borrada y la movida (como movida, no como borrar + añadir).
+  - Dos PDF de 100 páginas en < 10 s.
+  - Si un PDF no tiene texto, ofrece «Reconocer texto (OCR)» o el modo Superponer.
+  - Documentos idénticos → «No hay diferencias».
+  - Todo usable con teclado; contraste correcto en oscuro.
+
+#### T9 · PDF a Markdown / Texto y PDF a PowerPoint
+- **PDF a Markdown** (sin IA), por heurística sobre `getTextContent` + estilos:
+  - Títulos `#`–`###` por rangos de tamaño de fuente (k-means de 3–4 grupos).
+  - Negrita y cursiva por el nombre de la fuente.
+  - Listas (•, –, «1.», «a)»).
+  - Párrafos por el interlineado; guiones de fin de línea unidos.
+  - **Columnas** (agrupar por x antes de ordenar).
+  - Encabezados y pies repetidos quitados.
+  - Tablas alineadas → tabla GFM (detector compartido con T11).
+  - Enlaces `[texto](url)`.
+  - Opción «Exportar imágenes» (carpeta `imagenes/` con los nombres de T0, enlazadas en el .md).
+  - Salidas: .md, .txt o copiar.
+- **PDF a PowerPoint** (.pptx escrito a mano con JSZip, MIT, ~95 KB; plantillas OOXML mínimas):
+  - Diapositiva del mismo tamaño que la página.
+  - Modo «Se ve idéntico» (página como imagen a 200 ppp, el texto de la página en las **notas** del orador) — por defecto.
+  - Modo «Texto editable (beta)»: imagen de fondo sin texto (reutiliza `extSinTexto`) + cuadros de texto por bloque.
+- **Aceptación**:
+  - `texto.pdf` → Markdown con títulos, listas y la tabla correctos, sin encabezados repetidos y con el orden de 2 columnas bien.
+  - El .pptx se abre sin aviso de reparación en Google Slides o LibreOffice (prueba manual de Opus o del usuario) y lo valida `tools/ooxml-check.js` (que el zip esté bien, content types, rels).
+  - 50 páginas en < 30 s.
+  - Notas esperadas: Markdown 8,5–9; PowerPoint en modo imagen 9; en modo editable 7 (va con la etiqueta «beta»).
+
+#### T10 · Word, Excel y HTML a PDF (sin Office)
+- Motor común en main: `BrowserWindow` oculta (`show:false`, `sandbox:true`, `contextIsolation`, sin preload con Node, partición de sesión propia sin persistencia).
+  - `session.webRequest.onBeforeRequest`: **cancela todo lo que no sea `file://` de la app o `data:`/`blob:`**.
+  - `setWindowOpenHandler` → deny; `will-navigate` → bloqueado; tiempo máximo de 60 s.
+  - Carga `convertir.html` (CSP propia) con el contenido ya preparado y llama a `printToPDF({preferCSSPageSize:true, printBackground:true})`.
+  - El resultado se abre como documento nuevo sin ruta (como `desdeImagenes`); con varios archivos, cada uno con T0.
+- **Word (.docx)**: docx-preview (Apache-2.0, ~200 KB) + JSZip dentro de la ventana oculta. Tamaño y márgenes de página desde la sección (`@page`); encabezados y pies, tablas, imágenes, listas y estilos.
+  - Fuentes: las de Windows (Calibri, Cambria, Arial, Times… vienen con Windows: comprobarlo en T10).
+  - Si falta una fuente, aviso: «Este documento usa “X”, que no está instalada: se ha usado una parecida».
+  - `.doc` antiguo → «Guárdalo como .docx primero».
+- **Excel (.xlsx)**: ExcelJS (MIT, ~1 MB) lee los estilos (fuente, relleno, bordes, alineación), anchos y altos, celdas combinadas y formatos numéricos, con resultados de fórmula **en caché** (no recalcula: avisar si alguna celda no tiene resultado guardado).
+  - Configuración de página: orientación, ajustar al ancho, área de impresión.
+  - Diálogo: elegir hojas, «Ajustar cada hoja al ancho de la página» (por defecto) y orientación automática.
+  - Imágenes sí; **gráficos no** (aviso: «Los gráficos no se pueden convertir sin Excel»).
+- **HTML**: archivo .html local, con JavaScript **desactivado** por defecto (casilla para activarlo); las imágenes remotas no se cargan (aviso). «Desde una dirección web»: **solo si el usuario aprueba romper la regla «sin red»** — sería una casilla en Ajustes «Permitir convertir páginas web (usa Internet)», apagada, y con la dirección mostrada antes de descargar.
+- **PowerPoint a PDF: descartado.** No hay renderizador libre de PPTX con fidelidad aceptable (los que hay pierden formas, SmartArt, degradados y posiciones de texto: nota ~5). En Ctrl+K aparece deshabilitado, con `no`: «Sin PowerPoint no se puede convertir bien. Ábrelo en PowerPoint, Google Slides o la app de tu móvil y expórtalo a PDF.»
+- **Aceptación**:
+  - `doc.docx` (títulos, tabla, imagen, encabezado y pie, lista numerada) → PDF con los mismos saltos de página que Word en documentos sencillos (±1 página en 20) y el texto seleccionable.
+  - `hoja.xlsx` con bordes, combinadas, números con formato (1.234,56 €) y 3 hojas → elegir 2 → correcto.
+  - Ninguna petición de red durante la conversión (prueba con un `<img src="https://…">` en el docx y en el html: bloqueada y avisada).
+  - 20 páginas de Word en < 5 s.
+  - Archivos corruptos o protegidos con contraseña → mensaje claro.
+  - Notas esperadas: Word 8–8,5 en documentos normales (los diseños complejos con cuadros flotantes bajan); Excel 8; HTML 9.
+
+#### T11 · PDF a Excel (beta hasta superar la revisión)
+- Detector de tablas compartido (`tablas.js`): líneas y rectángulos del operator list de pdf.js (tablas con líneas) + agrupación de columnas por alineación de x y de filas por línea base (tablas sin líneas).
+- Diálogo con la página y las tablas detectadas en recuadros; se pueden quitar, o **dibujar una a mano** y ajustar las líneas de columna arrastrándolas (lo que sube la fidelidad a 8,5).
+- Salida: .xlsx (ExcelJS, ya incluido en T10); una hoja por tabla o todas en una; los números se convierten a número (formato español e inglés, %, €/$) y las fechas a fecha.
+- PDF escaneado → «Reconoce el texto (OCR) primero» con un botón directo.
+- **Aceptación**: en `tabla.pdf` (una con líneas, una sin líneas, una con celdas combinadas) las celdas cuadran al 100 % en las dos primeras y al 90 % o más en la tercera; los números son números; abrir el .xlsx con ExcelJS (vuelta) y en Google Sheets funciona. Nota esperada: 8 automático, 8,5–9 con ajuste manual.
+
+#### T12 · PDF a Word (beta, se dice en la interfaz)
+- Usa `docx` (MIT, ~500 KB) y los detectores de T9 y T11.
+- Modo **«Editable»** (por defecto): párrafos reconstruidos, títulos como estilos Título 1–3, negrita/cursiva/tamaño/color, alineación, listas reales, tablas reales, imágenes en su sitio (en línea), un salto de sección por página con el tamaño de cada página, y encabezados y pies repetidos como encabezado/pie de Word.
+- Modo **«Igual que el PDF»**: cada bloque en un cuadro de texto con posición absoluta sobre la página (se ve casi idéntico, pero es más incómodo de editar).
+- PDF escaneado → OCR antes (botón).
+- **Aceptación**: `texto.pdf` → .docx que docx-preview (T10) vuelve a mostrar con el mismo orden, títulos y tabla; se abre sin reparación en Google Docs/LibreOffice (prueba manual); 30 páginas en < 15 s. Nota honesta: 7–8. Si Opus no le da ≥ 8,5, se publica con la etiqueta «beta» y un texto de límites en el diálogo: «Los diseños complejos (columnas, cuadros, formularios) pueden cambiar».
+
+#### T13 · PDF a PDF/A (PDF/A-2b, el más compatible)
+- Pasos (`pdfa.js`):
+  - Descifrar; quitar JS (`/Names/JavaScript`, `/OpenAction` JS, `/AA`), adjuntos que no sean PDF/A, `/NeedAppearances`, transparencias de grupo no válidas en anotaciones y acciones Launch/Sound/Movie.
+  - Las anotaciones sin `/AP` se generan o se quitan y llevan el flag Print.
+  - `OutputIntent` con **sRGB** (perfil ICC sRGB IEC61966-2.1 de color.org, ~3 KB, redistribuible: anotarlo en las licencias).
+  - XMP con `pdfaid:part=2`, `pdfaid:conformance=B`, sincronizado con `/Info`; `/ID` en el trailer.
+  - **Fuentes no incrustadas**: no se pueden arreglar sin el archivo de la fuente. Esas páginas se ofrecen «convertir en imagen + capa OCR» (avisando de lo que se pierde) o se detiene con el informe.
+- Informe de comprobación propio (lista de requisitos ✓/✗).
+- **Aceptación**: si es posible, Opus lo valida con **veraPDF** (CLI con Java, solo en la máquina de revisión, no se empaqueta) sobre `texto.pdf`, `form.pdf` y `unicode.pdf`: 0 errores 2b. Sin veraPDF, nota máxima 8 y la etiqueta «comprobado por Mi PDF». Un PDF cifrado o con JS se convierte y el informe lo dice.
+
+### VERSIÓN 1.8.0 — Formularios, escaneo, IA y lotes
+
+#### T14 · Detectar campos de formulario
+- «Detectar campos» en el panel de Editar formulario y en Ctrl+K.
+- Detecta, en el operator list de pdf.js y el texto:
+  - líneas horizontales de más de 25 mm → campo de texto;
+  - rectángulos vacíos → texto (si es alto: multilínea; si está dividido en celdas iguales: «peine»);
+  - cuadrados pequeños de 3–8 mm, «☐», «□», «[ ]» → casilla;
+  - «____» → texto.
+- El nombre sale de la etiqueta más cercana a la izquierda o encima («Nombre:» → `nombre`, sin tildes y sin repetir); el orden de tabulación es de arriba abajo y de izquierda a derecha.
+- Propuestas en recuadros discontinuos: Aceptar todas / aceptar o descartar una a una (clic, Supr) y cambiar el tipo. Se crean con el editor actual en una sola edición.
+- **Aceptación**: `campos-sin-form.pdf` (15 campos) → ≥ 14 detectados, ≤ 1 falso positivo y nombres legibles; `texto.pdf` no propone casi nada (≤ 2); funciona en `girado.pdf`.
+
+#### T15 · Escanear a PDF (cámara o fotos)
+- Fuentes:
+  - **Cámara del PC** (`getUserMedia`; en main `setPermissionRequestHandler` permite `media` solo a la página de la app; la cámara se apaga al cerrar el diálogo).
+  - **Fotos** (también las del móvil pasadas al PC; texto de ayuda: «Pásalas por cable, OneDrive o WhatsApp Web»).
+- Por cada página:
+  - Detección automática del documento (escala de grises reducida, bordes Sobel/Canny ligero, cuadrilátero más grande); si falla, la imagen entera.
+  - 4 asas para ajustar (también con teclado: Tab entre asas, flechas).
+  - Corrección de perspectiva (homografía, bilineal en un Worker).
+  - Filtros: Color, Grises, «Documento» (umbral adaptativo de Sauvola, más legible).
+  - Girar.
+  - Las páginas se pueden reordenar.
+- Salida: PDF nuevo (JPEG q0,8; A4/Carta/tamaño real) + «Reconocer texto (OCR)» marcado por defecto.
+- **Aceptación**: con 10 fotos de prueba de hojas sobre una mesa, el borde se detecta bien en ≥ 8 y se corrige a mano en el resto; texto recto (inclinación < 1°) después de la corrección; el filtro «Documento» deja el fondo blanco sin perder letras finas; 10 páginas + OCR en < 40 s.
+
+#### T16 · IA local con Ollama (opcional, apagada por defecto)
+- **Ajustes → «IA local (Ollama)»**: interruptor (apagado), dirección fija `http://127.0.0.1:11434` (main solo acepta 127.0.0.1, localhost o [::1]), modelo (lista de `/api/tags`), «Probar conexión».
+  - Todas las llamadas desde **main** (módulo `ia-main.js`, `http` de Node, streaming por evento IPC, cancelar con AbortController, tiempo máximo).
+  - El renderer no hace fetch y la CSP no cambia.
+- Sin Ollama, las entradas de Ctrl+K aparecen deshabilitadas con `no`: «Necesita Ollama funcionando en este equipo. Actívalo en Ajustes.»
+- **Resumir**: largo Breve / Normal / Detallado; formato Párrafos / Puntos; idioma del resumen.
+  - Map-reduce por bloques de páginas que quepan en el contexto del modelo.
+  - Citas «[p. 3]» que llevan a la página.
+  - Copiar / guardar .md.
+- **Traducir**:
+  - (a) A texto o Markdown traducido (sobre la salida de T9; conserva títulos, listas y tablas).
+  - (b) **PDF traducido conservando el diseño (beta)**: por página, quitar el texto (`quitarTextoDoc`) y dibujar cada bloque traducido en su caja con Noto, reduciendo el tamaño hasta que quepa (mínimo 70 %; si no cabe, aviso en la lista); color del texto desde el operator list; documento nuevo sin ruta.
+- Privacidad: nada sale del equipo; aviso en el diálogo: «Se usa el modelo de Ollama de este PC».
+- **Aceptación**:
+  - Con Ollama apagado: degradación limpia y ni un error en la consola.
+  - Resumen de `texto.pdf` fiel (Opus comprueba que no se inventa nada en 3 lecturas) y con citas correctas.
+  - Cancelar corta el streaming en < 1 s.
+  - Traducir (a): Markdown traducido íntegro.
+  - Traducir (b): ningún texto se sale de su caja ni se solapa en `texto.pdf`.
+  - Notas esperadas: resumir 8,5–9 (según el modelo); traducir (a) 8,5; (b) 7–8 «beta».
+
+#### T17 · Lotes y flujos
+- **Refactor previo** (la parte delicada): cada herramienta con parámetros se registra en `HERR` como `{id, titulo, campos(box) → getParams, valida(p), aplicar(doc, p, progreso)}`. Los diálogos actuales (marca de agua, números, comprimir, rotar, proteger, PDF/A, quitar texto, OCR, convertir a imágenes/Word/Excel/Markdown) usan ese mismo núcleo. Sin cambios de comportamiento (C12).
+- **Procesar varios archivos** (Ctrl+K «Lotes», libre):
+  - Añadir PDF (multi o arrastrar), elegir la acción y sus opciones (el mismo formulario que el diálogo normal) y la carpeta de salida (main).
+  - Nombres `<original>-<sufijo>.pdf` generados por main; **nunca sobrescribe**.
+  - Progreso por archivo, cancelar, lista final con ✓/✗ y el motivo.
+  - Contraseñas: se piden una vez por archivo protegido, o «saltar los protegidos».
+- **Flujos**: una cadena de pasos (p. ej. OCR → Comprimir → Números → Proteger) con nombre, guardada en `userData/flujos.json` (main valida el esquema: ids de `HERR` conocidos y parámetros tipados).
+  - Se aplica al documento abierto (una sola edición) o a un lote.
+  - Se puede editar, duplicar y borrar.
+- **Aceptación**:
+  - 20 PDF × comprimir + numerar en un flujo, sin bloquear la interfaz, con un error forzado (archivo dañado) que no detiene a los demás.
+  - Un flujo guardado sobrevive a reiniciar la app.
+  - Ninguna herramienta individual cambia su resultado tras el refactor: comparar la salida antes y después en el equipo de pruebas.
+
+---
+
+## 3. Rúbrica de calificación (Opus la usa en cada revisión)
+
+| Criterio | Peso | 100 % | 50 % | 0 % |
+|---|---|---|---|---|
+| **Corrección / fidelidad** | 3 | El resultado es el que espera un experto en todo el equipo de pruebas; nada se corrompe; pasa qpdf `--check` y pdf.js | Bien en casos normales, falla en 1–2 casos difíciles (girado, mixto, Unicode) | Resultado incorrecto o archivo dañado |
+| **UX y textos** | 2 | Se entiende sin explicar; valores por defecto acertados; vista previa o resumen antes de aplicar; textos cortos, en español, en segunda persona; resultado claro («−75 %») | Funciona pero hay que pensar; algún texto confuso | Confuso o en inglés |
+| **Robustez / casos límite** | 2 | C2–C5 cumplidos; cifrado, solo lectura, dañado, enorme, vacío, doble clic, cambiar de documento a mitad | Falla con gracia en algún caso | Se cuelga, pierde datos o deja cosas a medias |
+| **Rendimiento** | 1 | Cumple las cifras de la tanda; la interfaz no se bloquea > 200 ms | Hasta 2× más lento o pequeños bloqueos | Inutilizable con `grande.pdf` |
+| **Coherencia con la app** | 1 | Tokens, tema claro/oscuro, iconos, `dialogo()`, `ambito()`, `previa()`, Ctrl+K, atajos, Deshacer | Pequeñas diferencias | Parece otra app |
+| **Seguridad / privacidad** | 1 | IPC validado, nombres en main, sin red, sin `innerHTML` con datos del usuario sin `esc()`, ventanas ocultas aisladas | Un fallo menor sin explotación real | Ruta controlable por el renderer, red no autorizada o fuga de datos ocultos |
+
+- **Aprueba con ≥ 8,5** y ningún criterio por debajo del 60 % de su peso.
+- **Suspenso automático** (sea cual sea la nota): pérdida de datos, corromper un PDF, regresión en la prueba de humo, fuga de texto «oculto» o red no autorizada.
+- La nota de accesibilidad va dentro de UX y Coherencia: teclado completo, foco visible, `aria-live`, contraste 4,5:1 en ambos temas, no depender solo del color.
+- En cada revisión, Opus escribe: nota por criterio, pruebas hechas (archivo → resultado), lista de fallos numerada con prioridad (Bloqueante / Importante / Menor) y lo que haría falta para llegar a 9.
+
+---
+
+## 4. Lo que se podría agregar después
+- **Firma digital con certificado** (PAdES, .pfx/.p12, con el `crypto` de Node en main + @signpdf, MIT), **verificar firmas** y sello de tiempo (este último necesita red: opcional).
+- **Pedir firmas a otros**: no (necesita la nube).
+- **Panel de comentarios**: lista de anotaciones, responder, resolver, filtrar, exportar.
+- **Formularios avanzados**: cálculos (suma, producto, funciones AF de Acrobat), validación de formato (fecha, número, correo), campos de firma.
+- **Numeración Bates**, encabezado y pie con fecha y nombre del archivo.
+- **Editor de marcadores** (crear, renombrar, arrastrar) + marcadores automáticos a partir de los títulos (T9); etiquetas de página.
+- **Adjuntos**: añadir, extraer y listar archivos incrustados.
+- **Membrete o fondo** (poner una página de otro PDF debajo o encima), **N-up** (2/4 por hoja) e **imprimir como folleto**.
+- **Pasar a escala de grises**, **enderezar escaneos** (deskew) y **limpiar escaneos** (fondo, manchas).
+- **OCR**: más idiomas (francés, portugués, alemán, catalán, unos 3 MB cada uno) y detección automática de orientación (OSD).
+- **Accesibilidad**: comprobador (etiquetas, texto alternativo, orden de lectura) y etiquetado automático básico.
+- **Leer en voz alta** (`speechSynthesis` con las voces de Windows, local), **modo presentación** y vista de dos páginas.
+- **IA**: «Preguntar al documento» (chat con citas), detectar datos personales con IA para ocultarlos y generar el resumen como marcador o nota.
+- **Escáner físico** (WIA por PowerShell) y **subir fotos desde el móvil por QR en la red local** (servidor efímero; solo con permiso expreso porque es red).
+- **Editar el texto original** del PDF (difícil: fuentes subconjunto; quizás con «Quitar texto» + texto nuevo en la misma zona).
+- **Herramienta de medir** (distancias y áreas con escala), PDF a EPUB/HTML y comparar carpetas.
+
+---
+
+## 5. Plan de versiones y forma de trabajo
+
+**Versiones:**
+- **1.6.0** = T0–T7: organizar, comprimir, reparar, imágenes, marca de agua, números, firma y ocultar. Poco riesgo y mucho valor; sin dependencias nuevas salvo, quizá, UTIF.
+- **1.7.0** = T8–T13: comparar y convertir. Deps: JSZip, docx-preview, ExcelJS, docx, jsdiff y el ICC sRGB. Unos +2,5 MB sin comprimir y alrededor de +1 MB en el instalador (hoy ~75 MB); quien implemente mide el tamaño real de cada una y lo anota.
+- **1.8.0** = T14–T17: formularios, escaneo, IA y lotes. T17 lleva el refactor `HERR` y va al final para no frenar lo demás.
+- Se puede publicar una **1.6.x** intermedia tras T3 si el usuario quiere la compresión cuanto antes.
+
+**Ciclo por tanda:**
+1. **Opus** abre la tanda: copia la sección de este plan como orden, añade los detalles que falten y las pruebas concretas.
+2. **Sonnet** crea `t<N>-<nombre>` desde `main`, implementa, se autoprueba con el equipo de pruebas y la prueba de humo, actualiza este archivo (sección «Hecho» + «Límites conocidos» de la tanda) y hace commits pequeños y descriptivos.
+3. **Opus revisa**: lee el diff completo, ejecuta `npm start` con el equipo de pruebas (incluidos cifrado, girado, grande y dañado), mide los tiempos, prueba tema claro y oscuro y teclado, y puntúa con la rúbrica. El informe sigue el formato de la sección 3.
+4. Si la nota es < 8,5: Sonnet corrige la lista. Máximo 3 vueltas. Si no llega, Opus decide entre recortar el alcance, poner la etiqueta «beta» o posponer. Nunca se fusiona algo con suspenso automático.
+5. Se fusiona a `main` cuando aprueba. Al cerrar la versión: subir `version` en package.json, `npm run dist`, prueba de humo en la **app instalada** (asociación .pdf, actualizar, OCR, qpdf desempaquetado y las deps nuevas en `asarUnpack` si hace falta) y publicar en GitHub Releases. Publicar y subir son acciones que **confirma el usuario**.
+6. Orden dentro de 1.6: T0 → T1 → T2 → T3 → T4 → T5 → T6 → T7. T1/T2 y T4/T5 tocan zonas distintas de app.js y pueden ir en paralelo si se fusionan con cuidado.
+
+**Notas esperadas (honestas):**
+
+| Herramienta | Nota |
+|---|---|
+| Unir, dividir, organizar, comprimir, reparar, imágenes, marca de agua, números, firma, ocultar, comparar, Markdown, HTML a PDF, PDF a PowerPoint (imagen), detectar campos, lotes | 8,5–9,5 |
+| Word a PDF, Excel a PDF, PDF a Excel, escanear, PDF/A, resumir | 8–8,5 (se aprueban solo si la revisión lo confirma; si no, «beta») |
+| PDF a Word, traducir conservando el diseño | 7–8 → se publican como **beta** y lo dicen en el diálogo |
+| PowerPoint a PDF y pedir firmas | **no se hacen** (explicado arriba) |
