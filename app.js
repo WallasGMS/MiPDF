@@ -618,16 +618,40 @@ function blanco(i) {                                  // mismo tamaño y giro qu
   return editar(d => { const s = d.getPage(i), {width, height} = s.getSize(); d.insertPage(i + 1, [width, height]).setRotation(s.getRotation()); }, 'Página en blanco añadida');
 }
 
-async function subdoc(doc, idx, titulo) {            // titulo (opcional) = /Title del PDF nuevo (dividir por marcadores)
-  if (doc.catalog.has(N('AcroForm'))) {               // con formulario: se parte del documento entero (conserva el /AcroForm) y se quita lo demás
-    const d = await leerPdf(bytes), quedan = new Set(idx);
-    for (let i = d.getPageCount() - 1; i >= 0; i--) if (!quedan.has(i)) d.removePage(i);
-    limpiarCampos(d); if (titulo) d.setTitle(titulo); return d.save({updateFieldAppearances: false});
+// pdf-lib copia el destino de un enlace interno como OTRA página suelta (con todo su contenido), no como la página nueva: el enlace no funciona y el archivo engorda.
+// Aquí se redirige cada enlace a la página del documento que tiene el mismo contenido; si apunta a una página que no está, se quita el enlace.
+function repararEnlaces(d) {
+  const ps = d.getPages(), vivas = new Set(ps.map(p => p.ref.tag)), porCont = new Map(), clave = o => { const c = o instanceof PDFDict ? o.get(N('Contents')) : null; return c ? String(c) : null; };
+  for (const p of ps) { const k = clave(p.node); if (k && !porCont.has(k)) porCont.set(k, p.ref); }
+  const arregla = a => {                               // a = [pagina /Fit ...]; false = no se puede
+    const r = a instanceof PDFArray ? a.get(0) : null; if (!(r instanceof PDFRef)) return a instanceof PDFArray;
+    if (vivas.has(r.tag)) return true;
+    const k = clave(d.context.lookup(r)), nueva = k && porCont.get(k); if (!nueva) return false;
+    a.set(0, nueva); return true;
+  };
+  for (const p of ps) {
+    const an = p.node.Annots(); if (!an) continue;
+    for (let i = an.size() - 1; i >= 0; i--) {
+      const a = d.context.lookupMaybe(an.get(i), PDFDict); if (!a || String(a.get(N('Subtype'))) !== '/Link') continue;
+      const dest = a.lookup(N('Dest')), acc = a.lookupMaybe(N('A'), PDFDict), goto_ = acc && String(acc.get(N('S'))) === '/GoTo' ? acc.lookup(N('D')) : null;
+      if ((dest instanceof PDFArray && !arregla(dest)) || (goto_ instanceof PDFArray && !arregla(goto_))) an.remove(i);
+    }
   }
-  const n = await crearPdf();
-  (await n.copyPages(doc, idx)).forEach(p => n.addPage(p));
-  if (titulo) n.setTitle(titulo);
-  return n.save();
+}
+async function subdoc(doc, idx, titulo) {            // titulo (opcional) = /Title del PDF nuevo (dividir por marcadores)
+  let d;
+  if (doc.catalog.has(N('AcroForm'))) {               // con formulario: se parte del documento entero (conserva el /AcroForm) y se quita lo demás
+    d = await leerPdf(bytes); const quedan = new Set(idx);
+    for (let i = d.getPageCount() - 1; i >= 0; i--) if (!quedan.has(i)) d.removePage(i);
+    limpiarCampos(d);
+    for (const k of ['Outlines', 'Dests', 'OpenAction']) d.catalog.delete(N(k));   // apuntan a páginas que ya no están
+  } else {
+    d = await crearPdf();
+    (await d.copyPages(doc, idx)).forEach(p => d.addPage(p));
+  }
+  repararEnlaces(d); limpiarHuerfanos(d);
+  if (titulo) d.setTitle(titulo);
+  return d.save({updateFieldAppearances: false});
 }
 const base = () => name.replace(/\.pdf$/i, '');
 // Las copias que salen de un PDF protegido (extraer, dividir) llevan la misma protección: si no, serían una forma de saltársela.
@@ -1748,7 +1772,7 @@ function dialogo({titulo, verbo, cuerpo, ok, peligro, ancho, cancelar}) {
 $('tform').onsubmit = async e => {
   e.preventDefault(); if (dtBusy || !dtOk) return;
   dtBusy = true; const lbl = $('tok').textContent, er = $('terr'); $('tok').disabled = true; $('tcancel').disabled = !dtAbort; er.textContent = ''; er.className = '';
-  let r; try { r = await dtOk(); } catch (x) { r = 'No se pudo: ' + x.message; }
+  let r; try { r = await dtOk(); } catch (x) { r = x.userMsg || x.completo ? x.message : 'No se pudo: ' + x.message; }
   dtBusy = false; $('tcancel').disabled = false; $('tok').disabled = false; $('tok').textContent = r && r.verbo || lbl;
   if (r && r.ok) dtOk = r.ok;                          // sigue abierto con otra acción (p. ej. «Listo» al acabar el OCR)
   if (typeof r === 'string') er.textContent = r; else if (r && r.info) { er.textContent = r.info; er.className = 'info'; } else if (r !== false) DT.close();

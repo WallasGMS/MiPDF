@@ -91,6 +91,20 @@ Notas para cada tanda:
 - `tools/fixtures/generar.js` + `tools/humo.md` (lista de prueba de humo para C12).
 - **Aceptación**: `rangos` pasa sus autopruebas; main rechaza un `tipo`/`sufijo` desconocido, unos bytes que no coinciden y nombres con `..\`; ninguna función existente cambia de comportamiento.
 
+**Hecho (T0)**
+- `rangos(texto, n)`, `rangosGrupos(texto, n)` (un grupo por cada trozo, para «dividir por rangos») y `rangoTexto(idx)` en app.js. Entienden `1-3, 7, 10-`, `-4`, `3-última`, `pares`, `impares`, `última`, sin tildes ni mayúsculas, guion largo y `;`. Autoprueba de 16 casos que se ejecuta al cargar (`rangos.fallos`, `console.assert`); tarda < 1 ms.
+- `tarea({titulo, total, paso, cancelar, unidad})` en app.js: diálogo modal propio (`#dtarea`) con barra, «Archivo/Página X de N» en `aria-live`, Cancelar y Esc. Sale solo si la tarea pasa de 250 ms, funciona encima de otro diálogo y devuelve `{cancelado, hechos, error}`. Cancela antes del paso siguiente (medido: 5 ms). El OCR conserva su barra propia (no se tocó para no arriesgar una regresión); migrarla es un cambio mecánico aparte.
+- Main: `save-gen-*` acepta además `{sufijo, ext, n?, pagina?, data}` con `ext ∈ {pdf, jpg, png, docx, xlsx, pptx, md, txt}` y `sufijo` de lista blanca (`dividido, parte, extracto, pagina, pares, impares, comprimido, reparado, pdfa, convertido, imagen, texto, resumen`). Main compone `<base>-<sufijo>[-p<pagina>][-<n>].<ext>` con la base del documento abierto saneada (sin `<>:"/\|?*` ni controles, sin puntos/espacios al final, nombres reservados de Windows → `documento`, 80 caracteres como máximo), comprueba los primeros bytes (`%PDF-`, `PK\x03\x04`, PNG/JPEG, UTF-8 válido para md/txt) y usa `libre()`. Escribe cada archivo a un temporal y lo renombra. Los tipos antiguos (imagen, zona, sin-texto) no cambiaron.
+- `open-files` ({filtro: pdf|imagen|office|html, multi}) → `{files:[{id, name, data}], errors}`: tope 200 MB por PDF, 40 MB por imagen (100 MB office, 20 MB html), primeros bytes comprobados, `id` opaco, nunca rutas. `MIPDF_TEST_OPEN_FILES` (solo si no está empaquetada) sustituye al diálogo en las pruebas, igual que `MIPDF_TEST_SAVE_DIR`.
+- `tools/fixtures/generar.js` (no se empaqueta: no está en `build.files`) crea todo el equipo de pruebas con datos sintéticos; las imágenes (escaneado, fotos con EXIF 6/8, PNG con alfa, WEBP) usan Pillow si hay Python. `tools/humo.md` es la lista de la prueba de humo.
+- Pruebas hechas (arnés propio con CDP sobre Electron, carpeta temporal): autoprueba de rangos; main rechaza sufijo/ext desconocidos, `..\\` en sufijo y `n`, bytes que no coinciden (pdf, docx, md no UTF-8), datos vacíos o no binarios (10 casos) sin escribir nada; acepta pdf/xlsx/md/txt con los nombres esperados; base `..\..\a:b*?"<>|con.pdf` → `abcon`, 200 caracteres → 80, `CON.pdf` → `documento`; sin temporales sobrantes; `open-files` con filtro pdf (1 válido, 4 errores: falso, imagen, inexistente, docx), office, imagen y filtro inventado.
+
+**Límites conocidos (T0)**
+- `rangos` con `pares`/`impares` cuentan por número de página (la 2 es par), no por posición dentro de otro rango.
+- La cabecera `%PDF-` se acepta en los primeros 1024 bytes (como pdf.js y Acrobat). `.html` solo comprueba que haya una `<` al principio.
+- `tarea` no puede interrumpir un único paso que dure más de 1 s (el paso debe ser corto, o llamar a su propio `cancelar`).
+- El nombre base viene del `name` que el renderer comunica a main con `set-dirty` (no de la ruta): si se llama a `save-gen-*` antes de abrir ningún documento, la base es `documento`.
+
 #### T1 · Dividir, extraer y borrar con rangos; rotar más
 - **Dividir PDF…** (el botón `bsplit` abre ahora un diálogo; Ctrl+K «Organizar»). Modos (radio):
   - «Cada página en un PDF» (por defecto si no hay selección).
@@ -110,6 +124,31 @@ Notas para cada tanda:
   - Cada parte se abre en pdf.js y conserva el texto, los enlaces internos de su rango y los campos de formulario de sus páginas.
   - Detectar páginas en blanco no falla en `escaneado.pdf` (ninguna en blanco) ni en una página con solo un pie «Página 3».
   - Rotar 180° en `girado.pdf` respeta el CropBox.
+
+**Hecho (T1)**
+- Código nuevo en `organizar.js` (carga perezosa con `orgCargar`, en `build.files`). `bsplit`, `bext`, el menú de la miniatura y Ctrl+K («Organizar») lo usan.
+- **Dividir PDF…**: cada página (o las elegidas), por rangos (`1-3, 4-8, 9-`, cada rango = un archivo; casilla «Unir los rangos en un solo PDF»), cada N páginas, por marcadores de primer nivel (lo anterior al primer marcador va con el primero; `/Title` de cada parte = título del marcador; nombres `-parte-N`) y pares/impares en dos archivos. Vista previa en texto («Se crearán 3 archivos: 1–3, 4–8, 9–12») y error junto al campo (`#terr`) mientras se escribe. Carpeta una sola vez con `save-gen-ini`, un archivo por mensaje, barra «Archivo X de N» y Cancelar/Esc; al cancelar quedan solo archivos completos y el diálogo los lista.
+- **Extraer páginas…**: campo de rango rellenado con las elegidas (o la actual) y casilla «Cada página en un archivo aparte»; usa `<base>-extracto.pdf` o `-pagina-N`.
+- **Borrar páginas…** (Ctrl+K): rango (`pares`, `última`…) + «Elegir páginas en blanco» (sin texto, sin anotaciones y > 99,5 % de píxeles con luminancia > 245 a 20 ppp, con barra y Cancelar). Las encontradas se marcan en las miniaturas; «Borrar» pide una segunda pulsación con el número («Borrar 2 páginas»); cambiar el campo reinicia la confirmación; «Deja al menos una página». Una sola edición con `editar()` (Ctrl+Z).
+- **Girar**: derecha (Ctrl+R), izquierda (Ctrl+Mayús+R) y 180° en el menú de la miniatura, Ctrl+K y el panel `?`; sin selección gira la página actual. Solo cambia `/Rotate`, el CropBox no se toca. **Invertir el orden de las páginas** (Ctrl+K).
+- `subdoc()` ahora repara los enlaces internos: pdf-lib copiaba el destino de un enlace como otra página suelta (enlace roto y archivo más grande); ahora apunta a la página nueva y, si el destino no está en la parte, el enlace se quita. Las partes de PDF con formulario también limpian huérfanos y quitan marcadores/`/Dests`/`/OpenAction` que apuntaban a páginas ausentes. `marcadores.pdf` por marcadores: 15 KB → 5,6 KB por parte.
+- C2/C4: PDF cifrados salen cifrados con la misma protección (`conProteccion`); solo lectura bloquea con el mensaje de siempre; si el documento cambia durante la tarea se detiene y lo dice; mientras hay un diálogo abierto, abrir otro PDF queda en cola. Los errores de aviso ya no llevan el prefijo «No se pudo:» en los diálogos.
+- Pruebas hechas (arnés CDP; todas OK, 0 fallos, 70+ comprobaciones):
+  - `girado.pdf`: girar 180/izquierda/derecha + atajos Ctrl+R / Ctrl+Mayús+R, rotación correcta en las 4 páginas (0/90/270/180), CropBox idéntico, Ctrl+Z ×4 deja `bytes` igual; sin selección gira la actual; invertir y Ctrl+Z.
+  - `texto.pdf`: por rangos (3+5+2 páginas, la parte 2 empieza en «Capítulo 4» y mantiene el texto en pdf.js), segundo guardado no pisa (`(2)`), pares/impares, cada N, unir rangos (4 páginas), selección, extraer `2-3, 7` (rellenado desde la selección) y `pares, última` en archivos aparte; errores junto al campo.
+  - `marcadores.pdf`: 3 partes de 4 páginas con su título y enlaces internos a las páginas de su parte; `form.pdf`: la parte de la página 2 conserva `acepto2, nombre2, pais2, tipo2`; `mixto/girado/anotado/unicode` partidos y todos los PDF generados pasan `qpdf --check` (wasm) sin avisos.
+  - `grande.pdf` (300 páginas): 300 archivos en 1,1–1,4 s (el tope era 15 s); Cancelar y Esc paran en 5–7 ms, quedan solo archivos completos que abren bien y el diálogo los lista.
+  - Páginas en blanco: `blancos.pdf` (texto, blanca, solo el pie «Página 3», blanca, cuadrado gris) encuentra exactamente la 2 y la 4; `escaneado.pdf`: ninguna (0,9 s); Borrar 2 → confirmación → quedan 3 → Ctrl+Z igual; rango fuera de límites y «Deja al menos una página».
+  - `clave.pdf` (AES-256): las partes salen cifradas y abren con «1234»; solo lectura; el documento cambia a mitad (se detiene tras 22 archivos); Supr, toast «Deshacer», Ctrl+K («girar», «dividir», «separar», «invertir», «blanco»).
+  - Capturas en tema claro y oscuro de los diálogos, la barra y el menú.
+
+**Límites conocidos (T1)**
+- Un PDF con formulario se parte recargando el documento entero por cada parte (se conserva el `/AcroForm`): con muchas partes y PDF grandes es más lento que sin formulario (`form.pdf`, 2 páginas, es inmediato; no se midió 300 páginas con formulario).
+- Los PDF cifrados se cifran de nuevo con qpdf por cada parte (unos cientos de ms cada una).
+- Los marcadores de segundo nivel no se llevan a las partes (cada parte sale sin outline); los destinos con nombre (`/Dests`, `/Names`) tampoco: un enlace que usa un destino con nombre no funciona en la parte.
+- Detección de blancas: una mancha o un detalle diminuto (< 0,5 % de la página a 20 ppp, p. ej. un punto) no se considera contenido, y un escaneo con mucho ruido no sale como blanco. Por eso se revisan en las miniaturas antes de borrar.
+- `bdel`/Supr siguen borrando al instante (con Ctrl+Z), como antes; la confirmación es solo del diálogo nuevo.
+- El icono de «Girar 180°» es el mismo que el de la derecha.
 
 #### T2 · Unir de verdad e insertar
 - **Unir PDF…** (`bmerge` abre un diálogo; también «libre» sin documento abierto, y entonces crea uno nuevo sin ruta):

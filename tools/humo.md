@@ -1,0 +1,32 @@
+# Prueba de humo (C12): nada de lo que ya había debe romperse
+
+Genera el equipo de pruebas: `node tools/fixtures/generar.js <carpeta>` y abre la app con `npm start` (o con `--user-data-dir=<carpeta temporal>` para no tocar tus ajustes).
+Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso automático.
+
+## Abrir y ver
+- [ ] Abrir `texto.pdf` (Ctrl+O, arrastrar, «Abrir con»): se ve, la página y el zoom se recuerdan.
+- [ ] Texto seleccionable (copiar), Ctrl+F (contador, siguiente/anterior), enlaces de `marcadores.pdf` (internos y externos con confirmación), pestaña Marcadores.
+- [ ] `clave.pdf` pide contraseña («1234»), reintenta si está mal y deja editar; `restringido.pdf` abre sin pedirla.
+- [ ] `danado.pdf` no cuelga la app y dice qué pasa en español.
+- [ ] Vistas de lectura (oscuro, sepia, contraste, grises) y F11.
+
+## Editar
+- [ ] Rotar (botón, menú contextual, Ctrl+R), borrar (Supr), duplicar, página en blanco, arrastrar miniaturas, extraer, dividir, unir: cada una se deshace con Ctrl+Z.
+- [ ] Resaltar, dibujar, formas, texto, nota, firmar, imagen: se aplican y se deshacen.
+- [ ] Marca de agua, números de página, recortar, ajustar a A4/Carta, propiedades.
+- [ ] `form.pdf`: rellenar, borrar formulario, aplanar, editar campos.
+- [ ] Ocultar información (zona + «Aplicar»): el texto de debajo desaparece de verdad.
+- [ ] `js.pdf`: Ver JavaScript.
+
+## Archivos
+- [ ] Ctrl+S sobrescribe; «Guardar como» no pisa; aviso al cerrar con cambios; un PDF con contraseña pregunta si mantenerla.
+- [ ] Optimizar, Proteger, Quitar la protección.
+- [ ] OCR de `escaneado.pdf` (aviso, diálogo, cancelar con Esc, Ctrl+Z).
+- [ ] Quitar texto, Extraer imágenes, Recortar zona como imagen, Exportar páginas sin texto, Exportar como imágenes.
+- [ ] Crear PDF desde imágenes (`fotos/`) y abrir una imagen como PDF.
+- [ ] Imprimir (Ctrl+P) con rango.
+
+## Aplicación
+- [ ] Ctrl+K encuentra las acciones por título y por palabras clave; atajos del panel `?`.
+- [ ] Ajustes (tema, zoom, tamaño), buscar actualizaciones (en la app instalada), recientes con miniatura.
+- [ ] Sin red: ninguna petición salvo el buscador de actualizaciones.
