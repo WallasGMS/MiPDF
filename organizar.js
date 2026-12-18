@@ -38,7 +38,8 @@ function orgPlan(modo, v, n, marc) {
     const g = rangosGrupos(v.rango, n); if (!Array.isArray(g)) return g;
     partes = v.unir ? [{idx: g.flat(), sufijo: 'dividido'}] : g.map((idx, k) => ({idx, sufijo: 'parte', n: k + 1}));
   } else if (modo === 'cada') {
-    const k = Math.floor(+v.cada);
+    const k = +v.cada;
+    if (!Number.isInteger(k)) return {error: 'Escribe un número entero.'};
     if (!(k >= 1) || k > n) return {error: `Escribe un número de páginas entre 1 y ${n}.`};
     partes = []; for (let a = 0; a < n; a += k) partes.push({idx: Array.from({length: Math.min(k, n - a)}, (_, j) => a + j), sufijo: 'parte', n: partes.length + 1});
   } else if (modo === 'marc') {
@@ -52,6 +53,7 @@ function orgPlan(modo, v, n, marc) {
     const todas = [...Array(n).keys()];
     partes = [{idx: todas.filter(i => i % 2 === 0), sufijo: 'impares'}, {idx: todas.filter(i => i % 2 === 1), sufijo: 'pares'}];
   }
+  if (partes.some(p => !p.idx.length)) return {error: 'Hay un archivo sin páginas. Revisa los rangos.'};
   const nombre = partes.length === 1 && partes[0].idx.length > 1 ? ` con ${partes[0].idx.length} páginas` : '';
   return {partes, texto: `Se ${partes.length === 1 ? 'creará' : 'crearán'} ${partes.length === 1 ? '1 archivo' : partes.length + ' archivos'}${nombre}: ${orgLista(partes)}`};
 }
@@ -69,7 +71,7 @@ async function orgGuardar(partes, titulo) {
     const r = await tarea({titulo, total: partes.length, unidad: 'Archivo', paso: async k => {
       if (pdf !== doc0 || bytes !== bytes0) throw aviso('El documento cambió mientras se guardaba. Lo que ya se guardó se queda; vuelve a empezar.');
       const p = partes[k];
-      const data = await conProteccion(await subdoc(src, p.idx, p.titulo));
+      const data = await conProteccion(await subdoc(src, p.idx, p.titulo, bytes0));
       const w = await api.saveGenLote([{sufijo: p.sufijo, ext: 'pdf', n: p.n, data}]);
       if (!w || w.error) throw aviso(w && w.error || 'No se pudo guardar.');
       nombres.push(...w.nombres);
@@ -99,7 +101,7 @@ function dividirDialogo() {
       <label class="rad"><input type="radio" name="dv" value="pag" checked>${sel.size ? `Cada página elegida en un PDF (${sel.size})` : `Cada página en un PDF (${n})`}</label>
       <label class="rad"><input type="radio" name="dv" value="rng">Por rangos <input type="text" id="dv-r" placeholder="1-3, 4-8, 9-" aria-label="Rangos: cada uno será un archivo, por ejemplo 1-3, 4-8, 9-" autocomplete="off" spellcheck="false"></label>
       <label class="rad sub"><input type="checkbox" id="dv-u" disabled>Unir los rangos en un solo PDF</label>
-      <label class="rad"><input type="radio" name="dv" value="cada">Cada <input type="number" id="dv-n" min="1" max="${n}" value="${Math.min(2, n)}" aria-label="Páginas por archivo" style="width:64px"> páginas</label>
+      <label class="rad"><input type="radio" name="dv" value="cada">Cada <input type="number" id="dv-n" min="1" max="${n}" step="1" value="${Math.min(2, n)}" aria-label="Páginas por archivo" style="width:64px"> páginas</label>
       <label class="rad"><input type="radio" name="dv" value="marc" id="dv-m" disabled>Por marcadores de primer nivel <small id="dv-mi">(buscando…)</small></label>
       <label class="rad"><input type="radio" name="dv" value="par">Pares e impares en dos archivos</label>
     </fieldset>
@@ -129,6 +131,7 @@ function dividirDialogo() {
     if (p.error) return p.error;
     return orgFin(await orgGuardar(p.partes, 'Dividiendo el PDF'));
   }});
+  document.querySelector('input[name=dv]:checked').focus();   // el foco en «Cada página»: Intro no debe dividir por rangos sin querer (enfocar el campo cambia el modo)
 }
 
 // ---------- Extraer ----------
@@ -184,15 +187,18 @@ async function orgBuscarBlancas(doc0) {                 // -> {idx, cancelado}
 }
 function borrarDialogo() {
   if (!pdf) return;
-  const n = pdf.numPages, doc0 = pdf, bytes0 = bytes;
+  if (soloLectura) return toast(soloLectura);
+  const n = pdf.numPages, doc0 = pdf, bytes0 = bytes, sel0 = new Set(sel); let borrado = false;
   const libera = orgFijar(); DT.addEventListener('close', libera, {once: true});
+  DT.addEventListener('close', () => { if (!borrado && pdf === doc0 && bytes === bytes0) { sel = sel0; pintarSel(); } }, {once: true});   // si no se borró nada, la selección vuelve a como estaba
   const paso1 = async () => {
+    if (soloLectura) return soloLectura;
     const idx = rangos($('bp-r').value, n); if (!Array.isArray(idx)) return idx.error;
     if (idx.length >= n) return 'Deja al menos una página en el documento.';
     sel = new Set(idx); pintarSel();                      // se ven marcadas en las miniaturas antes de confirmar
     return {verbo: `Borrar ${idx.length} ${idx.length === 1 ? 'página' : 'páginas'}`, ok: async () => {
       if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió. Cierra este diálogo y vuelve a elegir las páginas.';
-      sel = new Set();
+      sel = new Set(); borrado = true;
       return enDoc(d => { [...idx].reverse().forEach(i => d.removePage(i)); limpiarCampos(d); }, idx.length === 1 ? 'Página borrada' : `${idx.length} páginas borradas`);
     }, info: `Vas a borrar ${idx.length} de ${n} páginas (${rangoTexto(idx)}). Pulsa «Borrar ${idx.length}» para confirmar; Ctrl+Z lo deshace.`};
   };

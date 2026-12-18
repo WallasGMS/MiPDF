@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme, clipboard
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
+const crypto = require('crypto');
 
 let win;
 let docPath = null;      // ruta del PDF abierto (null = sin ruta: Ctrl+S pedirá "Guardar como")
@@ -232,15 +233,18 @@ const FILTROS_ABRIR = {
     ok: d => Buffer.from(d.subarray(0, 4096)).toString('latin1').includes('<') && !Buffer.from(d.subarray(0, 4)).toString('latin1').startsWith('%PDF') }
 };
 let idArchivo = 0;
-function leerVarios(rutas, def) {
-  const files = [], errors = [];
+const MAX_TOTAL = 1024 * MB;                               // tope de todo lo que devuelve una llamada
+async function leerVarios(rutas, def) {
+  const files = [], errors = []; let total = 0;
   for (const p of rutas) {
     const n = path.basename(p);
     try {
-      const st = fs.statSync(p);
+      const st = await fs.promises.stat(p);
       if (!st.isFile()) { errors.push(`«${n}» no es un archivo`); continue; }
       if (st.size > def.max) { errors.push(`«${n}» pesa más de ${Math.round(def.max / MB)} MB`); continue; }
-      const data = new Uint8Array(fs.readFileSync(p));
+      if (total + st.size > MAX_TOTAL) { errors.push('Son demasiados datos de una vez: elige menos archivos.'); break; }
+      const data = new Uint8Array(await fs.promises.readFile(p));
+      total += data.length;
       if (!data.length || !def.ok(Buffer.from(data.buffer, data.byteOffset, data.length))) { errors.push(`«${n}» no es ${def.que}`); continue; }
       files.push({ id: 'f' + (++idArchivo), name: n, data });
     } catch { errors.push(`«${n}» no se pudo leer`); }
@@ -248,7 +252,7 @@ function leerVarios(rutas, def) {
   return { files, errors };
 }
 ipcMain.handle('open-files', async (_e, o) => {
-  const def = o && FILTROS_ABRIR[o.filtro];
+  const def = o && typeof o.filtro === 'string' && Object.hasOwn(FILTROS_ABRIR, o.filtro) ? FILTROS_ABRIR[o.filtro] : null;
   if (!def) return { files: [], errors: ['Tipo de archivo no permitido.'] };
   const prueba = process.env.MIPDF_TEST_OPEN_FILES && !app.isPackaged ? process.env.MIPDF_TEST_OPEN_FILES : null;   // solo en desarrollo (pruebas): evita el diálogo
   if (prueba) return leerVarios(prueba.split(';').filter(Boolean), def);
@@ -279,8 +283,8 @@ const MAX_GEN = 1.5 * 1024 * 1024 * 1024;
 const SUFIJOS = new Set(['dividido', 'parte', 'extracto', 'pagina', 'pares', 'impares', 'comprimido', 'reparado', 'pdfa', 'convertido', 'imagen', 'texto', 'resumen']);
 const EXT_GEN = new Set(['pdf', 'jpg', 'png', 'docx', 'xlsx', 'pptx', 'md', 'txt']);
 const baseDoc = () => {                                    // nombre del documento abierto, sin extensión, sin caracteres prohibidos en Windows y con 80 como máximo
-  let b = String(docName || '').replace(/\.pdf$/i, '').replace(/[<>:"\/\\|?*\u0000-\u001f]/g, '').replace(/^\.+/, '').replace(/[. ]+$/, '').trim().slice(0, 80).replace(/[. ]+$/, '');
-  if (!b || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(b)) b = 'documento';
+  let b = String(docName || '').replace(/\.pdf$/i, '').replace(/[<>:"\/\\|?*\u0000-\u001f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/^\.+/, '').replace(/[. ]+$/, '').trim().slice(0, 80).replace(/[. ]+$/, '');
+  if (!b || /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)(\.|$)/i.test(b)) b = 'documento';   // Windows reserva el nombre aunque lleve «.algo» detrás
   return b;
 };
 const bytesOk = (ext, d) => {                              // los primeros bytes han de coincidir con el tipo
@@ -298,9 +302,18 @@ function nombreSuf(f, conDatos) {
   return `${baseDoc()}-${f.sufijo}${f.pagina ? '-p' + f.pagina : ''}${f.n ? '-' + f.n : ''}.${f.ext}`;
 }
 const FILTROS_GEN = { pdf: 'Documento PDF', jpg: 'Imagen JPEG', png: 'Imagen PNG', docx: 'Documento Word', xlsx: 'Hoja de Excel', pptx: 'Presentación', md: 'Markdown', txt: 'Texto' };
-function escribirSeguro(dest, data) {                      // temporal + renombrar: un fallo no deja un archivo a medias
-  const tmp = dest + '.mipdf-tmp';
-  try { fs.writeFileSync(tmp, Buffer.from(data)); fs.renameSync(tmp, dest); } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
+const tmpDe = dir => path.join(dir, '.' + crypto.randomUUID() + '.mipdf-tmp');
+function escribirSeguro(dest, data) {                      // temporal único + renombrar: un fallo no deja un archivo a medias
+  const tmp = tmpDe(path.dirname(dest));
+  try { fs.writeFileSync(tmp, Buffer.from(data), { flag: 'wx' }); fs.renameSync(tmp, dest); } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
+}
+function escribirNuevo(dir, nombre, data) {                // nunca pisa: si el nombre apareció mientras tanto, se recalcula
+  const tmp = tmpDe(dir);
+  try {
+    fs.writeFileSync(tmp, Buffer.from(data), { flag: 'wx' });
+    for (let k = 0; k < 50; k++) { const l = libre(dir, nombre), dest = path.join(dir, l); if (fs.existsSync(dest)) continue; fs.renameSync(tmp, dest); return l; }
+    throw new Error('sin nombre libre');
+  } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
 }
 function nombreGen(f) {
   if (f && f.sufijo !== undefined) return nombreSuf(f, true);
@@ -354,7 +367,7 @@ ipcMain.handle('save-gen-lote', (_e, items) => {
       const ext = path.extname(lista[0][0]), cand = s.uno.replace(/\.[^.\\/]*$/, '') + ext, d = path.dirname(cand);
       const destino = cand !== s.uno && fs.existsSync(cand) ? path.join(d, libre(d, path.basename(cand))) : cand;   // si se cambió la extensión, no se pisa un archivo que ya estaba
       escribirSeguro(destino, lista[0][1]); nombres.push(path.basename(destino));
-    } else for (const [n, d] of lista) { const l = libre(s.dir, n); escribirSeguro(path.join(s.dir, l), d); nombres.push(l); }
+    } else for (const [n, d] of lista) nombres.push(escribirNuevo(s.dir, n, d));
     s.restan -= items.length;
     return { n: nombres.length, nombres, name: nombres[0] };
   } catch (e) { return { error: 'No se pudo guardar: ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'no tienes permiso para escribir ahí.' : e.code === 'ENOSPC' ? 'no hay espacio en el disco.' : 'revisa la carpeta elegida.') }; }
