@@ -150,6 +150,18 @@ Notas para cada tanda:
 - `bdel`/Supr siguen borrando al instante (con Ctrl+Z), como antes; la confirmación es solo del diálogo nuevo.
 - El icono de «Girar 180°» es el mismo que el de la derecha.
 
+**Revisión T0/T1 (12 defectos corregidos)**
+Cola de ediciones (`editar` serializa; Ctrl+R ignora la repetición), «pares/impares» vacío da error claro, foco inicial en el radio marcado de Dividir, `open-files` con `Object.hasOwn`, lectura asíncrona y tope total de 1 GB, Borrar comprueba solo lectura antes de abrir y restaura la selección al cancelar, nombre base sin nombres reservados ni caracteres bidi, temporales con `wx` + sufijo aleatorio y `libre()` recalculado antes de renombrar, «Cada N» exige entero, `subdoc` recibe `srcBytes`, icono propio de girar 180° y botón «Girar».
+
+**Hecho (T2)**
+- `unir.js` (carga perezosa): **Unir PDF…** (botón de la barra y Ctrl+K, también sin documento abierto: crea uno nuevo sin ruta). Lista con miniatura, nombre, páginas, campo «Páginas» con rangos, arrastrar, Subir/Bajar, Alt+↑/↓, Quitar; el documento abierto es el primer elemento y se puede mover. Opciones: marcador por archivo y hoja en blanco entre archivos impares. Cifrados: contraseña por archivo; dañados o sin contraseña quedan en rojo con el motivo y no bloquean. Campos duplicados se renombran (`nombre_2`) sin campos huérfanos. Deshacer restaura todo.
+- **Insertar PDF…** (menú de miniatura y Ctrl+K): archivo, rango, antes/después de la página X.
+- **Vista de cuadrícula** (botón en Páginas y Ctrl+K «Organizar páginas»): 3–8 columnas, flechas, Espacio, Mayús+flechas mueve, Supr, menú contextual, arrastre múltiple, Esc vuelve.
+- Pruebas: 10 archivos / 500 páginas unidos en ~0,45 s; orden y rangos respetados; marcadores correctos.
+
+**Límites conocidos (T2)**
+Solo marcadores de primer nivel (uno por archivo); los marcadores y destinos con nombre internos de cada archivo no se conservan; el resultado conserva solo el cifrado del documento abierto; el resultado no hereda permisos de los archivos añadidos.
+
 #### T2 · Unir de verdad e insertar
 - **Unir PDF…** (`bmerge` abre un diálogo; también «libre» sin documento abierto, y entonces crea uno nuevo sin ruta):
   - Lista de archivos con miniatura de la 1.ª página, nombre, nº de páginas y campo «Páginas» (vacío = todas, admite rangos).
