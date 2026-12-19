@@ -26,21 +26,27 @@
       <button role="tab" id="tab-pg" type="button" aria-selected="true" aria-controls="thumbs">Páginas</button>
       <button role="tab" id="tab-mk" type="button" aria-selected="false" aria-controls="outline" tabindex="-1">Marcadores</button>
     </div>
-    <header id="pghead"><span id="selinfo">Páginas</span><button id="ball">Todas</button></header>
+    <header id="pghead"><span id="selinfo">Páginas</span><button id="bgrid" class="btn ic" title="Vista de cuadrícula: ordena las páginas en grande" aria-label="Vista de cuadrícula"><i data-i="grid"></i></button><button id="ball">Todas</button></header>
     <div id="thumbs" role="tabpanel" aria-labelledby="tab-pg"></div>
     <div id="outline" role="tabpanel" aria-labelledby="tab-mk" hidden></div>
   </aside>
   <section id="stage">
+    <div id="grid" hidden role="region" aria-label="Vista de cuadrícula de las páginas">
+      <header><b>Organizar páginas</b><small id="gridinfo" role="status" aria-live="polite"></small>
+        <small class="gkeys">Flechas: moverte · Espacio: elegir · Mayús+flechas: mover · Supr: borrar · Intro: ir a la página · Esc: volver</small>
+        <button type="button" class="btn" id="gridx">Volver</button></header>
+      <div id="gridbox" role="listbox" aria-multiselectable="true" aria-label="Páginas del documento"></div>
+    </div>
     <div id="tools" class="float">
       <button class="btn" id="bopen" title="Abrir otro PDF (Ctrl+O)" aria-label="Abrir otro PDF"><i data-i="open"></i><span class="t">Abrir</span></button>
       <button class="btn" id="bfind" title="Buscar en el documento (Ctrl+F)" aria-label="Buscar en el documento"><i data-i="search"></i><span class="t">Buscar</span></button>
       <button class="btn" id="bprint" title="Imprimir (Ctrl+P)" aria-label="Imprimir"><i data-i="printer"></i><span class="t">Imprimir</span></button>
       <span class="sep"></span>
-      <button class="btn" id="brot" title="Girar a la derecha las páginas elegidas (Ctrl+R)" aria-label="Girar páginas"><i data-i="rotate"></i><span class="t">Rotar</span></button>
+      <button class="btn" id="brot" title="Girar a la derecha las páginas elegidas (Ctrl+R)" aria-label="Girar páginas"><i data-i="rotate"></i><span class="t">Girar</span></button>
       <button class="btn danger" id="bdel" title="Borrar las páginas elegidas (Supr)" aria-label="Borrar páginas"><i data-i="trash"></i><span class="t">Borrar</span></button>
       <button class="btn" id="bext" title="Guardar unas páginas como un PDF nuevo" aria-label="Extraer páginas"><i data-i="extract"></i><span class="t">Extraer</span></button>
       <button class="btn" id="bsplit" title="Dividir el PDF en varios" aria-label="Dividir el PDF"><i data-i="scissors"></i><span class="t">Dividir</span></button>
-      <button class="btn" id="bmerge" title="Añadir las páginas de otro PDF al final" aria-label="Unir otro PDF"><i data-i="plus"></i><span class="t">Unir</span></button>
+      <button class="btn" id="bmerge" title="Unir varios PDF en uno" aria-label="Unir PDF"><i data-i="plus"></i><span class="t">Unir</span></button>
       <span class="sep"></span>
       <button class="btn" id="bundo" title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><i data-i="undo"></i></button>
       <span id="formbar" role="group" aria-label="Formulario del PDF" hidden>

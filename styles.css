@@ -428,7 +428,8 @@ body[data-tool=formulario] .fb{pointer-events:auto}
 #dtarea{width:380px}.tarea h2{font-size:16px}.tarea progress{width:calc(100% - 44px);margin:0 22px}.tarea small{margin:0 22px;min-height:18px}.tarea footer{justify-content:flex-end;margin-top:6px}
 .ocrr{display:flex;flex-direction:column;gap:10px}
 .ocrr .acts{display:flex;gap:8px;flex-wrap:wrap}
-.ocrr .btn{border-color:var(--line)}
+.ocrr .btn,.tf .acts .btn{border-color:var(--line)}
+.tf .acts{display:flex;gap:8px;flex-wrap:wrap}
 fieldset:disabled .rad,fieldset:disabled .fld{opacity:.55}
 @media (prefers-reduced-motion:reduce){.ocrp progress::-webkit-progress-value{transition:none}}
 /* contraseña */
@@ -502,3 +503,37 @@ body.fs #viewer{padding-left:0!important}
 .zbox{position:absolute;border:1.5px dashed #FFD23F;outline:1.5px solid #0008;pointer-events:none;background:#FFD23F22}
 #xi-gal{display:flex;flex-direction:column;gap:10px}#xi-gal[hidden]{display:none}
 #xi-gal .acts{display:flex;gap:8px;flex-wrap:wrap}
+
+/* T2: unir PDF y vista de cuadrícula */
+.ulist{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.ulist li{display:grid;grid-template-columns:44px minmax(0,1fr) 120px auto;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--line);position:relative}
+.ulist li:last-child{border-bottom:0}
+.ulist li.mal{background:#C2362B14}
+.ulist li.drag{opacity:.45}
+.ulist li.ins-b{box-shadow:inset 0 3px 0 var(--mark)}
+.ulist li.ins-a{box-shadow:inset 0 -3px 0 var(--mark)}
+.ulist canvas{width:44px;height:58px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:2px}
+.ulist .unm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ulist .unm small{color:var(--muted);font-size:12.5px}
+.ulist li.mal .unm small{color:var(--danger);font-weight:600}
+.ulist input[type=text]{width:100%;min-width:0}
+.ulist input[aria-invalid=true]{border-color:var(--danger)}
+.ulist .ubtn{display:flex}
+.ulist .btn.ic{width:30px;height:30px}.ulist .btn svg.i{width:15px;height:15px}
+#grid{position:absolute;inset:0;z-index:4;background:var(--desk);overflow:auto;padding:76px 20px 28px}
+#grid[hidden]{display:none}
+#grid>header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:14px}
+#grid>header b{font-size:16px}
+#grid>header small{color:var(--muted)}
+#grid>header .btn{margin-left:auto}
+#gridbox{display:grid;gap:26px 18px;justify-items:center;padding:6px 0}
+.gcell{position:relative;padding:6px 6px 14px;border-radius:8px;cursor:pointer}
+.gcell:focus{outline:0}.gcell:focus-visible{box-shadow:0 0 0 2px var(--ink)}
+.gcell canvas{display:block;background:#fff;box-shadow:var(--shadow);border-radius:2px;outline:3px solid transparent;outline-offset:1px}
+.gcell[aria-selected=true] canvas{outline-color:var(--mark)}
+.gcell i{position:absolute;left:50%;bottom:-4px;transform:translateX(-50%);font:600 11px var(--ui);font-style:normal;padding:1px 8px;border-radius:9px;background:var(--panel);border:1px solid var(--line)}
+.gcell[aria-selected=true] i{background:var(--mark);border-color:var(--mark);color:#18202C}
+.gcell.drag{opacity:.4}
+.gcell.ins-b::before,.gcell.ins-a::after{content:'';position:absolute;top:0;bottom:0;width:4px;border-radius:2px;background:var(--mark);box-shadow:0 0 0 1.5px var(--ink)}
+.gcell.ins-b::before{left:-9px}.gcell.ins-a::after{right:-9px}
+body.gridv #rail,body.gridv #opts{display:none}

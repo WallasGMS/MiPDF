@@ -32,6 +32,7 @@
       "contenido.js",
       "extraer-ui.js",
       "organizar.js",
+      "unir.js",
       "lib/**",
       "icon.png",
       "!**/*.map",

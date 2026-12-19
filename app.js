@@ -28,6 +28,8 @@ const ICONS = {
   gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   open:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   rotate:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  rotate180:'<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>',
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   rotatel:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   reverse:'<path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/>',
   trash:'<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/>',
@@ -271,6 +273,7 @@ function restaurar(a) {
 }
 
 const abrirPdfjs = b => pdfjsLib.getDocument({data: b.slice(), password: claveLect, isEvalSupported: false}).promise;
+let hookCargar = null, hookSel = null;                  // la vista de cuadrícula (unir.js) se redibuja y repinta la selección con ellos
 let anclaPend = null;                                  // 'inicio' hasta que termine de dibujarse un documento recién abierto
 async function cargar(b, o = {}) {
   // Un documento nuevo fija su estado AQUÍ, antes del primer await: así ninguna recarga (zoom, edición)
@@ -312,6 +315,7 @@ async function cargar(b, o = {}) {
   if (!$('find').hidden) buscar(false);
   if (jsBytes !== b) { jsBytes = b; sucio = false; scripts = []; jsListo = false; if ($('jsp').classList.contains('open')) cargarJS(); if (formN) revisarForm(); }
   corregirTamanos(doc, my); pintarMarcadores(doc); ocrDetectar(doc, my);     // en segundo plano
+  hookCargar && hookCargar();
 }
 async function corregirTamanos(doc, my) {             // lee el tamaño real de cada página sin bloquear la interfaz; el navegador mantiene lo que se está leyendo
   const pgs = $('viewer').children, ths = $('thumbs').children;
@@ -340,6 +344,7 @@ function reescalar(ancla) {
 }
 
 function pintarSel() {
+  hookSel && hookSel();
   document.querySelectorAll('.thumb').forEach(t => t.classList.toggle('sel', sel.has(+t.dataset.i)));
   const n = sel.size, total = pdf ? pdf.numPages : 0;
   $('selinfo').textContent = n ? `${n} de ${total} elegidas` : `${total} páginas`;
@@ -435,9 +440,10 @@ function menuPagina(i, x, y) {
   const items = [
     ['rotate', n > 1 ? `Girar ${n} páginas a la derecha` : 'Girar a la derecha', rotar],
     ['rotatel', n > 1 ? `Girar ${n} páginas a la izquierda` : 'Girar a la izquierda', girarIzq],
-    ['rotate', 'Girar 180°', girar180],
+    ['rotate180', 'Girar 180°', girar180],
     ['copy', n > 1 ? `Duplicar ${n} páginas` : 'Duplicar', duplicar],
     ['blank', 'Insertar página en blanco después', () => blanco(i)],
+    ['plus', 'Insertar PDF aquí…', () => insertarAqui(i)],
     ['extract', n > 1 ? `Extraer ${n} páginas…` : 'Extraer…', extraer],
     null,
     ['trash', n > 1 ? `Borrar ${n} páginas` : 'Borrar', borrar, true]
@@ -477,7 +483,10 @@ addEventListener('resize', () => { cerrarMenu(false); if (!$('opts').hidden) pin
 // ---------- acciones sobre el PDF ----------
 // fn(doc) puede devolver unos bytes ya listos (Uint8Array) en lugar de dejar que se guarde doc.
 // Si falla, editar.err dice por qué (los diálogos lo muestran: un toast quedaría tapado por el diálogo).
-async function editar(fn, ok, o = {}) {
+// Las ediciones se ejecutan de una en una: cada una parte de los bytes más recientes (mantener Ctrl+R o pulsar dos veces un botón no pisa nada).
+let colaEd = Promise.resolve();
+function editar(fn, ok, o = {}) { const p = colaEd.then(() => editarAhora(fn, ok, o)); colaEd = p.catch(() => {}); return p; }
+async function editarAhora(fn, ok, o) {
   editar.err = '';
   if (soloLectura) { editar.err = soloLectura; toast(soloLectura); return false; }   // cifrado y sin descifrar: pdf-lib lo guardaría dañado
   if (red.length && !o.redaccion && !o.sinPend) {       // las zonas de "Ocultar" van por página: otro cambio las descolocaría
@@ -638,10 +647,11 @@ function repararEnlaces(d) {
     }
   }
 }
-async function subdoc(doc, idx, titulo) {            // titulo (opcional) = /Title del PDF nuevo (dividir por marcadores)
+async function subdoc(doc, idx, titulo, srcBytes = bytes) {
+  if (!idx.length) throw aviso('No hay páginas que guardar.');            // titulo (opcional) = /Title del PDF nuevo (dividir por marcadores)
   let d;
   if (doc.catalog.has(N('AcroForm'))) {               // con formulario: se parte del documento entero (conserva el /AcroForm) y se quita lo demás
-    d = await leerPdf(bytes); const quedan = new Set(idx);
+    d = await leerPdf(srcBytes); const quedan = new Set(idx);
     for (let i = d.getPageCount() - 1; i >= 0; i--) if (!quedan.has(i)) d.removePage(i);
     limpiarCampos(d);
     for (const k of ['Outlines', 'Dests', 'OpenAction']) d.catalog.delete(N(k));   // apuntan a páginas que ya no están
@@ -668,16 +678,11 @@ const orgCargar = () => orgP ||= cargarScript('organizar.js').catch(e => { orgP 
 const orgHerr = nombre => hacer(async () => { if (!pdf) return; await orgCargar(); if (!await aplicarTodo()) return; globalThis[nombre](); });   // lo pendiente se escribe ANTES de fijar el documento
 const extraer = orgHerr('extraerDialogo'), dividir = orgHerr('dividirDialogo'), borrarRango = orgHerr('borrarDialogo');
 $('brot').onclick = rotar; $('bdel').onclick = borrar; $('bext').onclick = extraer; $('bsplit').onclick = dividir;
-$('bmerge').onclick = hacer(async () => {
-  if (soloLectura) return toast(soloLectura);
-  const f = await api.open({soloPdf: true}); if (!f) return;
-  if (f.error) return toast(f.error);
-  let datos = f.data;
-  if (esCifrado(datos)) { const r = await descifrar(f); if (!r) return; if (r.ro) return toast('«' + f.name + '» tiene contraseña y no se puede unir sin descifrarlo. Quítale la protección y vuelve a probar.'); datos = r.data; }
-  const otro = await leerPdf(datos);
-  sinPaginaEnWidgets(otro);
-  editar(async d => { const cs = await d.copyPages(otro, otro.getPageIndices()); cs.forEach(p => d.addPage(p)); unirCampos(d, cs); }, `Se añadieron ${otro.getPageCount()} páginas de ${f.name}`);
-});
+let unP = null;
+const unirCargar = () => unP ||= cargarScript('unir.js').catch(e => { unP = null; throw e; });
+const unirHerr = nombre => hacer(async (...a) => { if (pdf && !await aplicarTodo()) return; await orgCargar(); await unirCargar(); globalThis[nombre](...a); });   // organizar.js trae orgFijar
+const unir = unirHerr('unirDialogo'), insertarAqui = unirHerr('insertarDialogo'), cuadricula = unirHerr('cuadriculaAbrir');
+$('bmerge').onclick = unir; $('bgrid').onclick = cuadricula;
 $('bundo').onclick = deshacer;
 
 // ---------- guardar ----------
@@ -1440,8 +1445,11 @@ function rangosGrupos(texto, n) {
   const fuera = v => ({error: v < 1 ? 'La página 0 no existe: empiezan en la 1.' : `La página ${v} no existe: el documento tiene ${n}.`});
   const grupos = [], seq = (a, b) => Array.from({length: b - a + 1}, (_, k) => a - 1 + k);
   for (const parte of t.split(/[,;]/).map(x => x.trim()).filter(Boolean)) {
-    if (parte === 'pares' || parte === 'par') { grupos.push(seq(1, n).filter(i => i % 2 === 1)); continue; }
-    if (parte === 'impares' || parte === 'impar') { grupos.push(seq(1, n).filter(i => i % 2 === 0)); continue; }
+    if (/^(pares|par|impares|impar)$/.test(parte)) {
+      const par = parte[0] === 'p', l = seq(1, n).filter(i => par ? i % 2 === 1 : i % 2 === 0);
+      if (!l.length) return {error: `No hay páginas ${par ? 'pares' : 'impares'}: el documento tiene ${n} ${n === 1 ? 'página' : 'páginas'}.`};
+      grupos.push(l); continue;
+    }
     const m = /^(\d+|ultima)?\s*(-)?\s*(\d+|ultima)?$/.exec(parte);
     if (!m || (!m[1] && !m[3]) || (!m[2] && m[3])) return {error: `No entiendo «${parte}». Usa números, rangos como 3-5, «pares», «impares» o «última».`};
     let a = m[1] ? pag(m[1]) : 1, b = m[2] ? (m[3] ? pag(m[3]) : n) : a;
@@ -1465,7 +1473,7 @@ rangos.fallos = (() => {                               // autoprueba (15 casos):
     ['1-3, 7, 10-', 12, '[0,1,2,6,9,10,11]'], ['-4', 12, '[0,1,2,3]'], ['pares', 6, '[1,3,5]'], ['impares', 6, '[0,2,4]'], ['última', 12, '[11]'],
     ['ULTIMA', 12, '[11]'], ['Pares', 5, '[1,3]'], ['3, 1, 3, 2', 5, '[0,1,2]'], ['2-4,4-6', 8, '[1,2,3,4,5]'], ['5', 5, '[4]'], ['3-última', 5, '[2,3,4]'],
     ['  1 - 2 ;  4 ', 5, '[0,1,3]'], ['14', 12, '{"error":"La página 14 no existe: el documento tiene 12."}'], ['0', 12, '{"error":"La página 0 no existe: empiezan en la 1."}'],
-    ['5-3', 12, '{"error":"El rango 5-3 está al revés: pon primero la página menor."}'], ['', 12, '{"error":"Escribe las páginas, por ejemplo 1-3, 7, 10-."}']
+    ['5-3', 12, '{"error":"El rango 5-3 está al revés: pon primero la página menor."}'], ['pares', 1, '{"error":"No hay páginas pares: el documento tiene 1 página."}'], ['1, pares', 1, '{"error":"No hay páginas pares: el documento tiene 1 página."}'], ['impares', 1, '[0]'], ['', 12, '{"error":"Escribe las páginas, por ejemplo 1-3, 7, 10-."}']
   ];
   const mal = casos.filter(([t, n, ok]) => j(t, n) !== ok).map(c => c[0]);
   console.assert(!mal.length, 'rangos(): fallan estos casos:', mal);
@@ -3164,12 +3172,15 @@ const CMD = [
   {g: 'Formularios', ic: 'check', t: 'Aplanar formulario', d: 'Convierte los campos en texto fijo.', f: () => aplanarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
   {g: 'Proteger', ic: 'lock', t: 'Proteger con contraseña', d: 'Cifra el PDF (AES-256) con una contraseña y permisos opcionales.', f: () => protegerPdf(), edita: true, kw: 'cifrar clave password seguridad permisos'},
   {g: 'Proteger', ic: 'unlock', t: 'Quitar la protección', d: 'Guarda este PDF sin contraseña ni restricciones.', f: () => quitarProteccion(), edita: true, ok: () => !!cif, no: 'Este PDF no tiene contraseña.', kw: 'descifrar clave password'},
+  {g: 'Organizar', ic: 'plus', t: 'Unir PDF…', d: 'Junta varios PDF en uno: ordénalos, elige páginas y crea marcadores.', f: () => unir(), libre: true, edita: true, kw: 'juntar combinar fusionar merge'},
+  {g: 'Organizar', ic: 'plus', t: 'Insertar PDF…', d: 'Mete las páginas de otro PDF antes o después de una página.', f: () => insertarAqui(curPage), edita: true, kw: 'insertar anadir paginas de otro pdf'},
+  {g: 'Organizar', ic: 'grid', t: 'Organizar páginas (cuadrícula)', d: 'Ver todas las páginas en una cuadrícula grande para ordenarlas.', f: () => cuadricula(), kw: 'miniaturas ordenar mover vista cuadricula'},
   {g: 'Organizar', ic: 'scissors', t: 'Dividir PDF…', d: 'Parte el PDF por rangos, cada N páginas, por marcadores o en pares e impares.', f: () => dividir(), edita: true, kw: 'separar partir cortar dividir rangos'},
   {g: 'Organizar', ic: 'extract', t: 'Extraer páginas…', d: 'Guarda unas páginas (por ejemplo 2, 5-9) como un PDF nuevo.', f: () => extraer(), edita: true, kw: 'sacar copiar rango paginas'},
   {g: 'Organizar', ic: 'trash', t: 'Borrar páginas…', d: 'Quita páginas por rango o las que estén en blanco.', f: () => borrarRango(), edita: true, kw: 'eliminar quitar rango blanco vacias'},
   {g: 'Organizar', ic: 'rotate', t: 'Girar a la derecha', d: 'Gira 90° las páginas elegidas (o la actual).', k: 'Ctrl+R', f: () => rotar(), edita: true, kw: 'rotar'},
   {g: 'Organizar', ic: 'rotatel', t: 'Girar a la izquierda', d: 'Gira 90° a la izquierda las páginas elegidas (o la actual).', k: 'Ctrl+Mayús+R', f: () => girarIzq(), edita: true, kw: 'rotar'},
-  {g: 'Organizar', ic: 'rotate', t: 'Girar 180°', d: 'Da la vuelta a las páginas elegidas (o la actual).', f: () => girar180(), edita: true, kw: 'rotar al reves'},
+  {g: 'Organizar', ic: 'rotate180', t: 'Girar 180°', d: 'Da la vuelta a las páginas elegidas (o la actual).', f: () => girar180(), edita: true, kw: 'rotar al reves'},
   {g: 'Organizar', ic: 'reverse', t: 'Invertir el orden de las páginas', d: 'La última página pasa a ser la primera.', f: () => invertir(), edita: true, kw: 'reves ordenar al revez'},
   {g: 'Modificar el documento', ic: 'crop', t: 'Recortar páginas', d: 'Quita márgenes arrastrando un cuadro sobre la página.', f: () => recortar(), edita: true, kw: 'cortar margenes recorte cropbox'},
   {g: 'Modificar el documento', ic: 'expand', t: 'Ajustar a A4 o Carta', d: 'Cambia el tamaño del papel y reescala el contenido.', f: () => ajustarAPapel(), edita: true, kw: 'tamaño papel escalar letter'},
@@ -3531,7 +3542,7 @@ document.addEventListener('keydown', e => {
   if (c && k === 'd' && pdf) { e.preventDefault(); if (tool === 'formulario' && fSel && !typing) duplicarCampo(); else propiedades(); return; }
   if (typing) return;
   if (c && k === 'o') { e.preventDefault(); abrirArchivo(); }
-  else if (c && k === 'r' && pdf) { e.preventDefault(); e.shiftKey ? girarIzq() : rotar(); }
+  else if (c && k === 'r' && pdf) { e.preventDefault(); if (!e.repeat) e.shiftKey ? girarIzq() : rotar(); }
   else if (c && k === 'z') deshacer();
   else if (c && k === 'a' && pdf) { e.preventDefault(); sel = new Set([...Array(pdf.numPages).keys()]); pintarSel(); }
   else if (c && k === '0') { e.preventDefault(); ajustar('pagina'); }
