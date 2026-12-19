@@ -32,37 +32,85 @@ async function uMiniatura(e) {                         // primera página, peque
 }
 const uSinPdf = n => n.replace(/\.pdf$/i, '');
 
-// Une las entradas válidas, en orden. lista = [{actual?, name, n, doc, idx:[...]}]. Devuelve {data, saltadas:[nombres], paginas}.
+// Marcadores existentes de un documento: árbol {t, p (índice de página de ORIGEN o -1), rest (resto del destino), hijos}. Los destinos con nombre no se resuelven.
+function uLeerMarcadores(d) {
+  const cx = d.context, pgs = d.getPages(), idxDe = new Map(pgs.map((q, k) => [q.ref.tag, k])); let n = 0;
+  const lee = (ref, prof) => {
+    const items = []; let it = ref;
+    while (it && n < 20000 && prof < 30) {
+      const o = cx.lookupMaybe(it, PDFDict); if (!o) break; n++;
+      let t = ''; try { const v = o.lookupMaybe(N('Title'), PDFString, PDFHexString); t = v ? v.decodeText() : ''; } catch {}
+      let dest = o.lookup(N('Dest')); if (!(dest instanceof PDFArray)) { const ac = o.lookupMaybe(N('A'), PDFDict); dest = ac && String(ac.get(N('S'))) === '/GoTo' ? ac.lookup(N('D')) : null; }
+      const r = dest instanceof PDFArray ? dest.get(0) : null, p = r instanceof PDFRef && idxDe.has(r.tag) ? idxDe.get(r.tag) : -1;
+      items.push({t, p, rest: p >= 0 ? dest.asArray().slice(1) : [], hijos: lee(o.get(N('First')), prof + 1)});
+      const sig = o.get(N('Next')); if (!sig || sig === it) break; it = sig;
+    }
+    return items;
+  };
+  const raiz = cx.lookupMaybe(d.catalog.get(N('Outlines')), PDFDict);
+  return raiz ? lee(raiz.get(N('First')), 0) : [];
+}
+// Escribe el árbol {t, pag (ref o null), rest, hijos} como /Outlines; devuelve la raíz.
+function uEscribirMarcadores(out, arbol) {
+  const cx = out.context, raiz = cx.nextRef();
+  const escribe = (items, padre) => {
+    const refs = items.map(() => cx.nextRef()); let total = 0;
+    items.forEach((x, k) => {
+      const it = cx.obj({Title: PDFHexString.fromText((x.t || ' ').slice(0, 250)), Parent: padre});
+      if (x.pag) it.set(N('Dest'), cx.obj([x.pag, ...(x.rest && x.rest.length ? x.rest : [N('Fit')])]));
+      if (k) it.set(N('Prev'), refs[k - 1]); if (k < items.length - 1) it.set(N('Next'), refs[k + 1]);
+      total++;
+      if (x.hijos && x.hijos.length) { const h = escribe(x.hijos, refs[k]); it.set(N('First'), h.refs[0]); it.set(N('Last'), h.refs[h.refs.length - 1]); it.set(N('Count'), PDFNumber.of(h.total)); total += h.total; }
+      cx.assign(refs[k], it);
+    });
+    return {refs, total};
+  };
+  const r = escribe(arbol, raiz);
+  cx.assign(raiz, cx.obj({Type: 'Outlines', First: r.refs[0], Last: r.refs[r.refs.length - 1], Count: r.total}));
+  return raiz;
+}
+
+// Une las entradas válidas, en orden. lista = [{actual?, name, n, doc, idx:[...]}]. Si el documento abierto está en la lista se construye SOBRE él
+// (así conserva adjuntos, capas, etiquetas, JavaScript, metadatos...) y los demás archivos se copian dentro. Devuelve {data, saltadas:[nombres], paginas}.
 async function uConstruir(lista, o, doc0, bytes0) {
-  const out = await crearPdf(), tits = [], saltadas = []; let prevImpar = false, prevTam = null;
+  const hayActual = lista.some(e => e.actual);
+  const out = hayActual ? await leerPdf(bytes0) : await crearPdf(), tits = [], saltadas = []; let prevImpar = false, prevTam = null;
+  const propias = hayActual ? out.getPages() : [], propiasMarc = hayActual ? uLeerMarcadores(out) : [];
+  if (hayActual) { for (let k = propias.length - 1; k >= 0; k--) out.removePage(k); }
   const r = await tarea({titulo: 'Uniendo los PDF', total: lista.length, unidad: 'Archivo', paso: async k => {
     if (doc0 && (pdf !== doc0 || bytes !== bytes0)) throw aviso('El documento cambió mientras se unían los archivos. No se hizo nada.');
     const e = lista[k];
-    let cs;
+    let cs, mar = [];
     try {
-      const src = e.actual ? await leerPdf(bytes0) : e.doc; sinPaginaEnWidgets(src);
-      cs = await out.copyPages(src, e.idx);
-      if (k === 0) for (const [g, s] of [['setTitle', 'getTitle'], ['setAuthor', 'getAuthor'], ['setSubject', 'getSubject']]) { const v = src[s](); if (v) out[g](v); }
+      if (e.actual) cs = e.idx.map(i => propias[i]);
+      else {
+        const src = e.doc; sinPaginaEnWidgets(src);
+        mar = o.marcadores ? uLeerMarcadores(src) : [];
+        cs = await out.copyPages(src, e.idx);
+        if (k === 0 && !hayActual) for (const [g, s] of [['setTitle', 'getTitle'], ['setAuthor', 'getAuthor'], ['setSubject', 'getSubject']]) { const v = src[s](); if (v) out[g](v); }
+      }
     } catch { saltadas.push(e.name); return; }
     if (o.blanco && tits.length && prevImpar && prevTam) out.addPage(prevTam);              // el archivo anterior acababa en página impar: una hoja en blanco para que el siguiente empiece en cara
-    tits.push({titulo: uSinPdf(e.name), pagina: out.getPageCount()});
-    cs.forEach(p => out.addPage(p)); unirCampos(out, cs);
+    tits.push({e, titulo: uSinPdf(e.name), pagina: out.getPageCount(), marc: e.actual ? propiasMarc : mar});
+    cs.forEach(p => out.addPage(p)); if (!e.actual) unirCampos(out, cs);
     prevImpar = cs.length % 2 === 1; const u = cs[cs.length - 1].getSize(); prevTam = [u.width, u.height];
   }});
   if (r.cancelado) throw aviso('Unión cancelada. No se cambió nada.');
   if (r.error) throw r.error;
   if (!out.getPageCount()) throw aviso('Ningún archivo se pudo unir. Comprueba que no estén dañados.');
-  repararEnlaces(out);
-  if (o.marcadores && tits.length) {                  // un marcador de primer nivel por archivo (los marcadores internos de cada archivo no se conservan)
-    const cx = out.context, ps = out.getPages(), raiz = cx.nextRef(), refs = tits.map(() => cx.nextRef());
-    tits.forEach((t, k) => {
-      const it = cx.obj({Title: PDFHexString.fromText(t.titulo.slice(0, 200)), Parent: raiz, Dest: [ps[t.pagina].ref, 'Fit']});
-      if (k) it.set(N('Prev'), refs[k - 1]); if (k < tits.length - 1) it.set(N('Next'), refs[k + 1]);
-      cx.assign(refs[k], it);
-    });
-    cx.assign(raiz, cx.obj({Type: 'Outlines', First: refs[0], Last: refs[refs.length - 1], Count: refs.length}));
-    out.catalog.set(N('Outlines'), raiz);
+  const parcial = hayActual && lista.find(e => e.actual).idx.length < propias.length;
+  if (hayActual) {
+    out.catalog.delete(N('Outlines'));                                                   // se reescribe
+    if (parcial) { out.catalog.delete(N('OpenAction')); out.catalog.delete(N('Dests'));      // pueden apuntar a páginas que ya no están
+      const nm = out.catalog.lookupMaybe(N('Names'), PDFDict); nm && nm.delete(N('Dests')); }
+    limpiarCampos(out);
   }
+  repararEnlaces(out);
+  const ps = out.getPages(), nodo = (m, e, ini) => m.map(x => ({t: x.t, pag: x.p >= 0 && e.idx.includes(x.p) ? ps[ini + e.idx.indexOf(x.p)].ref : null, rest: x.rest, hijos: nodo(x.hijos, e, ini)}));
+  let arbol = [];
+  if (o.marcadores) arbol = tits.map(t => ({t: t.titulo, pag: ps[t.pagina].ref, hijos: nodo(t.marc, t.e, t.pagina)}));            // un marcador por archivo con los suyos dentro
+  else if (hayActual) { const t = tits.find(x => x.e.actual); if (t) arbol = nodo(propiasMarc, t.e, t.pagina); }              // sin la opción: se conserva el índice del documento abierto
+  if (arbol.length) out.catalog.set(N('Outlines'), uEscribirMarcadores(out, arbol));
   limpiarHuerfanos(out);
   return {data: await out.save({updateFieldAppearances: false}), saltadas, paginas: out.getPageCount()};
 }
@@ -177,13 +225,15 @@ function insertarDialogo(i) {
     if (!Number.isInteger(p) || p < 1 || p > n) return `Escribe una página entre 1 y ${n}.`;
     const pos = document.querySelector('input[name=in]:checked').value === 'antes' ? p - 1 : p;
     if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió. Cierra este diálogo y vuelve a empezar.';
-    sel = new Set(idx.map((_, k) => pos + k));
-    return enDoc(async d => {
+    const m = await enDoc(async d => {
       sinPaginaEnWidgets(e.doc);
       const cs = await d.copyPages(e.doc, idx); cs.forEach((c, k) => d.insertPage(pos + k, c)); unirCampos(d, cs);
       repararEnlaces(d); limpiarHuerfanos(d);
     }, `Se insertaron ${idx.length} ${idx.length === 1 ? 'página' : 'páginas'} de ${e.name}`);
+    if (m) return m;
+    sel = new Set(idx.map((_, k) => pos + k)); pintarSel();
   }});
+  $('in-f').focus();
 }
 
 // ---------- Vista de cuadrícula ----------
@@ -199,6 +249,7 @@ function gEnfocar(i) {
   const cs = gCeldas(); if (!cs.length) return;
   gFoco = Math.max(0, Math.min(cs.length - 1, i));
   cs.forEach((c, k) => c.tabIndex = k === gFoco ? 0 : -1);
+  curPage = gFoco;                                    // Girar, Insertar... usan la página actual cuando no hay selección
   cs[gFoco].focus(); cs[gFoco].scrollIntoView({block: 'nearest'});
 }
 async function gPintar(enfocar) {
@@ -217,6 +268,7 @@ async function gPintar(enfocar) {
     frag.appendChild(c);
   }
   box.replaceChildren(frag); gSel();
+  for (const c of [...box.querySelectorAll('canvas')].slice(0, gCols() * 3)) dibujarPagina(c);       // las primeras filas se dibujan ya, sin esperar al observador
   if (enfocar) gEnfocar(gFoco);
 }
 function gDestino(e) {
@@ -233,7 +285,7 @@ async function gMover(delta) {
   if (sel.size) { gFoco = Math.min(...sel); await new Promise(r => setTimeout(r, 60)); gEnfocar(gFoco); }
 }
 function gCerrar() {
-  $('grid').hidden = true; document.body.classList.remove('gridv'); hookCargar = hookSel = null; gTok++;
+  $('grid').hidden = true; document.body.classList.remove('gridv'); hookCargar = hookSel = null; gTok++; pintarSel();
   if (gio) { gio.ver.disconnect(); gio.lib.disconnect(); gio = null; }
   if (gRO) { gRO.disconnect(); gRO = null; }
   $('gridbox').replaceChildren(); $('bgrid').focus();
@@ -242,7 +294,7 @@ function cuadriculaAbrir() {
   if (!pdf) return;
   const g = $('grid'), box = $('gridbox');
   if (!g.hidden) return;
-  g.hidden = false; document.body.classList.add('gridv'); gFoco = Math.min(curPage, pdf.numPages - 1);
+  g.hidden = false; document.body.classList.add('gridv'); pintarSel(); gFoco = Math.min(curPage, pdf.numPages - 1);
   hookCargar = () => gPintar(g.contains(document.activeElement) || document.activeElement === document.body); hookSel = gSel;
   gRO = new ResizeObserver(() => { box.style.gridTemplateColumns = `repeat(${gCols()}, minmax(0, 1fr))`; }); gRO.observe(g);
   gPintar(true);
@@ -253,6 +305,7 @@ function cuadriculaAbrir() {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); gCerrar(); return; }
     const c = e.target.closest?.('.gcell'); if (!c) return;
     const i = +c.dataset.i, n = pdf.numPages, cols = gCols();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r' && !e.repeat && !sel.size) { sel = new Set([i]); pintarSel(); }   // Ctrl+R / Ctrl+Mayús+R siguen su camino y giran la celda con el foco
     const flecha = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols}[e.key];
     if (flecha !== undefined) {
       e.preventDefault(); e.stopPropagation();

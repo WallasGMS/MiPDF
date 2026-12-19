@@ -159,8 +159,11 @@ Cola de ediciones (`editar` serializa; Ctrl+R ignora la repetición), «pares/im
 - **Vista de cuadrícula** (botón en Páginas y Ctrl+K «Organizar páginas»): 3–8 columnas, flechas, Espacio, Mayús+flechas mueve, Supr, menú contextual, arrastre múltiple, Esc vuelve.
 - Pruebas: 10 archivos / 500 páginas unidos en ~0,45 s; orden y rangos respetados; marcadores correctos.
 
+**Segunda revisión (T1/T2)**
+`editar()` aplica lo pendiente (valores, trazos, caja) ANTES de entrar en la cola, así `aplicar*` ya no se bloquea a sí mismo; ningún `editar` anida otro dentro de su función. Unir con el documento abierto se construye SOBRE él (conserva adjuntos, capas, etiquetas, JavaScript, metadatos) y sus marcadores quedan dentro del marcador de su archivo; los de los demás archivos también (destinos con nombre no). Cuadrícula: Ctrl+R, Ctrl+Mayús+R y Supr actúan sobre la celda con el foco, primeras miniaturas al instante y ayuda propia. Insertar: foco en «Elegir archivo…» y selección solo si sale bien.
+
 **Límites conocidos (T2)**
-Solo marcadores de primer nivel (uno por archivo); los marcadores y destinos con nombre internos de cada archivo no se conservan; el resultado conserva solo el cifrado del documento abierto; el resultado no hereda permisos de los archivos añadidos.
+Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas del documento abierto; los marcadores solo mantienen destinos a página (se pierde color/estilo); el resultado conserva solo el cifrado del documento abierto; el resultado no hereda permisos de los archivos añadidos.
 
 #### T2 · Unir de verdad e insertar
 - **Unir PDF…** (`bmerge` abre un diálogo; también «libre» sin documento abierto, y entonces crea uno nuevo sin ruta):

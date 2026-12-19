@@ -353,7 +353,7 @@ function pintarSel() {
   for (const id of ['brot', 'bdel', 'bext']) $(id).disabled = !n || ro;
   $('bsplit').disabled = $('bmerge').disabled = ro;
   $('bundo').disabled = ro || (!undo.length && !pend.length && !red.length && !fvPila.length);
-  $('hint').textContent = caja ? 'Arrastra para mover, las esquinas cambian el tamaño. Intro aplica, Esc cancela' : tool === 'firmar' && colocar ? 'Haz clic en la página donde va la firma' : tool === 'imagen' && colocar ? 'Haz clic en la página donde va la imagen' : tool ? TOOLS[tool].hint : n ? '' : 'Elige páginas en la columna de la izquierda (Ctrl o Mayús para varias)';
+  $('hint').textContent = caja ? 'Arrastra para mover, las esquinas cambian el tamaño. Intro aplica, Esc cancela' : tool === 'firmar' && colocar ? 'Haz clic en la página donde va la firma' : tool === 'imagen' && colocar ? 'Haz clic en la página donde va la imagen' : tool ? TOOLS[tool].hint : n ? '' : ''+(document.body.classList.contains('gridv') ? 'Elige páginas en la cuadrícula (Espacio, Ctrl o Mayús)' : 'Elige páginas en la columna de la izquierda (Ctrl o Mayús para varias)')+'';
   pintarOpts();
 }
 
@@ -485,7 +485,14 @@ addEventListener('resize', () => { cerrarMenu(false); if (!$('opts').hidden) pin
 // Si falla, editar.err dice por qué (los diálogos lo muestran: un toast quedaría tapado por el diálogo).
 // Las ediciones se ejecutan de una en una: cada una parte de los bytes más recientes (mantener Ctrl+R o pulsar dos veces un botón no pisa nada).
 let colaEd = Promise.resolve();
-function editar(fn, ok, o = {}) { const p = colaEd.then(() => editarAhora(fn, ok, o)); colaEd = p.catch(() => {}); return p; }
+async function editar(fn, ok, o = {}) {              // lo pendiente (caja, trazos, valores) se aplica ANTES de entrar en la cola: aplicar llama a editar y, dentro de la cola, se bloquearía a sí mismo
+  if (!o.sinPend && !soloLectura && !(red.length && !o.redaccion)) {
+    editar.err = '';
+    if (!await aplicarTodo()) { editar.err = editar.err || 'No se pudo aplicar lo pendiente.'; return false; }
+    cancelarColocar();
+  }
+  const p = colaEd.then(() => editarAhora(fn, ok, {...o, pendHecho: true})); colaEd = p.catch(() => {}); return p;
+}
 async function editarAhora(fn, ok, o) {
   editar.err = '';
   if (soloLectura) { editar.err = soloLectura; toast(soloLectura); return false; }   // cifrado y sin descifrar: pdf-lib lo guardaría dañado
@@ -493,7 +500,6 @@ async function editarAhora(fn, ok, o) {
     editar.err = 'Tienes zonas marcadas en «Ocultar». Aplica la redacción o quita las marcas antes de hacer otros cambios.';
     toast(editar.err); return false;
   }
-  if (!o.sinPend) { if (!await aplicarTodo()) return false; cancelarColocar(); }   // primero lo pendiente (caja y trazos)
   busy = true;
   try {
     const doc = await leerPdf(bytes);
