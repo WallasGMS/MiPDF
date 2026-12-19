@@ -3219,23 +3219,17 @@ function limpiarHuerfanos(d) {                        // pdf-lib guarda también
   }
   for (const [ref] of [...cx.enumerateIndirectObjects()]) if (!vivo.has(ref)) cx.delete(ref);
 }
-function optimizar() {
-  dialogo({titulo: 'Optimizar', verbo: 'Optimizar', ancho: 460, cuerpo: box => {
-    campos(box, `<p>Tamaño ahora: <b id="o-t"></b></p>
-      <p class="note">Quita lo que el archivo ya no usa (por ejemplo, páginas que borraste) y lo guarda de forma más compacta. No vuelve a comprimir las imágenes, así que en muchos PDF el ahorro es pequeño.</p>
-      <label class="rad"><input type="checkbox" id="x-meta"> Quitar también los metadatos XMP (datos de edición ocultos)</label>`);
-    $('o-t').textContent = fmtBytes(bytes.length);
-  }, ok: async () => {
-    if (red.length) return 'Aplica o quita las marcas de «Ocultar» antes de optimizar.';
-    if (!await aplicarTodo()) return 'No se pudo aplicar lo que tenías pendiente.';
-    const antes = bytes.length, d = await leerPdf(bytes);
-    if ($('x-meta').checked) d.catalog.delete(N('Metadata'));
-    limpiarHuerfanos(d);
-    const out = await d.save({useObjectStreams: true}), ahora = out.length;
-    if (ahora > antes * .98) return {info: `Este PDF ya estaba optimizado: el ahorro sería de solo ${fmtBytes(Math.max(0, antes - ahora))}. No hice cambios.`};
-    return enDoc(() => out, `Optimizado: ${fmtBytes(antes)} → ${fmtBytes(ahora)} (−${Math.round((1 - ahora / antes) * 100)} %)`);
-  }});
+let cmpP = null;
+const comprimirCargar = () => cmpP ||= extraerCargar().then(() => cargarScript('comprimir.js')).catch(e => { cmpP = null; throw e; });
+const comprimir = hacer(async () => { if (!pdf) return; await comprimirCargar(); comprimirDialogo(); });
+async function reparar() {                             // elige un archivo (puede no abrirse) y lo repara; no hace falta tener un documento abierto
+  if (!await confirmarCambios()) return;
+  const r = await api.openFiles({filtro: 'pdf', multi: false}); if (!r) return;
+  if (!r.files.length) return toast(r.errors[0] || 'No se pudo leer ese archivo.');
+  await comprimirCargar(); repararDialogo(r.files[0], false);
 }
+const repararCmd = hacer(reparar);
+const ofrecerReparar = hacer(async f => { await comprimirCargar(); repararDialogo(f, true); });
 
 // --- menú Herramientas: paleta con búsqueda ---
 // Una sola lista con TODAS las acciones y herramientas. El campo de arriba la filtra (sin importar tildes ni mayúsculas); flechas y Intro la manejan.
@@ -3273,7 +3267,8 @@ const CMD = [
   {g: 'Modificar el documento', ic: 'expand', t: 'Ajustar a A4 o Carta', d: 'Cambia el tamaño del papel y reescala el contenido.', f: () => ajustarAPapel(), edita: true, kw: 'tamaño papel escalar letter'},
   {g: 'Modificar el documento', ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto suave sobre las páginas, como «Borrador».', f: () => marcaAgua(), edita: true},
   {g: 'Modificar el documento', ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: () => numeros(), edita: true, kw: 'encabezado pie paginacion'},
-  {g: 'Modificar el documento', ic: 'bolt', t: 'Optimizar', d: 'Quita lo que sobra para que pese menos.', f: () => optimizar(), edita: true, kw: 'comprimir reducir tamaño'},
+  {g: 'Modificar el documento', ic: 'bolt', t: 'Comprimir PDF', d: 'Reduce el tamaño del archivo: baja la resolución de las imágenes y quita lo que sobra.', f: () => comprimir(), edita: true, kw: 'optimizar comprimir reducir tamaño peso linealizar'},
+  {g: 'Modificar el documento', ic: 'bolt', t: 'Reparar PDF…', d: 'Intenta recuperar un PDF dañado que no se abre bien.', f: () => repararCmd(), libre: true, kw: 'dañado roto corrupto recuperar arreglar'},
   {g: 'Texto', ic: 'scan', t: 'Reconocer texto (OCR)', d: 'Hace buscable y seleccionable el texto de un PDF escaneado, sin salir de tu computadora.', f: () => ocrAbrir(), edita: true, kw: 'ocr escaneado escaner reconocer texto imagen buscar copiar'},
   {g: 'Texto', ic: 'notext', t: 'Quitar texto', d: 'Borra solo las letras de las páginas y deja imágenes, sellos, logotipos y dibujos.', f: () => extraerHerr('quitarTextoDialogo')(), edita: true, kw: 'borrar eliminar texto letras limpiar sin texto marca de agua'},
   {g: 'Imágenes', ic: 'images', t: 'Extraer imágenes', d: 'Saca las fotos, logotipos y sellos que son imágenes dentro del PDF.', f: () => extraerHerr('imagenesDialogo')(), kw: 'extraer imagenes fotos logo sello guardar jpg png'},
@@ -3527,7 +3522,12 @@ async function abrirFichero(f) {                      // f = {name, data, path|n
     if (avisoClave) toast(avisoClave);
     if (pos && pos.p > 0) irAPagina(pos.p);
     if (f.path && !nuevoCif && !claveLect) guardarMini(f.path, pdf);
-  } catch (e) { ({soloLectura, claveLect} = prev); return toast('No se pudo abrir «' + f.name + '»: ' + (/password|encrypt/i.test(e.message) ? 'está protegido con contraseña.' : 'el archivo no es un PDF válido o está dañado.')); }
+  } catch (e) {
+    ({soloLectura, claveLect} = prev);
+    if (/password|encrypt/i.test(e.message) || !e || e.name === 'PasswordException') return toast('No se pudo abrir «' + f.name + '»: está protegido con contraseña.');
+    if (f.data && f.data.length > 8) return ofrecerReparar(f);              // no es de contraseña: se ofrece repararlo
+    return toast('No se pudo abrir «' + f.name + '»: el archivo no es un PDF válido o está dañado.');
+  }
   await api.setPath(f.path); pintarRecientes();
 }
 async function abrirImagen(f) {

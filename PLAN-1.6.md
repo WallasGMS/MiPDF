@@ -182,6 +182,20 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
   - Deshacer devuelve el documento anterior entero.
   - La cuadrícula funciona solo con teclado (flechas, Mayús+flechas para mover).
 
+**Hecho (T3)**
+- `comprimir.js` + `comprimir-worker.js` (perezosos). **Comprimir PDF** sustituye a «Optimizar» (misma entrada de Ctrl+K, `kw` «optimizar reducir»): niveles Máxima (100 ppp, q 0,55), Recomendada (150 ppp, q 0,72, por defecto), Poca (220 ppp, q 0,85) y Sin tocar las imágenes; casillas XMP, PieceInfo/miniaturas y linealizar (qpdf wasm lo soporta: pasa `--check-linearization`).
+- Imágenes: se recorren las páginas siguiendo `q/Q/cm` (también dentro de Form XObjects) y se toma la caja MÁS grande de cada imagen para calcular los ppp reales; se salta lo de menos de 20 KB, 1 bit, JPX, máscaras especiales, Indexed pequeñas y lo que ya está por debajo del objetivo. JPEG sencillo: lo decodifica el hilo de trabajo; el resto, pdf.js. `/SMask` -> color a JPEG y alfa a gris Flate. Hasta 3 hilos. Nunca se sustituye una imagen por otra mayor (umbral 97 %) ni se aplica un resultado mayor que el original. Después, qpdf (flujos de objetos + recompresión nivel 9).
+- Resultado «12,4 MB → 3,1 MB (−75 %)» y vista previa antes/después (recorte a tamaño real) de la imagen más grande. Aviso si hay firmas digitales. Cancelar deja el documento intacto; Ctrl+Z devuelve el archivo anterior byte a byte.
+- **Reparar PDF**: se ofrece solo al fallar la apertura (no por contraseña) y en Ctrl+K («Reparar PDF…», elige archivo). Paso 1 qpdf; paso 1b pdf-lib (lee los objetos sin fiarse de la xref, recupera la raíz); paso 2 «Reconstruir como imágenes» (200 ppp) con aviso. Informe «Recuperé 10 de 12 páginas. Las páginas 4 y 9 estaban vacías o dañadas.»; las páginas ilegibles quedan en blanco para que el archivo pase `qpdf --check`. Se abre como documento nuevo sin ruta (`-reparado`). Casilla opcional de OCR al terminar.
+- Equipo de pruebas: `imagenes.pdf` (fotos, CMYK, PNG con alfa, foto repetida), `escaneado-100.pdf` (con `--grande`), `danado.pdf` (sin xref ni trailer: recuperable), `danado-corte.pdf` (cortado al 80 %: irrecuperable), `danado-parcial.pdf` (páginas 4 y 9 estropeadas), `destinos.pdf` (destinos con nombre).
+- Revisión 3: `destExplicito`, `resolverDestinos` (enlaces con destino con nombre al unir/dividir/insertar), `limpiarDestinos` (borrar páginas poda marcadores, enlaces, `/OpenAction`, `/Dests` y `/Names/Dests`), `paginasVivas` (la caché de `getPages()` guarda las páginas borradas), `/PageLabels` se quita al unir e insertar.
+
+**Límites conocidos (T3)**
+- qpdf WebAssembly no reconstruye una xref rota por sí mismo: por eso existe el paso pdf-lib. Un archivo cortado sin catálogo ni árbol de páginas no se puede recuperar.
+- Las imágenes CMYK pasan a RGB; JPEG 2000 y las de 1 bit (CCITT/JBIG2/máscaras) se dejan como están; las que solo se usan en patrones, anotaciones o en línea no se tocan; una imagen compartida se reduce según su uso más grande.
+- Linealizar puede hacer el archivo algo mayor: si se pide, se respeta. Las firmas digitales se invalidan. Abrir y guardar el documento con pdf-lib bloquea la interfaz el tiempo que tarde el archivo (no se midieron bloqueos de más de 50 ms durante el trabajo de píxeles).
+- Reparar: la comprobación de «vacía o dañada» usa pdf.js; una página realmente en blanco se cuenta como vacía.
+
 #### T3 · Comprimir de verdad, reparar y optimizar para la web
 - **Comprimir PDF** (sustituye a «Optimizar»: el mismo id de CMD y `kw` «optimizar reducir»). Niveles (radio, con texto de ayuda):
   - «Máxima compresión» (imágenes a 100 ppp, JPEG calidad 0,55).

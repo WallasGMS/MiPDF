@@ -385,12 +385,12 @@ ipcMain.handle('copy-png', (_e, data) => {
 const sinAsar = p => p.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
 // secretos: contraseñas que nunca deben salir en un mensaje de error (qpdf las repite en su registro)
 const sinSecretos = (t, sec) => (sec || []).filter(s => s && String(s).length).reduce((a, s) => a.split(String(s)).join('***'), String(t));
-function qpdf(args, files, outs) {
+function qpdf(args, files, outs, ms = 60000) {
   return new Promise(res => {
     let w; try { w = new Worker(sinAsar(path.join(__dirname, 'qpdf-worker.js')), { workerData: { args, files, outs } }); }
     catch (e) { return res({ code: -1, log: String(e.message || e), out: {} }); }
     let fin = false; const f = r => { if (!fin) { fin = true; clearTimeout(tm); res(r); } };
-    const tm = setTimeout(() => { f({ code: -1, log: 'qpdf tardó más de 60 segundos', out: {}, timeout: true }); w.terminate(); }, 60000);   // un PDF enorme o dañado no deja la app esperando para siempre
+    const tm = setTimeout(() => { f({ code: -1, log: 'qpdf tardó más de ' + Math.round(ms / 1000) + ' segundos', out: {}, timeout: true }); w.terminate(); }, ms);   // un PDF enorme o dañado no deja la app esperando para siempre
     w.once('message', f); w.once('error', e => f({ code: -1, log: String(e.message || e), out: {} }));
     w.once('exit', c => f({ code: -1, log: 'qpdf terminó sin respuesta (' + c + ')', out: {} }));
   });
@@ -425,6 +425,26 @@ ipcMain.handle('qpdf-encrypt', async (_e, { data, abrir, owner, info }) => {
   if (r.timeout) return { error: 'El PDF tardó demasiado en procesarse (más de 60 s). Prueba con un archivo más pequeño.' };
   if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo proteger el PDF: ' + sinSecretos(r.log.trim().split('\n').pop(), [abrir, owner]) };
   return { data: aBuf(r.out['out.pdf']) };
+});
+
+// {data, linearize} -> {data} | {error}: objetos en flujos y flujos recomprimidos (y linealizado si se pide). El renderer decide si el resultado pesa menos.
+const esBytes = d => d instanceof Uint8Array && d.length > 0 && d.length < 1.5 * 1024 * MB;
+ipcMain.handle('qpdf-optimize', async (_e, { data, linearize }) => {
+  if (!esBytes(data)) return { error: 'Datos no válidos.' };
+  const args = ['--object-streams=generate', '--compress-streams=y', '--recompress-flate', '--compression-level=9'];
+  if (linearize === true) args.push('--linearize');
+  const r = await qpdf([...args, '/in.pdf', '/out.pdf'], { 'in.pdf': data }, ['out.pdf'], 240000);
+  if (r.timeout) return { error: 'El PDF tardó demasiado en procesarse (más de 4 minutos).' };
+  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo optimizar el PDF: ' + r.log.trim().split('\n').pop() };
+  return { data: aBuf(r.out['out.pdf']) };
+});
+// {data} -> {data, avisos} | {error}: qpdf reconstruye la tabla de referencias; el código 3 (avisos) también vale
+ipcMain.handle('qpdf-repair', async (_e, { data }) => {
+  if (!esBytes(data)) return { error: 'Datos no válidos.' };
+  const r = await qpdf(['/in.pdf', '/out.pdf'], { 'in.pdf': data }, ['out.pdf'], 120000);
+  if (r.timeout) return { error: 'El PDF tardó demasiado en procesarse.' };
+  if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: r.log.trim().split('\n').pop() || 'qpdf no pudo reconstruir el archivo.' };
+  return { data: aBuf(r.out['out.pdf']), avisos: r.log.trim().split('\n').filter(Boolean).slice(0, 8) };
 });
 
 // --- OCR (tesseract.js, en su propio hilo; ocr-main.js no carga la librería hasta la primera página) ---

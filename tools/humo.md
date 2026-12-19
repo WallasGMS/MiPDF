@@ -30,3 +30,9 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - [ ] Ctrl+K encuentra las acciones por título y por palabras clave; atajos del panel `?`.
 - [ ] Ajustes (tema, zoom, tamaño), buscar actualizaciones (en la app instalada), recientes con miniatura.
 - [ ] Sin red: ninguna petición salvo el buscador de actualizaciones.
+
+## T3: comprimir y reparar
+- Abrir `escaneado.pdf`, Ctrl+K «Comprimir PDF», nivel Recomendada: ≥ 60 % menos, vista previa antes/después, Ctrl+Z vuelve.
+- `imagenes.pdf` con Máxima y con Poca: tamaños ordenados; texto, enlaces, marcadores y el campo «comentario» intactos.
+- `escaneado-100.pdf` (generar con `--grande`): < 60 s, Cancelar a mitad no cambia nada.
+- Abrir `danado.pdf`: aparece «Este PDF parece dañado»; Reparar da «Recuperé las 10 páginas.» y se abre sin ruta. `danado-parcial.pdf` (Ctrl+K «Reparar PDF…»): «Recuperé 10 de 12 páginas. Las páginas 4 y 9…». `danado-corte.pdf`: «demasiado dañado».

@@ -178,9 +178,19 @@ function zip(arch) {
     ['Acepto las condiciones', 'Deseo recibir noticias', 'Soy mayor de edad', 'Soy socio'].forEach((t, i) => { p.drawRectangle({ x: 56, y: 330 - i * 28, width: 11, height: 11, borderWidth: .7, borderColor: rgb(0, 0, 0) }); p.drawText(t, { x: 76, y: 332 - i * 28, size: 11, font: f }); });
     guardar('campos-sin-form.pdf', await d.save()); }
 
-  // danado.pdf: texto.pdf truncado y con la xref estropeada
-  { const b = fs.readFileSync(path.join(out, 'texto.pdf')); const t = Buffer.from(b.subarray(0, Math.floor(b.length * .8)));
-    const s = t.toString('latin1').replace(/startxref\s+\d+/, 'startxref\n99999999'); guardar('danado.pdf', Buffer.from(s, 'latin1')); }
+  // danado.pdf: texto.pdf al que se le cortó el final (tabla xref y trailer) y con la xref estropeada; danado-corte.pdf: cortado al 80 % (se pierde la estructura: no se puede recuperar)
+  { const b = fs.readFileSync(path.join(out, 'texto.pdf')); const x = b.lastIndexOf('xref\n');
+    guardar('danado.pdf', Buffer.concat([b.subarray(0, x > 0 ? x : Math.floor(b.length * .9)), Buffer.from('startxref\n99999999\n')]));
+    guardar('danado-corte.pdf', Buffer.from(b.subarray(0, Math.floor(b.length * .8)))); }
+
+  // danado-parcial.pdf: 12 páginas con la xref rota y el contenido de las páginas 4 y 9 estropeado (qpdf reconstruye el resto)
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold);
+    for (let k = 1; k <= 12; k++) await paginaTexto(d, f, fb, k, { titulo: `Página ${k} de un documento dañado` });
+    const ctx = d.context;                              // las páginas 4 y 9 pasan a tener un flujo comprimido; luego se le estropea la cabecera zlib
+    for (const k of [3, 8]) d.getPage(k).node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream(Buffer.from('BT /F1 12 Tf 50 700 Td (contenido) Tj ET '.repeat(40)))));
+    const b = Buffer.from(await d.save({ useObjectStreams: false })); let pos = b.length;
+    for (let hechos = 0; hechos < 2 && (pos = b.lastIndexOf(Buffer.from([0x0a, 0x78, 0x9c]), pos - 1)) >= 0; hechos++) { b[pos + 1] = 0; b[pos + 2] = 0; }   // los dos últimos flujos son los nuevos
+    guardar('danado-parcial.pdf', Buffer.concat([b.subarray(0, b.lastIndexOf('startxref')), Buffer.from('startxref\n99999999\n%%EOF\n')])); }
 
   // cifrados (con qpdf wasm): clave.pdf (AES-256, apertura «1234») y restringido.pdf (solo de propietario)
   { const b = new Uint8Array(fs.readFileSync(path.join(out, 'texto.pdf')));
@@ -229,5 +239,44 @@ except Exception as e: print('webp no disponible', e)
     for (let k = 1; k <= 5; k++) { const jpg = await d.embedJpg(fs.readFileSync(path.join(out, `esc${k}.jpg`))); fs.unlinkSync(path.join(out, `esc${k}.jpg`)); const p = d.addPage([595.28, 841.89]); p.drawImage(jpg, { x: 0, y: 0, width: 595.28, height: 841.89 }); }
     guardar('escaneado.pdf', await d.save());
   } else console.log('  (sin Python/Pillow: escaneado.pdf y fotos/ omitidos)');
+  // imagenes.pdf (marcadores.pdf + un campo de formulario + páginas con fotos JPEG, CMYK y PNG con transparencia, una foto repetida) y, con --grande, escaneado-100.pdf (100 páginas)
+  const PIL2 = `
+import sys, os, random
+from PIL import Image, ImageDraw, ImageFilter
+out = sys.argv[1]; grande = len(sys.argv) > 2
+random.seed(7)
+def foto(w, h):
+    im = Image.linear_gradient('L').resize((w, h)).convert('RGB'); d = ImageDraw.Draw(im)
+    for i in range(60):
+        x0, y0 = random.randint(0, w - 2), random.randint(0, h - 2); d.ellipse((x0, y0, random.randint(x0 + 1, w), random.randint(y0 + 1, h)), outline=(random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)), width=6)
+    ruido = Image.effect_noise((w, h), 18).convert('RGB')
+    return Image.blend(im, ruido, .25)
+foto(3000, 2000).save(os.path.join(out, 'tmp-foto.jpg'), quality=92, dpi=(300, 300))
+foto(1500, 1000).convert('CMYK').save(os.path.join(out, 'tmp-cmyk.jpg'), quality=90)
+a = foto(2000, 1500).convert('RGBA'); m = Image.radial_gradient('L').resize((2000, 1500)); a.putalpha(m.point(lambda v: 255 - v)); a.save(os.path.join(out, 'tmp-alfa.png'))
+if grande:
+    for k in range(100):
+        im = Image.effect_noise((2480, 3508), 12).point(lambda v: 150 + v // 3).convert('RGB'); d = ImageDraw.Draw(im)
+        for i in range(20): d.text((300, 300 + i * 120), 'Pagina %d, linea %d de un escaneo de prueba con ruido' % (k + 1, i + 1), fill=(10, 10, 10))
+        im.save(os.path.join(out, 'tmp-g%03d.jpg' % k), quality=85, dpi=(300, 300))
+`;
+  if (py(PIL2, process.argv.includes('--grande') ? [out, 'g'] : [out])) {
+    const T = f => path.join(out, f), leer = f => fs.readFileSync(T(f));
+    const d = await PDFDocument.load(fs.readFileSync(T('marcadores.pdf'))), f = await d.embedFont(StandardFonts.Helvetica);
+    const foto = await d.embedJpg(leer('tmp-foto.jpg')), cmyk = await d.embedJpg(leer('tmp-cmyk.jpg')), alfa = await d.embedPng(leer('tmp-alfa.png'));
+    const pag = (titulo, fn) => { const p = d.addPage(A4); p.drawText(titulo, { x: 56, y: 800, size: 14, font: f }); fn(p); return p; };
+    pag('Foto grande, a 7 cm de ancho: sobra resolución', p => p.drawImage(foto, { x: 56, y: 500, width: 198, height: 132 }));
+    pag('La misma foto repetida, a ancho de página', p => p.drawImage(foto, { x: 20, y: 300, width: 555, height: 370 }));
+    pag('Foto CMYK', p => p.drawImage(cmyk, { x: 56, y: 400, width: 400, height: 267 }));
+    pag('PNG con transparencia', p => p.drawImage(alfa, { x: 56, y: 300, width: 400, height: 300 }));
+    const campo = d.getForm().createTextField('comentario'); campo.addToPage(d.getPages()[d.getPageCount() - 1], { x: 56, y: 200, width: 200, height: 20 }); campo.setText('Texto del campo');
+    guardar('imagenes.pdf', await d.save());
+    if (process.argv.includes('--grande')) {
+      const g = await nuevo();
+      for (let k = 0; k < 100; k++) { const im = await g.embedJpg(leer('tmp-g' + String(k).padStart(3, '0') + '.jpg')), p = g.addPage([595.28, 841.89]); p.drawImage(im, { x: 0, y: 0, width: 595.28, height: 841.89 }); }
+      guardar('escaneado-100.pdf', await g.save());
+    }
+    for (const n of fs.readdirSync(out)) if (n.startsWith('tmp-')) fs.unlinkSync(T(n));
+  }
   console.log('Listo.');
 })().catch(e => { console.error('Error al generar:', e); process.exit(1); });

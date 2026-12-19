@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('api', {
   openExternal: inv('open-external'),   // solo http/https/mailto; devuelve {ok} o {error}
   qpdfDecrypt: inv('qpdf-decrypt'),     // {data, password} -> {data sin cifrar, info} | {error:'clave'|texto}
   qpdfEncrypt: inv('qpdf-encrypt'),     // {data, abrir, owner, info} -> {data cifrado AES-256} | {error}
+  qpdfOptimize: inv('qpdf-optimize'),   // {data, linearize} -> {data} | {error}
+  qpdfRepair: inv('qpdf-repair'),       // {data} -> {data, avisos} | {error}
   saveText: inv('save-text'),           // (texto, nombre.txt) -> {name} | {error} | null si cancela
   ocrInit: inv('ocr-init'),             // 'spa' | 'eng' | 'spa+eng' -> {ok} | {error}
   ocrPage: inv('ocr-page'),             // PNG de una página -> {lineas:[{words:[{t,x0,y0,x1,y1,c}], bl}], conf} | {error, cancelado?, timeout?}

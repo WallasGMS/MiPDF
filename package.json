@@ -33,6 +33,8 @@
       "extraer-ui.js",
       "organizar.js",
       "unir.js",
+      "comprimir.js",
+      "comprimir-worker.js",
       "lib/**",
       "icon.png",
       "!**/*.map",
