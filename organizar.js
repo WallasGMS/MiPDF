@@ -199,7 +199,7 @@ function borrarDialogo() {
     return {verbo: `Borrar ${idx.length} ${idx.length === 1 ? 'página' : 'páginas'}`, ok: async () => {
       if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió. Cierra este diálogo y vuelve a elegir las páginas.';
       sel = new Set(); borrado = true;
-      return enDoc(d => { [...idx].reverse().forEach(i => d.removePage(i)); limpiarCampos(d); }, idx.length === 1 ? 'Página borrada' : `${idx.length} páginas borradas`);
+      return enDoc(d => { [...idx].reverse().forEach(i => d.removePage(i)); limpiarCampos(d); limpiarDestinos(d); }, idx.length === 1 ? 'Página borrada' : `${idx.length} páginas borradas`);
     }, info: `Vas a borrar ${idx.length} de ${n} páginas (${rangoTexto(idx)}). Pulsa «Borrar ${idx.length}» para confirmar; Ctrl+Z lo deshace.`};
   };
   dialogo({titulo: 'Borrar páginas', verbo: 'Borrar', peligro: true, ancho: 460, cuerpo: box => {

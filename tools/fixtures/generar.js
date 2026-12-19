@@ -119,6 +119,25 @@ function zip(arch) {
     ps.forEach((p, k) => { if (k + 1 >= ps.length) return; const a = ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [56, 90, 300, 110], Border: [0, 0, 0], Dest: [ps[k + 1].ref, 'Fit'] }); p.node.set(PDFName.of('Annots'), ctx.obj([ctx.register(a)])); p.drawText('Ir a la página siguiente', { x: 58, y: 95, size: 10, font: f, color: rgb(0, 0, 1) }); });
     guardar('marcadores.pdf', await d.save()); }
 
+  // destinos.pdf: 6 páginas; marcadores y enlaces con destinos explícitos y con NOMBRE (diccionario /Dests y árbol /Names con Kids), /OpenAction a la página 6
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold);
+    for (let k = 1; k <= 6; k++) await paginaTexto(d, f, fb, k, { titulo: `Destinos, página ${k}` });
+    const ps = d.getPages(), ctx = d.context, N = PDFName.of, dest = i => ctx.obj([ps[i].ref, 'Fit']);
+    ctx.assign; d.catalog.set(N('Dests'), ctx.obj({ d2: dest(1), d4: dest(3) }));
+    const hoja1 = ctx.register(ctx.obj({ Names: [PDFString.of('n3'), ctx.obj({ D: dest(2) }), PDFString.of('n5'), dest(4)], Limits: [PDFString.of('n3'), PDFString.of('n5')] }));
+    const hoja2 = ctx.register(ctx.obj({ Names: [PDFString.of('n6'), ctx.obj({ D: dest(5) })], Limits: [PDFString.of('n6'), PDFString.of('n6')] }));
+    d.catalog.set(N('Names'), ctx.obj({ Dests: { Kids: [hoja1, hoja2] } }));
+    const items = [['Explícito a la 2', { Dest: dest(1) }], ['Nombrado d2 (diccionario)', { Dest: PDFString.of('d2') }], ['Nombrado n3 (árbol)', { Dest: PDFHexString.fromText('n3') }],
+      ['Nombrado n5 vía acción', { A: { S: 'GoTo', D: PDFString.of('n5') } }], ['Nombrado n6 (segunda hoja)', { Dest: PDFString.of('n6') }], ['Nombrado d4 como nombre', { Dest: N('d4') }]];
+    const raiz = ctx.nextRef(), refs = items.map(() => ctx.nextRef());
+    items.forEach(([t, o], k) => { const it = ctx.obj({ Title: PDFHexString.fromText(t), Parent: raiz, ...o }); if (k) it.set(N('Prev'), refs[k - 1]); if (k < items.length - 1) it.set(N('Next'), refs[k + 1]); ctx.assign(refs[k], it); });
+    ctx.assign(raiz, ctx.obj({ Type: 'Outlines', First: refs[0], Last: refs[items.length - 1], Count: items.length })); d.catalog.set(N('Outlines'), raiz);
+    // enlaces con destino nombrado: la página 1 -> n3 (3.ª) y d2 (2.ª, por acción)
+    ps[0].node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [56, 90, 300, 110], Border: [0, 0, 0], Dest: PDFString.of('n3') })),
+      ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [56, 120, 300, 140], Border: [0, 0, 0], A: { S: 'GoTo', D: PDFString.of('d2') } }))]));
+    d.catalog.set(N('OpenAction'), dest(5));
+    guardar('destinos.pdf', await d.save()); }
+
   // anotado.pdf: nota, resaltado, enlace y texto libre
   { const { d } = await simple(2), ps = d.getPages(), ctx = d.context;
     const an = [

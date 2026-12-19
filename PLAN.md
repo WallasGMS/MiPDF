@@ -69,7 +69,7 @@ Una entrada en `CMD` (app.js): `g` sección, `t` título, `d` descripción, `k` 
 ### Límites conocidos
 - Un PDF cifrado se edita descifrado y se vuelve a cifrar al guardar; la contraseña de propietario se genera nueva (los permisos siguen).
 - Campos de formulario con Unicode: la apariencia usa Noto, pero el `/DA` del campo sigue siendo Helvetica: otro programa que regenere el campo puede perder los caracteres no WinAnsi.
-- Recortar solo oculta (CropBox); no borra el contenido. Los marcadores que apuntan a páginas borradas no se limpian.
+- Recortar solo oculta (CropBox); no borra el contenido. Al borrar páginas se podan marcadores (los que tienen hijos quedan como título), enlaces, `/OpenAction` y destinos con nombre que apuntaban a ellas (`limpiarDestinos`).
 - Imprimir rasteriza cada página (JPEG): se pierde el texto vectorial en el papel a cambio de poder usar el diálogo del sistema.
 
 ## Versión 1.4.0 — OCR sin conexión (hecha)

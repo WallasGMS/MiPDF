@@ -40,7 +40,7 @@ function uLeerMarcadores(d) {
     while (it && n < 20000 && prof < 30) {
       const o = cx.lookupMaybe(it, PDFDict); if (!o) break; n++;
       let t = ''; try { const v = o.lookupMaybe(N('Title'), PDFString, PDFHexString); t = v ? v.decodeText() : ''; } catch {}
-      let dest = o.lookup(N('Dest')); if (!(dest instanceof PDFArray)) { const ac = o.lookupMaybe(N('A'), PDFDict); dest = ac && String(ac.get(N('S'))) === '/GoTo' ? ac.lookup(N('D')) : null; }
+      const x = destinoDe(o), dest = x ? destExplicito(d, x) : null;       // también los destinos con nombre
       const r = dest instanceof PDFArray ? dest.get(0) : null, p = r instanceof PDFRef && idxDe.has(r.tag) ? idxDe.get(r.tag) : -1;
       items.push({t, p, rest: p >= 0 ? dest.asArray().slice(1) : [], hijos: lee(o.get(N('First')), prof + 1)});
       const sig = o.get(N('Next')); if (!sig || sig === it) break; it = sig;
@@ -75,6 +75,7 @@ function uEscribirMarcadores(out, arbol) {
 async function uConstruir(lista, o, doc0, bytes0) {
   const hayActual = lista.some(e => e.actual);
   const out = hayActual ? await leerPdf(bytes0) : await crearPdf(), tits = [], saltadas = []; let prevImpar = false, prevTam = null;
+  if (hayActual) resolverDestinos(out);
   const propias = hayActual ? out.getPages() : [], propiasMarc = hayActual ? uLeerMarcadores(out) : [];
   if (hayActual) { for (let k = propias.length - 1; k >= 0; k--) out.removePage(k); }
   const r = await tarea({titulo: 'Uniendo los PDF', total: lista.length, unidad: 'Archivo', paso: async k => {
@@ -84,7 +85,7 @@ async function uConstruir(lista, o, doc0, bytes0) {
     try {
       if (e.actual) cs = e.idx.map(i => propias[i]);
       else {
-        const src = e.doc; sinPaginaEnWidgets(src);
+        const src = e.doc; sinPaginaEnWidgets(src); resolverDestinos(src);
         mar = o.marcadores ? uLeerMarcadores(src) : [];
         cs = await out.copyPages(src, e.idx);
         if (k === 0 && !hayActual) for (const [g, s] of [['setTitle', 'getTitle'], ['setAuthor', 'getAuthor'], ['setSubject', 'getSubject']]) { const v = src[s](); if (v) out[g](v); }
@@ -98,15 +99,12 @@ async function uConstruir(lista, o, doc0, bytes0) {
   if (r.cancelado) throw aviso('Unión cancelada. No se cambió nada.');
   if (r.error) throw r.error;
   if (!out.getPageCount()) throw aviso('Ningún archivo se pudo unir. Comprueba que no estén dañados.');
-  const parcial = hayActual && lista.find(e => e.actual).idx.length < propias.length;
   if (hayActual) {
-    out.catalog.delete(N('Outlines'));                                                   // se reescribe
-    if (parcial) { out.catalog.delete(N('OpenAction')); out.catalog.delete(N('Dests'));      // pueden apuntar a páginas que ya no están
-      const nm = out.catalog.lookupMaybe(N('Names'), PDFDict); nm && nm.delete(N('Dests')); }
-    limpiarCampos(out);
+    out.catalog.delete(N('Outlines')); out.catalog.delete(N('PageLabels'));             // los marcadores se reescriben; las etiquetas de página ya no encajan con la nueva numeración
+    limpiarCampos(out); limpiarDestinos(out);          // lo que apuntaba a páginas que no entraron
   }
   repararEnlaces(out);
-  const ps = out.getPages(), nodo = (m, e, ini) => m.map(x => ({t: x.t, pag: x.p >= 0 && e.idx.includes(x.p) ? ps[ini + e.idx.indexOf(x.p)].ref : null, rest: x.rest, hijos: nodo(x.hijos, e, ini)}));
+  const ps = out.getPages(), nodo = (m, e, ini) => m.map(x => ({t: x.t, pag: x.p >= 0 && e.idx.includes(x.p) ? ps[ini + e.idx.indexOf(x.p)].ref : null, rest: x.rest, hijos: nodo(x.hijos, e, ini)})).filter(x => x.pag || x.hijos.length);   // sin página incluida ni hijos: se descarta
   let arbol = [];
   if (o.marcadores) arbol = tits.map(t => ({t: t.titulo, pag: ps[t.pagina].ref, hijos: nodo(t.marc, t.e, t.pagina)}));            // un marcador por archivo con los suyos dentro
   else if (hayActual) { const t = tits.find(x => x.e.actual); if (t) arbol = nodo(propiasMarc, t.e, t.pagina); }              // sin la opción: se conserva el índice del documento abierto
@@ -226,7 +224,7 @@ function insertarDialogo(i) {
     const pos = document.querySelector('input[name=in]:checked').value === 'antes' ? p - 1 : p;
     if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió. Cierra este diálogo y vuelve a empezar.';
     const m = await enDoc(async d => {
-      sinPaginaEnWidgets(e.doc);
+      sinPaginaEnWidgets(e.doc); resolverDestinos(e.doc); d.catalog.delete(N('PageLabels'));      // la numeración personalizada ya no encajaría
       const cs = await d.copyPages(e.doc, idx); cs.forEach((c, k) => d.insertPage(pos + k, c)); unirCampos(d, cs);
       repararEnlaces(d); limpiarHuerfanos(d);
     }, `Se insertaron ${idx.length} ${idx.length === 1 ? 'página' : 'páginas'} de ${e.name}`);

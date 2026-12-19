@@ -618,7 +618,7 @@ function sinPaginaEnWidgets(doc) {                    // antes de copiar página
 function borrar() {
   if (sel.size >= pdf.numPages) return toast('Deja al menos una página en el documento');
   const idx = orden().reverse(), n = idx.length; sel = new Set();
-  return editar(d => { idx.forEach(i => d.removePage(i)); limpiarCampos(d); }, n === 1 ? 'Página borrada' : `${n} páginas borradas`);
+  return editar(d => { idx.forEach(i => d.removePage(i)); limpiarCampos(d); limpiarDestinos(d); }, n === 1 ? 'Página borrada' : `${n} páginas borradas`);
 }
 function duplicar() {
   const idx = orden(), n = idx.length;
@@ -633,10 +633,91 @@ function blanco(i) {                                  // mismo tamaño y giro qu
   return editar(d => { const s = d.getPage(i), {width, height} = s.getSize(); d.insertPage(i + 1, [width, height]).setRotation(s.getRotation()); }, 'Página en blanco añadida');
 }
 
+// ---------- destinos con nombre ----------
+// Un destino puede ser un array [página /Fit ...], un diccionario {D: array} o un NOMBRE que se busca en /Dests (PDF 1.1) y en el árbol /Names/Dests.
+// Devuelve siempre el array explícito (o null si no se puede resolver).
+function paginasVivas(d) {                            // [{ref, node}] de las páginas que siguen en el árbol (d.getPages() guarda en caché las ya borradas)
+  const l = []; d.catalog.Pages().traverse((n, ref) => { if (String(n.get(N('Type'))) === '/Page') l.push({ref, node: n}); }); return l;
+}
+function destExplicito(doc, d) {
+  const cx = doc.context; d = cx.lookup(d);
+  const arr = v => { v = cx.lookup(v); if (v instanceof PDFDict) v = cx.lookup(v.get(N('D'))); return v instanceof PDFArray ? v : null; };
+  if (d instanceof PDFDict || d instanceof PDFArray) return arr(d);
+  let clave = null; try { if (d instanceof PDFName || d instanceof PDFString || d instanceof PDFHexString) clave = d.decodeText(); } catch {}
+  if (clave == null) return null;
+  const dd = doc.catalog.lookupMaybe(N('Dests'), PDFDict), v0 = dd && dd.get(PDFName.of(clave)), r0 = v0 && arr(v0); if (r0) return r0;
+  const nm = doc.catalog.lookupMaybe(N('Names'), PDFDict), raiz = nm && nm.lookupMaybe(N('Dests'), PDFDict); if (!raiz) return null;
+  let visitados = 0;
+  const busca = (n, prof) => {
+    if (!(n instanceof PDFDict) || prof > 24 || ++visitados > 5000) return null;
+    const nombres = n.lookupMaybe(N('Names'), PDFArray);
+    if (nombres) for (let i = 0; i + 1 < nombres.size(); i += 2) { let k = null; try { const o = cx.lookup(nombres.get(i)); k = o.decodeText ? o.decodeText() : null; } catch {} if (k === clave) return arr(nombres.get(i + 1)); }
+    const kids = n.lookupMaybe(N('Kids'), PDFArray);
+    if (kids) for (let i = 0; i < kids.size(); i++) { const r = busca(cx.lookupMaybe(kids.get(i), PDFDict), prof + 1); if (r) return r; }
+    return null;
+  };
+  return busca(raiz, 0);
+}
+function destinoDe(o) {                               // el valor (sin resolver) del destino de un marcador o enlace: /Dest o /A /GoTo /D
+  const x = o.get(N('Dest')); if (x) return x;
+  const a = o.lookupMaybe(N('A'), PDFDict); return a && String(a.get(N('S'))) === '/GoTo' ? a.get(N('D')) : null;
+}
+// Antes de copiar páginas de otro documento: los enlaces con destino con nombre se reescriben con el array explícito (así repararEnlaces los redirige o los quita).
+function resolverDestinos(doc) {
+  for (const pg of doc.getPages()) {
+    const an = pg.node.Annots(); if (!an) continue;
+    for (let i = 0; i < an.size(); i++) {
+      const a = doc.context.lookupMaybe(an.get(i), PDFDict); if (!a || String(a.get(N('Subtype'))) !== '/Link') continue;
+      const dest = a.get(N('Dest')), acc = a.lookupMaybe(N('A'), PDFDict), goto_ = acc && String(acc.get(N('S'))) === '/GoTo' ? acc : null;
+      if (dest && !(doc.context.lookup(dest) instanceof PDFArray)) { const e = destExplicito(doc, dest); e ? a.set(N('Dest'), e) : a.delete(N('Dest')); }
+      if (goto_ && !(doc.context.lookup(goto_.get(N('D'))) instanceof PDFArray)) { const e = destExplicito(doc, goto_.get(N('D'))); e ? goto_.set(N('D'), e) : a.delete(N('A')); }
+    }
+  }
+}
+// Tras quitar páginas: se quita lo que apuntaba a ellas (/OpenAction, entradas de /Dests y de /Names/Dests, marcadores sin hijos); un marcador con hijos queda como título.
+function limpiarDestinos(d) {
+  const cx = d.context, vivas = new Set(paginasVivas(d).map(p => p.ref.tag));
+  const vivo = x => { const e = x ? destExplicito(d, x) : null, r = e && e.get(0); return !!e && (!(r instanceof PDFRef) || vivas.has(r.tag)); };
+  const oa = d.catalog.get(N('OpenAction')), oad = oa && cx.lookup(oa);
+  if (oad instanceof PDFArray || (oad instanceof PDFDict && String(oad.get(N('S'))) === '/GoTo')) { if (!vivo(oad instanceof PDFArray ? oad : oad.get(N('D')))) d.catalog.delete(N('OpenAction')); }
+  const dd = d.catalog.lookupMaybe(N('Dests'), PDFDict); if (dd) for (const [k, v] of [...dd.entries()]) if (!vivo(v)) dd.delete(k);
+  const nm = d.catalog.lookupMaybe(N('Names'), PDFDict), raiz = nm && nm.lookupMaybe(N('Dests'), PDFDict);
+  const poda = (n, prof) => {
+    if (!(n instanceof PDFDict) || prof > 24) return;
+    const nombres = n.lookupMaybe(N('Names'), PDFArray);
+    if (nombres) for (let i = nombres.size() - 2; i >= 0; i -= 2) if (!vivo(nombres.get(i + 1))) { nombres.remove(i + 1); nombres.remove(i); }
+    const kids = n.lookupMaybe(N('Kids'), PDFArray); if (kids) for (let i = 0; i < kids.size(); i++) poda(cx.lookupMaybe(kids.get(i), PDFDict), prof + 1);
+  };
+  poda(raiz, 0);
+  for (const p of paginasVivas(d)) {                 // enlaces internos a páginas que ya no están
+    const an = p.node.Annots(); if (!an) continue;
+    for (let i = an.size() - 1; i >= 0; i--) {
+      const a = cx.lookupMaybe(an.get(i), PDFDict); if (!a || String(a.get(N('Subtype'))) !== '/Link') continue;
+      const x = destinoDe(a); if (x && !vivo(x)) an.remove(i);
+    }
+  }
+  const out = d.catalog.lookupMaybe(N('Outlines'), PDFDict); if (!out) return;
+  let n = 0;
+  const hijos = padre => { const l = []; let r = padre.get(N('First')); while (r && n++ < 20000) { const o = cx.lookupMaybe(r, PDFDict); if (!o) break; l.push([r, o]); const s = o.get(N('Next')); if (!s || s === r) break; r = s; } return l; };
+  const prune = (padre, prof) => {                    // devuelve cuántos descendientes visibles quedan
+    if (prof > 30) return 0;
+    const quedan = []; let total = 0;
+    for (const [r, o] of hijos(padre)) {
+      const sub = prune(o, prof + 1), dest = destinoDe(o);
+      if (dest && !vivo(dest)) { if (!sub) continue; o.delete(N('Dest')); o.delete(N('A')); }
+      quedan.push([r, o]); total += 1 + sub;
+    }
+    quedan.forEach(([r, o], k) => { k ? o.set(N('Prev'), quedan[k - 1][0]) : o.delete(N('Prev')); k < quedan.length - 1 ? o.set(N('Next'), quedan[k + 1][0]) : o.delete(N('Next')); });
+    if (quedan.length) { padre.set(N('First'), quedan[0][0]); padre.set(N('Last'), quedan[quedan.length - 1][0]); const c = padre.get(N('Count')); padre.set(N('Count'), PDFNumber.of(padre !== out && c instanceof PDFNumber && c.asNumber() < 0 ? -total : total)); }
+    else { padre.delete(N('First')); padre.delete(N('Last')); padre.delete(N('Count')); }
+    return total;
+  };
+  prune(out, 0);
+}
 // pdf-lib copia el destino de un enlace interno como OTRA página suelta (con todo su contenido), no como la página nueva: el enlace no funciona y el archivo engorda.
 // Aquí se redirige cada enlace a la página del documento que tiene el mismo contenido; si apunta a una página que no está, se quita el enlace.
 function repararEnlaces(d) {
-  const ps = d.getPages(), vivas = new Set(ps.map(p => p.ref.tag)), porCont = new Map(), clave = o => { const c = o instanceof PDFDict ? o.get(N('Contents')) : null; return c ? String(c) : null; };
+  const ps = paginasVivas(d), vivas = new Set(ps.map(p => p.ref.tag)), porCont = new Map(), clave = o => { const c = o instanceof PDFDict ? o.get(N('Contents')) : null; return c ? String(c) : null; };
   for (const p of ps) { const k = clave(p.node); if (k && !porCont.has(k)) porCont.set(k, p.ref); }
   const arregla = a => {                               // a = [pagina /Fit ...]; false = no se puede
     const r = a instanceof PDFArray ? a.get(0) : null; if (!(r instanceof PDFRef)) return a instanceof PDFArray;
@@ -650,6 +731,7 @@ function repararEnlaces(d) {
       const a = d.context.lookupMaybe(an.get(i), PDFDict); if (!a || String(a.get(N('Subtype'))) !== '/Link') continue;
       const dest = a.lookup(N('Dest')), acc = a.lookupMaybe(N('A'), PDFDict), goto_ = acc && String(acc.get(N('S'))) === '/GoTo' ? acc.lookup(N('D')) : null;
       if ((dest instanceof PDFArray && !arregla(dest)) || (goto_ instanceof PDFArray && !arregla(goto_))) an.remove(i);
+      else if ((dest && !(dest instanceof PDFArray)) || (goto_ && !(goto_ instanceof PDFArray))) an.remove(i);          // destino con nombre que ya no existe (los nombres no se copian)
     }
   }
 }
@@ -657,12 +739,11 @@ async function subdoc(doc, idx, titulo, srcBytes = bytes) {
   if (!idx.length) throw aviso('No hay páginas que guardar.');            // titulo (opcional) = /Title del PDF nuevo (dividir por marcadores)
   let d;
   if (doc.catalog.has(N('AcroForm'))) {               // con formulario: se parte del documento entero (conserva el /AcroForm) y se quita lo demás
-    d = await leerPdf(srcBytes); const quedan = new Set(idx);
+    d = await leerPdf(srcBytes); const quedan = new Set(idx); resolverDestinos(d);
     for (let i = d.getPageCount() - 1; i >= 0; i--) if (!quedan.has(i)) d.removePage(i);
-    limpiarCampos(d);
-    for (const k of ['Outlines', 'Dests', 'OpenAction']) d.catalog.delete(N(k));   // apuntan a páginas que ya no están
+    limpiarCampos(d); limpiarDestinos(d);              // lo que apuntaba a páginas que ya no están
   } else {
-    d = await crearPdf();
+    d = await crearPdf(); resolverDestinos(doc);
     (await d.copyPages(doc, idx)).forEach(p => d.addPage(p));
   }
   repararEnlaces(d); limpiarHuerfanos(d);
