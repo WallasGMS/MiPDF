@@ -235,7 +235,7 @@ function zip(arch) {
     const tf = form.createTextField('ciudad'); tf.setText('Madrid Centro'); tf.addToPage(p, { x: 30, y: 180, width: 220, height: 30, font: f });
     const cb = form.createCheckBox('acepto'); cb.check(); cb.addToPage(p, { x: 30, y: 120, width: 30, height: 30 });
     guardar('formfill.pdf', Buffer.from(await d.save())); }
-  // formfuga.pdf (T7): «Secreto 999» en el texto de la pág. 1 y como valor de un campo de la pág. 2. Tapar la 1 debe rechazarse: «página 2, en un campo aplanado».
+  // formfuga.pdf (T7): «Secreto 999» en el texto de la pág. 1 y como valor de un campo de la pág. 2. Tapar la 1 NO se rechaza (un valor visible en una página conservada cuenta como texto repetido): el diálogo avisa «también aparece en la página 2 (en un campo), que no se tapa».
   { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), form = d.getForm();
     d.addPage([400, 300]).drawText('Codigo Secreto 999', { x: 30, y: 250, size: 16, font: f });
     const p2 = d.addPage([400, 300]); p2.drawText('Segunda pagina', { x: 30, y: 250, size: 16, font: f });

@@ -3153,7 +3153,12 @@ async function terminosTapados(pgs, total, d) {         // textos de las página
     if (d) operandosPagina(d.getPage(i).node, pgs.includes(i) ? crudosT : crudosL);
   }
   const rest = resto.join('\n'), unionL = [...crudosL].join('\u0000');   // un fragmento tapado que es parte de un texto conservado no cuenta
-  const repetidos = []; for (const t of lineas) { const k = porPag.findIndex((s, i) => !pgs.includes(i) && s.includes(t)); if (k >= 0) repetidos.push({t, pagina: k + 1}); }
+  const repetidos = [], cubierto = limpiaTxt(porPag.filter((_, i) => pgs.includes(i)).join('\n'));
+  for (let i = 0; i < total; i++) if (!pgs.includes(i) && repetidos.length < 20) {       // un campo o nota de una página conservada que repite algo de lo tapado
+    const p = await pdf.getPage(i + 1);
+    for (const a of await p.getAnnotations()) for (const v of [a.fieldValue, a.contents, a.contentsObj && a.contentsObj.str].flat()) if (typeof v === 'string' && limpiaTxt(v).length >= 3 && cubierto.includes(limpiaTxt(v))) repetidos.push({t: v.trim(), pagina: i + 1, donde: a.subtype === 'Widget' ? 'en un campo' : 'en una nota'});
+  }
+  for (const t of lineas) { const k = porPag.findIndex((s, i) => !pgs.includes(i) && s.includes(t)); if (k >= 0) repetidos.push({t, pagina: k + 1}); }
   return {terminos: [...tapados].filter(t => !rest.includes(t)).slice(0, 3000), repetidos, crudos: [...crudosT].filter(t => !unionL.includes(t)).slice(0, 4000)};
 }
 function limpiarAnotaciones(pg) {                       // quita lo que arrastraría páginas o campos de otras páginas
@@ -3276,8 +3281,10 @@ async function aplicarRed() {
     $('r-p').textContent = 'También se quitan las anotaciones de esas páginas. En el documento se pierde: ' + (perd.length ? perd.join(', ') : 'nada más que las anotaciones') + '. El JavaScript del PDF se conserva.';
     $('r-m').textContent = meta.length ? 'Se conservan estos datos del archivo; revísalos por si dicen algo privado. ' + meta.join(' · ') : '';
     $('r-x').textContent = extra.join(' ');
-    const pp = [...new Set(rep.map(r => r.pagina))];
-    $('r-r').textContent = pp.length ? `Parte del texto tapado aparece también en ${pp.length === 1 ? 'la página' : 'las páginas'} ${pp.slice(0, 5).join(', ')} (por ejemplo «${rep[0].t.slice(0, 40)}»). Si debe ocultarse, tapa también esa parte.` : '';
+    const pp = [...new Set(rep.filter(r => !r.donde).map(r => r.pagina))], rep0 = rep.find(r => !r.donde);
+    const con = rep.filter(r => r.donde);          // lo que se repite en un campo o nota de una página que no se tapa
+    $('r-r').textContent = (pp.length ? `Parte del texto tapado aparece también en ${pp.length === 1 ? 'la página' : 'las páginas'} ${pp.slice(0, 5).join(', ')} (por ejemplo «${rep0.t.slice(0, 40)}»). Si debe ocultarse, tapa también esa parte.` : '')
+      + (con.length ? (pp.length ? ' ' : '') + con.slice(0, 3).map(r => `«${r.t.slice(0, 40)}» también aparece en la página ${r.pagina} (${r.donde}), que no se tapa.`).join(' ') : '');
   }, ok: async () => {
     const marcas = red.slice(), n = pgs.length, sinMeta = $('r-meta').checked, conOcr = $('r-ocr').checked;
     let avisoF = '', abortar = false, aviso0 = '';
