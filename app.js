@@ -3280,7 +3280,7 @@ async function aplicarRed() {
     $('r-r').textContent = pp.length ? `Parte del texto tapado aparece también en ${pp.length === 1 ? 'la página' : 'las páginas'} ${pp.slice(0, 5).join(', ')} (por ejemplo «${rep[0].t.slice(0, 40)}»). Si debe ocultarse, tapa también esa parte.` : '';
   }, ok: async () => {
     const marcas = red.slice(), n = pgs.length, sinMeta = $('r-meta').checked, conOcr = $('r-ocr').checked;
-    let aviso = '', abortar = false, aviso0 = '';
+    let avisoF = '', abortar = false, aviso0 = '';
     if (conOcr) { await ocrCargar(); $('tcancel').disabled = false; dtAbort = () => { abortar = true; api.ocrCancel(); }; }
     const ocultos = conOcr ? await textosOcultos(marcas, pgs) : [];
     const hecho = await editar(async d0 => {
@@ -3290,11 +3290,11 @@ async function aplicarRed() {
       const T = await terminosTapados(pgs, total, d0);   // antes de aplanar: lee las páginas tal como están
       if (!sinMeta) for (const [f, v] of infoV) if (v) ponerInfo(nd, f, v);   // «Quitar también los datos del archivo»: no se copian el título, autor, asunto ni palabras clave
       const fo = await aplanarForm(bytes, d0), d = fo.d;   // un widget arrastraría su /Parent y con él los /Kids (y el valor) de la página tapada
-      if (fo.nivel === 'perdido') aviso = ' Los valores de los campos de las páginas no tapadas se han perdido.';
-      else if (fo.malos.length) aviso = ' Estos campos no se pudieron aplanar y se quitaron: ' + fo.malos.join(', ') + '.';
+      if (fo.nivel === 'perdido') avisoF = ' Los valores de los campos de las páginas no tapadas se han perdido.';
+      else if (fo.malos.length) avisoF = ' Estos campos no se pudieron aplanar y se quitaron: ' + fo.malos.join(', ') + '.';
       limpias.forEach(i => { sinSaltos(d.getPage(i)); limpiarAnotaciones(d.getPage(i)); });
       const copias = await nd.copyPages(d, limpias); let c = 0;
-      let pdfF = pdf; try { pdfF = await abrirPdfjs(await d.save()); } catch {}   // las páginas tapadas se dibujan desde el documento con los campos ya aplanados: sus valores son contenido de la página y se quedan; lo privado ya va tapado en negro
+      let pdfF; try { pdfF = await abrirPdfjs(await d.save()); } catch { throw aviso('No pude preparar las páginas que vas a tapar (los campos del formulario no se dejaron aplanar). No apliqué nada.'); }   // las páginas tapadas se dibujan desde el documento con los campos ya aplanados: sus valores son contenido de la página y se quedan; lo privado ya va tapado en negro
       const ocrRes = []; let hechas = 0;
       if (conOcr) { const ini = await api.ocrInit(OCR_IDIOMAS.some(x => x[0] === cfg.ocrLang) ? cfg.ocrLang : 'spa'); if (ini.error) throw aviso(ini.error); }
       try {
@@ -3319,7 +3319,7 @@ async function aplicarRed() {
         np.setMediaBox(g.x0, g.y0, g.w, g.h); np.setRotation(degrees(g.r));
         np.drawImage(await nd.embedJpg(new Uint8Array(await jpg.arrayBuffer())), {x, y, width: g.W, height: g.H, rotate: degrees(g.r)}); cv.width = cv.height = 0;
       }
-      } finally { if (pdfF !== pdf) pdfF.destroy(); if (conOcr) await api.ocrEnd().catch(() => {}); }
+      } finally { if (pdfF) pdfF.destroy(); if (conOcr) await api.ocrEnd().catch(() => {}); }
       if (ocrRes.length) await ocrAplicar(nd, ocrRes);   // texto invisible de lo que NO se tapó
       const vistos = new Set();
       nd.getPages().forEach((q, i) => { if (!pgs.includes(i)) podarRecursos(q.node, contenidoPag(q.node), vistos); });
@@ -3356,8 +3356,8 @@ async function aplicarRed() {
     }, n === 1 ? 'Información oculta en 1 página' : `Información oculta en ${n} páginas`, {redaccion: true});
     if (!hecho) { if (!red.length) red = marcas; return editar.err || 'No se pudo aplicar la redacción.'; }
     pintarRed(); pintarSel(); titulo(); if (tool === 'ocultar') setTool(null);
-    aviso += aviso0;
-    if (aviso) toast((n === 1 ? 'Información oculta en 1 página.' : `Información oculta en ${n} páginas.`) + aviso, 'Deshacer', deshacer);
+    avisoF += aviso0;
+    if (avisoF) toast((n === 1 ? 'Información oculta en 1 página.' : `Información oculta en ${n} páginas.`) + avisoF, 'Deshacer', deshacer);
   }});
 }
 
