@@ -100,12 +100,15 @@ async function boBuscar() {
         m.rects = boRects(n - 1, m); m.hecho = m.rects.every(r => boYaMarcado(n - 1, r)); m.on = !m.hecho; BO.res.push(m);
       }
       try {                                                     // notas y campos de la página: también llevan texto que puede ser privado
-        for (const an of await (await doc.getPage(n)).getAnnotations()) {
+        const pg = await doc.getPage(n), vp1 = pg.getViewport({scale: 1});
+        for (const an of await pg.getAnnotations()) {
           const quien = an.subtype === 'Widget' ? 'un campo' : 'una nota';
           for (const v of new Set([an.fieldValue, an.contents, an.contentsObj && an.contentsObj.str, an.alternativeText].flat())) {
             if (typeof v !== 'string' || !v.trim()) continue;
             for (const h of boCore(v, terminos, pats, o)) {
-              const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: [], nota: quien}; m.hecho = red.some(z => z.nota && z.i === n - 1 && z.t === h.hit); m.on = !m.hecho; BO.res.push(m);
+              // la caja de la nota o del campo se tapa en negro
+              const rr = an.rect && vp1.convertToViewportRectangle(an.rect), caja = rr ? {x: Math.min(rr[0], rr[2]), y: Math.min(rr[1], rr[3]), w: Math.abs(rr[2] - rr[0]), h: Math.abs(rr[3] - rr[1])} : null;
+              const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: caja && caja.w > 0 && caja.h > 0 ? [{x: caja.x - 1, y: caja.y - 1, w: caja.w + 2, h: caja.h + 2}] : [], nota: quien}; m.hecho = red.some(z => z.nota && z.i === n - 1 && z.t === h.hit); m.on = !m.hecho; BO.res.push(m);
             }
           }
         }

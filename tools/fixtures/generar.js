@@ -229,6 +229,21 @@ function zip(arch) {
     ] }) });
     guardar('patrones.pdf', Buffer.from(await d.save())); }
 
+  // fuga.pdf (T7): 6 páginas; en la 3 hay un nombre en el texto, en un campo de formulario, en una nota y en un FreeText con apariencia, y un sello sin texto buscable.
+  // fuga-sello6.pdf: igual, y un sello en la página 6 cuya apariencia dice el nombre (tapar la 3 debe rechazarse diciendo «página 6, en un sello»).
+  for (const con6 of [false, true]) {
+    const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), ctx = d.context;
+    for (let i = 1; i <= 6; i++) d.addPage([400, 400]).drawText(`Pagina ${i}. ${i === 3 ? 'Cliente: Juan Perez firma aqui.' : 'Texto sin datos.'}`, { x: 30, y: 350, size: 12, font: f });
+    const p3 = d.getPage(2), tf = d.getForm().createTextField('nombre'); tf.setText('Juan Perez'); tf.addToPage(p3, { x: 30, y: 250, width: 200, height: 30, font: f });
+    const mk = (sub, rect, txt, extra = {}) => ctx.register(ctx.obj({ Type: 'Annot', Subtype: sub, Rect: rect, F: 4, AP: { N: ctx.register(ctx.flateStream(Buffer.from(`BT /F1 14 Tf 4 8 Td (${txt}) Tj ET`), { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, rect[2] - rect[0], rect[3] - rect[1]], Resources: { Font: { F1: f.ref } } })) }, ...extra }));
+    const an = p3.node.lookup(PDFName.of('Annots'));
+    an.push(mk('FreeText', [30, 180, 250, 210], 'Juan Perez (freetext)', { Contents: PDFHexString.fromText('Juan Perez'), DA: PDFString.of('/F1 14 Tf') }));
+    an.push(mk('Stamp', [30, 120, 250, 150], 'Sello Juan Perez'));
+    an.push(ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [300, 300, 320, 320], Contents: PDFHexString.fromText('Nota: Juan Perez'), F: 4 })));
+    if (con6) d.getPage(5).node.set(PDFName.of('Annots'), ctx.obj([mk('Stamp', [30, 200, 300, 240], 'Cliente Juan Perez', { Contents: PDFHexString.fromText('sello') })]));
+    guardar(con6 ? 'fuga-sello6.pdf' : 'fuga.pdf', Buffer.from(await d.save()));
+  }
+
   // cortado.pdf: texto.pdf linealizado (la estructura va al principio) y cortado al 60 %: una descarga a medias que sí se puede recuperar en parte
   { const r = await qpdf(['--linearize', '--object-streams=disable', '--', '/in.pdf', '/out.pdf'], { 'in.pdf': new Uint8Array(fs.readFileSync(path.join(out, 'texto.pdf'))) }, ['out.pdf']);
     if (r.out['out.pdf']) { const b = Buffer.from(r.out['out.pdf']); guardar('cortado.pdf', b.subarray(0, Math.floor(b.length * .6))); } else console.log('  cortado.pdf: no se pudo (' + r.log + ')'); }

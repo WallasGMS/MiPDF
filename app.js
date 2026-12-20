@@ -3282,7 +3282,7 @@ async function aplicarRed() {
         if (!pgs.includes(i)) { nd.addPage(copias[c++]); continue; }
         const p = await pdf.getPage(i + 1), b = p.getViewport({scale: 1}), s = Math.min(200 / 72, 6000 / Math.max(b.width, b.height)), vp = p.getViewport({scale: s});
         const cv = document.createElement('canvas'), cx = cv.getContext('2d'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
-        await p.render({canvasContext: cx, viewport: vp, background: '#fff'}).promise;
+        await p.render({canvasContext: cx, viewport: vp, background: '#fff', annotationMode: pdfjsLib.AnnotationMode.DISABLE}).promise;   // sin anotaciones ni campos: su apariencia (un nombre en un campo, un sello) no puede quedar pegada en la imagen
         cx.fillStyle = '#000';
         for (const m of marcas) if (m.i === i) cx.fillRect(Math.min(m.a.x, m.b.x) * s, Math.min(m.a.y, m.b.y) * s, Math.abs(m.b.x - m.a.x) * s, Math.abs(m.b.y - m.a.y) * s);
         if (conOcr) {                                   // el OCR lee la imagen YA tapada: lo oculto no puede volver a salir
