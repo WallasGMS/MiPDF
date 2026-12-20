@@ -214,7 +214,7 @@ let dibId = 0;
 function lienzo(doc, vp1, n, k, texto) {
   const c = document.createElement('canvas');
   c.style.width = vp1.width * k + 'px'; c.style.height = vp1.height * k + 'px';
-  Object.assign(c, {_doc: doc, _n: n, _k: k, _txt: texto, _done: 0});
+  Object.assign(c, {_doc: doc, _n: n, _k: k, _txt: texto, _done: 0, _try: 0}); c.className = 'vacio';   // «vacio»: esqueleto animado hasta que se dibuja
   const io = texto ? ioP : ioT; io.ver.observe(c); io.lib.observe(c);
   return c;
 }
@@ -237,15 +237,26 @@ async function dibujarPagina(c) {
     c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
     const rt = c._rt = p.render({canvasContext: c.getContext('2d'), viewport: vp, annotationMode: c._txt && modoCanvas ? pdfjsLib.AnnotationMode.ENABLE_FORMS : pdfjsLib.AnnotationMode.ENABLE});
     await rt.promise; if (c._rt === rt) c._rt = null;
+    if (vivo()) { c.classList.remove('vacio'); c._try = 0; }
     if (c._txt && vivo()) { await capaTexto(c, p, vivo); if (vivo()) await capaNotas(c, p, vivo); if (vivo()) await capaEnlaces(c, p, vivo); }
     p.cleanup();
-  } catch (e) { if (vivo() && !(e && e.name === 'RenderingCancelledException')) c._done = 0; }     // el documento pudo cambiar mientras tanto
+  } catch (e) {                                      // el documento pudo cambiar mientras tanto
+    if (!vivo() || (e && e.name === 'RenderingCancelledException')) return;
+    c._done = 0;
+    if (c._try++ < 3) setTimeout(() => reobservar(c), 250 * c._try);   // un fallo pasajero no deja la página en blanco: se reintenta si sigue a la vista
+  }
 }
+function reobservar(c) { if (!c.isConnected || c._done) return; const io = c._txt ? ioP : ioT; io.ver.unobserve(c); io.ver.observe(c); }
+function revisarVisibles() {                           // red de seguridad: lo que está a la vista y sigue sin dibujar se vuelve a pedir
+  for (const c of document.querySelectorAll('#viewer canvas.vacio, #thumbs canvas.vacio')) if (!c._done) reobservar(c);
+}
+addEventListener('focus', () => setTimeout(revisarVisibles, 50));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(revisarVisibles, 50); });
 function liberarPagina(c) {
   if (!c._done) return;
   c._done = 0;
   try { c._rt && c._rt.cancel(); } catch {}
-  c._rt = null; c.width = 0; c.height = 0;           // suelta la memoria del lienzo
+  c._rt = null; c.width = 0; c.height = 0; c.classList.add('vacio');   // suelta la memoria del lienzo
   const pg = c._txt && c.parentNode;
   if (pg) pg.querySelectorAll(':scope > .textLayer, :scope > .nl, :scope > .lkl').forEach(e => e.remove());
 }
@@ -319,6 +330,7 @@ async function cargar(b, o = {}) {
   if (!$('find').hidden) buscar(false);
   if (jsBytes !== b) { jsBytes = b; sucio = false; scripts = []; jsListo = false; if ($('jsp').classList.contains('open')) cargarJS(); if (formN) revisarForm(); }
   corregirTamanos(doc, my); pintarMarcadores(doc); ocrDetectar(doc, my);     // en segundo plano
+  setTimeout(revisarVisibles, 600);
   hookCargar && hookCargar();
 }
 async function corregirTamanos(doc, my) {             // lee el tamaño real de cada página sin bloquear la interfaz; el navegador mantiene lo que se está leyendo
@@ -3660,7 +3672,10 @@ async function guardarMini(ruta, doc) {               // miniatura de la primera
 }
 
 // ---------- abrir ----------
-function nuevo(data, nombre) { return cargar(data, {nombre, ancla: 'inicio', nuevo: true}); }
+function nuevo(data, nombre) {                        // si abrir tarda, se dice (un PDF grande puede tardar en leerse)
+  const av = $('abriendo'), t = setTimeout(() => { av.textContent = 'Abriendo «' + nombre + '»…'; av.hidden = false; }, 250);
+  return cargar(data, {nombre, ancla: 'inicio', nuevo: true}).finally(() => { clearTimeout(t); av.hidden = true; });
+}
 async function abrirFichero(f) {                      // f = {name, data, path|null}
   if (ocrEspera(() => abrirFichero(f))) return;
   if (!await confirmarCambios()) return;
