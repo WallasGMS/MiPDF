@@ -342,6 +342,20 @@ fieldset.fs legend{padding:0;margin-bottom:4px}
 .ilist li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ilist .btn.ic{width:30px;height:30px}
 .ilist .btn svg.i{width:15px;height:15px}
+.imbarra{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.imbarra .btn.ic{width:34px;height:34px}
+.igrid{list-style:none;margin:0;padding:8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.igrid li{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px 4px;border:2px solid transparent;border-radius:8px;cursor:grab;background:var(--bg,transparent)}
+.igrid li:focus-visible,.igrid li[aria-selected=true]{border-color:var(--ink);outline:none}
+.igrid li:focus-visible{box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--ink)}
+.igrid li.sobre{border-style:dashed;border-color:var(--ink)}
+.igrid li.arrastra{opacity:.45}
+.igrid .imcaja{width:96px;height:96px;display:grid;place-items:center;overflow:hidden}
+.igrid canvas{width:96px;height:96px;transition:transform .12s}
+.igrid li b{position:absolute;top:4px;left:6px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ink,#222);color:var(--paper,#fff);font-size:12px;line-height:20px;text-align:center}
+.igrid li small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.igrid li.mala small::after{content:' (sin vista previa)'}
+@media (prefers-reduced-motion:reduce){.igrid canvas{transition:none}}
 #formbar{display:flex;align-items:center;gap:2px}
 #formbar[hidden]{display:none}
 #fbn{font-weight:600;margin:0 6px 0 2px;white-space:nowrap}

@@ -231,8 +231,8 @@ for k in range(1, 6):
     d.text((300, 300), 'Documento escaneado, pagina %d' % k, fill=20, font=fuente(90))
     for i in range(18): d.text((300, 520 + i * 120), 'Linea %d de texto escaneado de prueba con palabras.' % (i + 1), fill=40, font=fuente(56))
     im.save(os.path.join(out, 'esc%d.jpg' % k), quality=95, dpi=(300, 300))
-for o in (6, 8):
-    im = Image.new('RGB', (1200, 1600), (200, 220, 255)); d = ImageDraw.Draw(im); d.text((100, 100), 'ARRIBA (orientacion EXIF %d)' % o, fill=(0, 0, 0), font=fuente(70)); d.rectangle((50, 50, 1150, 1550), outline=(255, 0, 0), width=8)
+for o in (3, 6, 8):
+    im = Image.new('RGB', (1200, 1600), (200, 220, 255)); d = ImageDraw.Draw(im); d.text((100, 100), 'ARRIBA (orientacion EXIF %d)' % o, fill=(0, 0, 0), font=fuente(70)); d.rectangle((50, 50, 1150, 1550), outline=(255, 0, 0), width=8); d.rectangle((60, 160, 460, 560), fill=(220, 30, 30)); d.rectangle((740, 1240, 1140, 1540), fill=(30, 60, 220))
     ex = Image.Exif(); ex[0x0112] = o; im.save(os.path.join(out, 'fotos', 'foto-exif%d.jpg' % o), exif=ex, quality=90)
 im = Image.new('RGBA', (600, 400), (0, 0, 0, 0)); d = ImageDraw.Draw(im); d.ellipse((50, 50, 550, 350), fill=(255, 0, 0, 160)); im.save(os.path.join(out, 'fotos', 'alfa.png'))
 try: Image.new('RGB', (800, 600), (30, 160, 90)).save(os.path.join(out, 'fotos', 'imagen.webp'))

@@ -2159,100 +2159,12 @@ async function propiedades() {
   }});
 }
 
-// --- 4. crear PDF desde imágenes / añadir imágenes como páginas ---
+// --- 4 y 5. imágenes a PDF y PDF a imágenes: viven en imagenes.js (se carga al usarlas) ---
 const PAGINAS = {a4: [595.28, 841.89], carta: [612, 792]};
-async function armarImagenes(d, imgs, o) {
-  for (const im of imgs) {
-    let e; try { e = im.tipo === 'png' ? await d.embedPng(im.data) : await d.embedJpg(im.data); } catch { throw new Error(`No se pudo leer «${im.name}». Quítala de la lista y vuelve a intentarlo.`); }
-    const w = e.width, h = e.height, m = o.m;
-    let pw, ph, s;
-    if (o.tam === 'fit') { s = Math.min(.75, 1200 / Math.max(w, h)); pw = w * s + 2 * m; ph = h * s + 2 * m; }   // 96 ppp, con tope: el PDF admite páginas de hasta 14 400 pt
-    else { [pw, ph] = PAGINAS[o.tam]; if (o.auto && w > h) [pw, ph] = [ph, pw]; s = Math.min((pw - 2 * m) / w, (ph - 2 * m) / h); }
-    const dw = w * s, dh = h * s;
-    d.addPage([pw, ph]).drawImage(e, {x: (pw - dw) / 2, y: (ph - dh) / 2, width: dw, height: dh});
-  }
-}
-async function desdeImagenes(anadir) {
-  if (anadir && !pdf) return;
-  const imgs = [], avisos = [];
-  const traer = async () => {
-    const r = await api.openImages(); if (!r) return false;
-    for (const f of r.files || []) { const tipo = tipoImagen(f.data); if (tipo) imgs.push({name: f.name, data: f.data, tipo}); else avisos.push(`«${f.name}»: no es un PNG ni un JPG válido`); }
-    avisos.push(...(r.errors || [])); return true;
-  };
-  if (!await traer()) return;
-  if (!imgs.length) return toast(avisos[0] ? 'No se pudo usar la imagen: ' + avisos[0] : 'No elegiste ninguna imagen');
-  let mTocado = false;
-  const pintaLista = foco => {
-    const ul = $('i-lista'); ul.innerHTML = '';
-    imgs.forEach((im, k) => {
-      const li = document.createElement('li'); li.appendChild(Object.assign(document.createElement('span'), {textContent: `${k + 1}. ${im.name}`, title: im.name}));
-      const acc = [['up', 'Subir', () => { [imgs[k - 1], imgs[k]] = [imgs[k], imgs[k - 1]]; }, k === 0], ['down', 'Bajar', () => { [imgs[k + 1], imgs[k]] = [imgs[k], imgs[k + 1]]; }, k === imgs.length - 1], ['close', 'Quitar', () => imgs.splice(k, 1), false]];
-      for (const [ic, tt, fn, off] of acc) {
-        const b = Object.assign(document.createElement('button'), {type: 'button', className: 'btn ic', title: tt + ' ' + im.name, innerHTML: icono(ic)}); b.setAttribute('aria-label', tt + ' ' + im.name); b.disabled = off;
-        b.onclick = () => { fn(); pintaLista(); }; li.appendChild(b);
-      }
-      ul.appendChild(li);
-    });
-    $('i-av').textContent = avisos.length ? 'No se pudieron usar: ' + avisos.join('; ') + '.' : '';
-    $('tok').disabled = !imgs.length;
-  };
-  dialogo({titulo: anadir ? 'Añadir imágenes como páginas' : 'Crear PDF desde imágenes', verbo: anadir ? 'Añadir las páginas' : 'Crear PDF', ancho: 520, cuerpo: box => {
-    campos(box, `<div class="fld"><span id="i-l">Imágenes (una por página)</span><ul id="i-lista" class="ilist" aria-labelledby="i-l"></ul>
-      <p class="note" id="i-av" role="status"></p><div><button type="button" class="btn" id="i-mas">${icono('plus')}Añadir más imágenes</button></div></div>
-      <div class="two"><label class="fld"><span>Tamaño de página</span><select id="i-t"><option value="fit">Ajustar a la imagen</option><option value="a4">A4</option><option value="carta">Carta</option></select></label>
-      <label class="fld"><span>Margen (mm)</span><input type="number" id="i-m" min="0" max="50"></label></div>
-      <label class="rad"><input type="checkbox" id="i-a" checked> Girar la página según la imagen (vertical u horizontal)</label>`);
-    $('i-t').value = 'fit'; $('i-m').value = 0; $('i-a').disabled = true;
-    $('i-m').oninput = () => { mTocado = true; };
-    $('i-t').onchange = () => { $('i-a').disabled = $('i-t').value === 'fit'; if (!mTocado) $('i-m').value = $('i-t').value === 'fit' ? 0 : 10; };
-    $('i-mas').onclick = async () => { if (await traer()) pintaLista(); };
-    pintaLista();
-  }, ok: async () => {
-    if (!imgs.length) return 'Elige al menos una imagen.';
-    const o = {tam: $('i-t').value, auto: $('i-a').checked, m: pt(num('i-m', 0, 50, 0))}, n = imgs.length;
-    if (anadir) return enDoc(d => armarImagenes(d, imgs, o), n === 1 ? 'Se añadió 1 página' : `Se añadieron ${n} páginas`);
-    if (!await confirmarCambios()) return false;
-    const d = await crearPdf(); await armarImagenes(d, imgs, o);
-    const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;     // es un documento nuevo: nada del anterior (protección, solo lectura, ruta) se hereda
-    try { await nuevo(await d.save(), n === 1 ? imgs[0].name.replace(/\.[^.]+$/, '') + '.pdf' : 'Imágenes.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
-    cif = null; cifSucio = false; rutaAbierta = null;
-    await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();     // documento nuevo sin ruta: Ctrl+S pedirá «Guardar como»
-    toast(n === 1 ? 'PDF creado. Guárdalo con Ctrl+S' : `PDF creado con ${n} páginas. Guárdalo con Ctrl+S`);
-  }});
-}
-
-// --- 5. exportar páginas como PNG ---
-function exportarPng() {
-  let getIdx = () => [];
-  const medida = async () => {
-    const idx = getIdx(), res = +$('e-r').value; if (!idx.length) return;
-    const v = (await pdf.getPage(idx[0] + 1)).getViewport({scale: res});
-    $('e-m').textContent = `Cada imagen medirá unos ${Math.round(v.width)} × ${Math.round(v.height)} px.`;
-  };
-  dialogo({titulo: 'Exportar como imágenes', verbo: 'Guardar imágenes', ancho: 460, cuerpo: box => {
-    const f = campos(box, '');
-    getIdx = ambito(f, {actual: true, cambio: medida});
-    f.insertAdjacentHTML('beforeend', `<label class="fld"><span>Calidad</span><select id="e-r"><option value="1">1x · 72 ppp (pantalla)</option><option value="2">2x · 144 ppp</option><option value="3">3x · 216 ppp (impresión)</option></select><small id="e-m"></small></label>
-      <p class="note">Te pido una carpeta y guardo un archivo por página, con nombres como nombre_p3.png.</p>`);
-    $('e-r').value = '2'; $('e-r').onchange = medida; medida();
-  }, ok: async () => {
-    const idx = getIdx(), res = +$('e-r').value, files = [];
-    if (!idx.length) return 'No hay páginas que exportar.';
-    for (const [k, i] of idx.entries()) {
-      $('tok').textContent = `Preparando ${k + 1} de ${idx.length}…`;
-      const p = await pdf.getPage(i + 1), b = p.getViewport({scale: 1}), vp = p.getViewport({scale: Math.min(res, 8000 / Math.max(b.width, b.height))});   // tope: los lienzos enormes fallan
-      const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
-      await p.render({canvasContext: cv.getContext('2d'), viewport: vp, background: '#fff'}).promise;
-      const blob = await new Promise(r => cv.toBlob(r, 'image/png')); if (!blob) throw new Error('no se pudo crear la imagen de la página ' + (i + 1));
-      files.push({name: `${base()}_p${i + 1}.png`, data: new Uint8Array(await blob.arrayBuffer())}); cv.width = cv.height = 0;
-    }
-    $('tok').textContent = 'Guardando…';
-    const n = await api.saveImages(files);
-    if (!n) return false;
-    toast(n === 1 ? '1 imagen guardada en la carpeta' : `${n} imágenes guardadas en la carpeta`);
-  }});
-}
+let imgP = null;
+const imgCargar = () => imgP ||= cargarPL().then(() => cargarScript('imagenes.js')).catch(e => { imgP = null; throw e; });
+const imagenesAPdf = anadir => hacer(async () => { if (anadir && !pdf) return; await imgCargar(); if (anadir && !await aplicarTodo()) return; imgsAPdf(anadir); });
+const exportarPng = hacer(async () => { if (!pdf) return; await imgCargar(); if (!await aplicarTodo()) return; pdfAImagenes(); });
 
 // --- 6. formularios: rellenar sobre la página (como Acrobat Reader) y editar campos ---
 // Los controles son HTML propio colocado con el rect de cada widget (page.getAnnotations()), no la AnnotationLayer de pdf.js:
@@ -3274,9 +3186,9 @@ const CMD = [
   {g: 'Imágenes', ic: 'images', t: 'Extraer imágenes', d: 'Saca las fotos, logotipos y sellos que son imágenes dentro del PDF.', f: () => extraerHerr('imagenesDialogo')(), kw: 'extraer imagenes fotos logo sello guardar jpg png'},
   {g: 'Imágenes', ic: 'crop', t: 'Recortar zona como imagen', d: 'Guarda un logotipo, sello o dibujo como PNG transparente, sin texto.', f: () => extraerHerr('zonaDialogo')(), kw: 'recortar zona logo sello marca de agua dibujo vectorial png transparente captura'},
   {g: 'Imágenes', ic: 'download', t: 'Exportar páginas sin texto', d: 'Guarda páginas como PNG sin letras y con fondo transparente.', f: () => extraerHerr('paginaSinTextoDialogo')(), kw: 'png sin texto transparente fondo'},
-  {g: 'Imágenes', ic: 'download', t: 'Exportar como imágenes', d: 'Guarda páginas como archivos PNG.', f: () => exportarPng(), kw: 'png guardar paginas'},
-  {g: 'Imágenes', ic: 'images', t: 'Crear PDF desde imágenes', d: 'Junta fotos o capturas en un PDF nuevo.', f: () => desdeImagenes(false), libre: true, kw: 'fotos jpg png'},
-  {g: 'Imágenes', ic: 'imgplus', t: 'Añadir imágenes como páginas', d: 'Pon cada imagen en una página nueva, al final.', f: () => desdeImagenes(true), edita: true},
+  {g: 'Imágenes', ic: 'download', t: 'Exportar como imágenes', d: 'Guarda páginas como imágenes JPG o PNG, a la resolución que elijas.', f: exportarPng, kw: 'png jpg jpeg guardar paginas convertir imagen'},
+  {g: 'Imágenes', ic: 'images', t: 'Crear PDF desde imágenes', d: 'Junta fotos o capturas (JPG, PNG, WEBP, BMP, GIF) en un PDF nuevo.', f: imagenesAPdf(false), libre: true, kw: 'fotos jpg png'},
+  {g: 'Imágenes', ic: 'imgplus', t: 'Añadir imágenes como páginas', d: 'Pon cada imagen en una página nueva, al final.', f: imagenesAPdf(true), edita: true},
   {g: 'Avanzado', ic: 'code', t: 'Ver JavaScript', d: 'Mira, cambia o quita el código que lleva el PDF por dentro.', f: () => abrirJS(), edita: true, kw: 'js scripts codigo'}
 ];
 let hVis = [], hAct = -1;
@@ -3534,8 +3446,8 @@ async function abrirImagen(f) {
   if (ocrEspera(() => abrirImagen(f))) return;                       // una foto o captura abierta como documento: PDF nuevo de una página, sin ruta (se guarda con «Guardar como»)
   if (!await confirmarCambios()) return;
   try {
-    await cargarPL(); const d = await PDFDocument.create();
-    await armarImagenes(d, [{name: f.name, data: f.data, tipo: f.type || tipoImagen(f.data)}], {tam: 'fit', m: 0});
+    await imgCargar(); const d = await PDFDocument.create();
+    await imPagina(d, {name: f.name, data: f.data, rot: 0}, {tam: 'fit', ori: 'auto', m: 0});
     const out = await d.save(), prev = {soloLectura, claveLect};
     soloLectura = ''; claveLect = undefined;
     try { await nuevo(out, f.name.replace(/\.\w+$/, '') + '.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }

@@ -35,6 +35,7 @@
       "unir.js",
       "comprimir.js",
       "comprimir-worker.js",
+      "imagenes.js",
       "lib/**",
       "icon.png",
       "!**/*.map",

@@ -225,7 +225,7 @@ const MB = 1024 * 1024;
 const FILTROS_ABRIR = {
   pdf: { filtros: [{ name: 'Documentos PDF', extensions: ['pdf'] }], max: 200 * MB, que: 'un PDF',
     ok: d => { const h = Buffer.from(d.subarray(0, 1024)).toString('latin1'); return h.includes('%PDF-'); } },     // como Acrobat y pdf.js: la cabecera puede ir en los primeros 1024 bytes
-  imagen: { filtros: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] }], max: 40 * MB, que: 'una imagen válida',
+  imagen: { filtros: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'heic', 'heif', 'tif', 'tiff'] }], max: 40 * MB, que: 'una imagen válida',
     ok: d => !!tipoImg(d) || (d.length > 12 && d.subarray(0, 4).toString() === 'RIFF' && d.subarray(8, 12).toString() === 'WEBP') || (d[0] === 0x42 && d[1] === 0x4D) || d.subarray(0, 4).toString() === 'GIF8' },
   office: { filtros: [{ name: 'Word y Excel', extensions: ['docx', 'xlsx'] }], max: 100 * MB, que: 'un documento de Office moderno (.docx o .xlsx)',
     ok: d => d.length > 4 && d[0] === 0x50 && d[1] === 0x4B && d[2] === 3 && d[3] === 4 },
@@ -245,7 +245,7 @@ async function leerVarios(rutas, def) {
       if (total + st.size > MAX_TOTAL) { errors.push('Son demasiados datos de una vez: elige menos archivos.'); break; }
       const data = new Uint8Array(await fs.promises.readFile(p));
       total += data.length;
-      if (!data.length || !def.ok(Buffer.from(data.buffer, data.byteOffset, data.length))) { errors.push(`«${n}» no es ${def.que}`); continue; }
+      if (!data.length || !def.ok(Buffer.from(data.buffer, data.byteOffset, data.length))) { errors.push(def.que === 'una imagen válida' && /\.(heic|heif|tiff?)$/i.test(n) ? `«${n}» es HEIC o TIFF y no lo puedo leer: conviértela a JPG primero` : `«${n}» no es ${def.que}`); continue; }
       files.push({ id: 'f' + (++idArchivo), name: n, data });
     } catch { errors.push(`«${n}» no se pudo leer`); }
   }
@@ -282,11 +282,12 @@ const MAX_GEN = 1.5 * 1024 * 1024 * 1024;
 // Guardado genérico (T0): {sufijo, ext, n?, pagina?, data}. El nombre es <base del documento>-<sufijo>[-p<pagina>][-<n>].<ext>; el renderer solo elige de listas blancas.
 const SUFIJOS = new Set(['dividido', 'parte', 'extracto', 'pagina', 'pares', 'impares', 'comprimido', 'reparado', 'pdfa', 'convertido', 'imagen', 'texto', 'resumen']);
 const EXT_GEN = new Set(['pdf', 'jpg', 'png', 'docx', 'xlsx', 'pptx', 'md', 'txt']);
-const baseDoc = () => {                                    // nombre del documento abierto, sin extensión, sin caracteres prohibidos en Windows y con 80 como máximo
-  let b = String(docName || '').replace(/\.pdf$/i, '').replace(/[<>:"\/\\|?*\u0000-\u001f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/^\.+/, '').replace(/[. ]+$/, '').trim().slice(0, 80).replace(/[. ]+$/, '');
+const baseLimpia = (s, ext) => {                                    // nombre del documento abierto, sin extensión, sin caracteres prohibidos en Windows y con 80 como máximo
+  let b = String(s || '').replace(ext || /\.pdf$/i, '').replace(/[<>:"\/\\|?*\u0000-\u001f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/^\.+/, '').replace(/[. ]+$/, '').trim().slice(0, 80).replace(/[. ]+$/, '');
   if (!b || /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)(\.|$)/i.test(b)) b = 'documento';   // Windows reserva el nombre aunque lleve «.algo» detrás
   return b;
 };
+const baseDoc = () => baseLimpia(docName);
 const bytesOk = (ext, d) => {                              // los primeros bytes han de coincidir con el tipo
   if (!(d instanceof Uint8Array) || !d.length) return false;
   if (ext === 'pdf') return d.length > 5 && d[0] === 0x25 && d[1] === 0x50 && d[2] === 0x44 && d[3] === 0x46 && d[4] === 0x2D;
@@ -316,6 +317,11 @@ function escribirNuevo(dir, nombre, data) {                // nunca pisa: si el 
   } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
 }
 function nombreGen(f) {
+  if (f && f.tipo === 'propio') {                          // nombre dado por el renderer (solo el texto: aquí se limpia); lo usan «imágenes a PDF» y «PDF a imágenes»
+    if (!(f.ext === 'pdf' || f.ext === 'jpg' || f.ext === 'png') || typeof f.base !== 'string') return null;
+    if (f.data !== undefined && !bytesOk(f.ext, f.data)) return null;
+    return baseLimpia(f.base, /\.[a-z0-9]{1,5}$/i) + '.' + f.ext;
+  }
   if (f && f.sufijo !== undefined) return nombreSuf(f, true);
   if (!f || !entero(f.pagina, 1e6) || !entero(f.n, 1e6) || !(f.ext === 'png' || f.ext === 'jpg')) return null;
   const d = f.data instanceof Uint8Array ? f.data : null;
@@ -339,9 +345,9 @@ ipcMain.handle('save-gen-ini', async (_e, cuantos, muestra) => {
   let dir = process.env.MIPDF_TEST_SAVE_DIR && !app.isPackaged ? process.env.MIPDF_TEST_SAVE_DIR : null, uno = null;   // la variable solo vale en desarrollo (pruebas)
   try {
     if (!dir && cuantos === 1) {
-      const nuevo = muestra && muestra.sufijo !== undefined;
+      const nuevo = muestra && (muestra.sufijo !== undefined || muestra.tipo === 'propio' && muestra.ext === 'pdf');
       const r = nuevo
-        ? await dialog.showSaveDialog(win, { title: 'Guardar', defaultPath: nombreSuf(muestra, false) || 'documento.pdf', filters: [{ name: FILTROS_GEN[muestra.ext] || 'Archivo', extensions: [muestra.ext] }] })
+        ? await dialog.showSaveDialog(win, { title: 'Guardar', defaultPath: (muestra.tipo === 'propio' ? nombreGen(muestra) : nombreSuf(muestra, false)) || 'documento.pdf', filters: [{ name: FILTROS_GEN[muestra.ext] || 'Archivo', extensions: [muestra.ext] }] })
         : await dialog.showSaveDialog(win, { title: 'Guardar imagen', defaultPath: (muestra && nombreGen({ ...muestra, data: muestra.ext === 'jpg' ? Uint8Array.of(0xFF, 0xD8, 0xFF) : Uint8Array.of(0x89, 0x50, 0x4E, 0x47) })) || 'imagen.png', filters: [{ name: 'Imagen PNG o JPEG', extensions: ['png', 'jpg'] }] });
       if (r.canceled || !r.filePath) return { ok: false };
       uno = r.filePath;

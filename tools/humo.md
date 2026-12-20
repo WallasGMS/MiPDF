@@ -36,3 +36,9 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - `imagenes.pdf` con Máxima y con Poca: tamaños ordenados; texto, enlaces, marcadores y el campo «comentario» intactos.
 - `escaneado-100.pdf` (generar con `--grande`): < 60 s, Cancelar a mitad no cambia nada.
 - Abrir `danado-corte.pdf`: aparece «Este PDF parece dañado» (oferta automática); `danado.pdf` (sin xref ni trailer) también se repara: «Recuperé las 10 páginas.» y se abre sin ruta. `danado-parcial.pdf` (Ctrl+K «Reparar PDF…»): «Recuperé 10 de 12 páginas. Las páginas 4 y 9…». `danado-corte.pdf`: «demasiado dañado».
+
+## T4: imágenes y PDF
+- Ctrl+K «Crear PDF desde imágenes» con `fotos/` (EXIF 3, 6 y 8, `alfa.png`, `imagen.webp`) y una `.bmp`/`.gif` propias: las miniaturas salen derechas, Alt+flechas reordena, R gira, el PDF resultante se ve igual en Mi PDF y en Edge (comprobarlo a mano: las bandas roja arriba a la izquierda y azul abajo a la derecha de la foto original).
+- Una `.heic` dice «conviértela a JPG primero». «Un PDF por imagen» guarda un PDF por foto sin pisar nada.
+- «Añadir imágenes como páginas» a `texto.pdf`: Ctrl+Z lo deja como estaba.
+- «Exportar como imágenes» de `grande.pdf`, páginas 1-50 a 150 ppp JPG: unos segundos, nombres `grande-pagina-001.jpg`; Cancelar en 300 ppp para en menos de un segundo.
