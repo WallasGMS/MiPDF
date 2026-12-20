@@ -153,10 +153,31 @@ function fiQuitarFondo(an, pos, tinta) {
   const rl = new Int32Array(np);
   for (let i = 0; i < n; i++) { const e = etq[i]; if (e && !esTabla[e]) { const x = i % w, y = (i - x) / w; if (enRaya(colN, colA, colZ, x, h) || enRaya(filN, filA, filZ, y, w)) rl[e]++; } }
   const raya2 = k => areas[k] >= 6 && rl[k] >= .8 * areas[k];
-  let mayor = 0; for (let k = 1; k < np; k++) if (!esTabla[k] && !raya(k) && !raya2(k) && areas[k] > mayor) mayor = areas[k];       // (con bucle: un Math.max(...) con miles de trozos desborda la pila)
+  // rayas rotas por la luz o el JPEG: trozos finos y rectos alineados en una misma columna (o fila), de los que al menos uno llega al marco; si juntos cubren > 40 % de la foto son una raya (el margen de un cuaderno), no una firma
+  const rotas = new Uint8Array(np);
+  for (const vert of [true, false]) {
+    const L = vert ? h : w, fin = [];
+    for (let k = 1; k < np; k++) {
+      if (!areas[k]) continue; const c = cajas[k], bw = c.bx1 - c.bx0 + 1, bh = c.by1 - c.by0 + 1, gr = vert ? bw : bh, la = vert ? bh : bw;
+      if (gr <= 6 && la >= 10 * gr && la >= 12) fin.push({k, pos: vert ? (c.bx0 + c.bx1) / 2 : (c.by0 + c.by1) / 2, la, lo: vert ? c.by0 : c.bx0, hi: vert ? c.by1 : c.bx1, marco: vert ? c.by0 <= 2 || c.by1 >= h - 3 : c.bx0 <= 2 || c.bx1 >= w - 3});
+    }
+    fin.sort((a, b) => a.pos - b.pos);
+    for (let i = 0; i < fin.length;) {
+      let j = i + 1; while (j < fin.length && fin[j].pos - fin[j - 1].pos <= 3) j++;
+      const g = fin.slice(i, j), iv = g.map(f => [f.lo, f.hi]).sort((a, b) => a[0] - b[0]); let tot = 0, marco = false, fin0 = -1; for (const [a, b] of iv) { const a2 = Math.max(a, fin0 + 1); if (b >= a2) tot += b - a2 + 1; fin0 = Math.max(fin0, b); } for (const f of g) marco = marco || f.marco;
+      if (marco && tot > .4 * L) {
+        for (const f of g) rotas[f.k] = 1;
+        let o0 = 1e9, o1 = -1; for (const f of g) { const c = cajas[f.k]; o0 = Math.min(o0, vert ? c.bx0 : c.by0); o1 = Math.max(o1, vert ? c.bx1 : c.by1); }
+        for (let k = 1; k < np; k++) { if (!areas[k]) continue; const c = cajas[k], a0 = vert ? c.bx0 : c.by0, a1 = vert ? c.bx1 : c.by1; if (a1 - a0 < 6 && a0 >= o0 - 2 && a1 <= o1 + 2) rotas[k] = 1; }       // los restos diminutos de la misma raya
+      }
+      i = j;
+    }
+  }
+  const raya3 = k => rotas[k] === 1;
+  let mayor = 0; for (let k = 1; k < np; k++) if (!esTabla[k] && !raya(k) && !raya2(k) && !raya3(k) && areas[k] > mayor) mayor = areas[k];       // (con bucle: un Math.max(...) con miles de trozos desborda la pila)
   const sinTabla = mayor >= Math.max(40, n * 5e-5);             // si no queda ningún trozo grande, lo que toca el marco no se descarta por pegarse a él (firma recortada justa): solo si es una losa
   const fuera = new Uint8Array(np);
-  for (let k = 1; k < np; k++) fuera[k] = raya(k) || raya2(k) || (sinTabla ? esTabla[k] : toca(cajas[k]) && losa(k)) ? 1 : 0;
+  for (let k = 1; k < np; k++) fuera[k] = raya(k) || raya2(k) || raya3(k) || (sinTabla ? esTabla[k] : toca(cajas[k]) && losa(k)) ? 1 : 0;
   if (sinTabla) {                                               // todo lo firme a menos de 4 px de la mesa descartada (grano, rayitas del borde del papel) tampoco es firma
     const cerca = new Uint8Array(n); let qa = 0, qb = 0;
     for (let i = 0; i < n; i++) { const e = etq[i]; if (e && esTabla[e]) { cerca[i] = 1; pila[qb++] = i; } }
