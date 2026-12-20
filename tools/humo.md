@@ -67,6 +67,12 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - `patrones.pdf` con las 7 casillas de datos: 15 resultados (2 correos, 3 teléfonos, 2 DNI/NIE, 1 IBAN, 1 tarjeta, 3 fechas, 3 importes) y ni el pedido 20240315001, ni v1.2.3, ni 32/13/2024, ni el IBAN ni la tarjeta con el control mal.
 
 
+## T8: Comparar PDF
+- `node tools/comparar-prueba.js` (1220 comprobaciones del núcleo, ~2 s). `node tools/fixtures/generar.js` crea `v1/v2.pdf` y `comp100a/b.pdf`.
+- Abre `v1.pdf` → Ctrl+K «Comparar con otro PDF…» → `v2.pdf`: 4 cambios: «revisado» (página 2), párrafo añadido (3), la 6 del anterior movida a la 4 y la 5 borrada. F7 / Mayús+F7 recorren; la lista lateral lleva a cada uno. «Intercambiar» invierte rojo y verde. «Desplazamiento libre» suelta las dos columnas.
+- «Superponer»: magenta solo anterior, cian solo nuevo; el deslizador atenúa la diferencia. «Guardar informe» → abrirlo: portada con el resumen, resaltado verde en la página 2 y la 3, y al final la página 5 tachada.
+- Dos copias del mismo PDF: «No hay diferencias». `escaneado.pdf` con sí mismo: aviso de OCR; «Reconocer texto» tarda ~25 s y acaba en «No hay diferencias». `clave.pdf` (1234) pide la contraseña. Esc cierra y Ctrl+K lo abre de nuevo. Claro y oscuro.
+
 ## Firma desde foto: banco de pruebas
 - `node tools/firma-suite.js` (tarda ~1 min por semilla; `FIRMA_SEMILLAS=0,1,2,3` ejecuta cuatro, `FIRMA_VOLCAR=carpeta` guarda cada resultado como .pgm): genera 16 casos (mesa, mesa2, limpia, clara, gris, fina, acentos, borde, justa, rayado, cafe, calida, mesa-opus, mesa-opus6, mesa-desc, mesa-peq) y mide además 9 fotos fijas de Opus (`tools/fixtures/firma-opus`, casos `opus-*`, una vez por ejecución) y decide por IoU estricto, trozos frente a la verdad, pérdida, sueltos, recorte y rasgos finos. Con las cuatro semillas, 72 de 73 (falla el segundo punto de la i de `fina` en la semilla 2).
 - `fuga.pdf` (nombre en el texto, en un campo, en una nota y en un FreeText de la pág. 3): buscar «Juan Perez» con palabra completa da 4 coincidencias; marcarlas y aplicar deja la caja del campo y la del FreeText en negro, sin ninguna anotación en la página 3 (y un sello sin texto de la misma página no se pega en la imagen).

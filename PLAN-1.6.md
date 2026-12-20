@@ -398,6 +398,21 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
   - Documentos idénticos → «No hay diferencias».
   - Todo usable con teclado; contraste correcto en oscuro.
 
+**Hecho (T8)**
+- Ctrl+K «Comparar con otro PDF…» (el abierto es el anterior, eliges el nuevo) y «Comparar dos PDF…» (libre). Vista a pantalla completa (`<dialog>` modal: foco atrapado, Esc cierra, el resto de atajos no se cuelan) con dos columnas, desplazamiento unido o libre, botón «Intercambiar» y lista de cambios con contadores. Módulos `comparar-nucleo.js` (puro, con autopruebas en `tools/comparar-prueba.js`: 1220 comprobaciones) y `comparar.js` (interfaz), cargados al usarlo y en `build.files`. Sin dependencias nuevas: el Myers es propio (~40 líneas), no hizo falta jsdiff.
+- **Texto**: tokens (palabras y signos) con Myers O(ND); borrado = rojo + línea de tachado + recuadro, añadido = verde + subrayado (no solo color). Páginas alineadas por parecido ponderado (idf²; Dice y contención): primero las idénticas en orden (anclas), luego las idénticas fuera de orden = movidas, luego las cambiadas en los huecos entre anclas (> 0,5) y por último movidas y retocadas (≥ 0,85); el resto, borradas o nuevas. F7 / Mayús+F7 recorren los cambios (dan la vuelta), `aria-live` anuncia «Cambio 3 de 12. Página 2: …». Cada cambio de la lista es un botón.
+- **Superponer**: las dos páginas a la misma escala; R = luminancia del nuevo, G = la del anterior, B = la mayor: solo anterior = magenta, solo nuevo = cian, en los dos = negro; deslizador «Opacidad de la diferencia» (sobre la página nueva atenuada) y por página «N % distinto» o «Sin diferencias visibles». Leyenda con texto y recuadros de color.
+- **Guardar informe**: el PDF nuevo con anotaciones reales (Highlight verde en lo añadido con «Antes decía: …» en su contenido; nota `Text` roja donde se borró algo; Highlight en páginas nuevas y movidas), una portada (o varias) con el resumen y la lista de cambios, y al final las páginas borradas del anterior copiadas como imagen con `StrikeOut` sobre cada palabra (máx. 30). Si el documento abierto está cifrado se vuelve a cifrar con `conProteccion`. Pasa `qpdf --check` (0 avisos).
+- Sin texto: aviso «Los dos PDF no tienen texto (parece un escaneo)» con «Reconocer texto (OCR)» (en memoria, no cambia ningún PDF, barra y Cancelar) y «Comparar superpuestos». Idénticos: «No hay diferencias» (y, si solo el texto coincide, «Ver superpuestos»). Cifrados: se pide la contraseña con el nombre del archivo.
+- Medido: `v1/v2` → «revisado» añadido, párrafo añadido en la 3, página 5 borrada y la 6 movida (como movida); 100 páginas frente a 100 (`comp100a/b.pdf`): 5 palabras, una borrada y una nueva en 0,85 s desde elegir hasta ver la vista (núcleo 60 ms), 14 ms por fotograma al desplazar; 300 páginas de 400 palabras en 1,9 s (prueba del núcleo); OCR de 10 páginas escaneadas en 25 s.
+
+**Límites conocidos (T8)**
+- Una página movida y además muy retocada (parecido < 0,85) sale como borrada + nueva. Dos páginas muy parecidas por plantilla (solo cambia una cifra) se emparejan en su sitio si no hay una idéntica en otro sitio.
+- El resaltado de palabras reparte el ancho del trozo de texto por letra (como Ctrl+F): en fuentes muy distintas de Arial puede caer unos píxeles corrido. Las columnas de texto se leen por trozos de pdf.js: un texto en varias columnas se compara en el orden en que el PDF lo guarda.
+- Lo borrado dentro de una página no tiene dónde marcarse en el PDF nuevo: en el informe va como nota roja con el texto borrado; las páginas borradas enteras sí van tachadas (como imagen, sin texto seleccionable).
+- Con más de 500 cambios la lista lateral muestra los 500 primeros (F7 sigue con todos). Sin tope de páginas, pero con más de 500 × 500 páginas el parecido solo se mira cerca de la diagonal.
+- Superponer no alinea (no corrige giros ni desplazamientos): pensado para planos y escaneos bien encuadrados.
+
 #### T9 · PDF a Markdown / Texto y PDF a PowerPoint
 - **PDF a Markdown** (sin IA), por heurística sobre `getTextContent` + estilos:
   - Títulos `#`–`###` por rangos de tamaño de fuente (k-means de 3–4 grupos).

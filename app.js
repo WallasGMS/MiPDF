@@ -3781,6 +3781,7 @@ api.onOpenRequest(abrirRuta);
 // ---------- atajos ----------
 const ATAJOS = [
   ['Archivo', [['Abrir un PDF', 'Ctrl+O'], ['Guardar', 'Ctrl+S'], ['Guardar como…', 'Ctrl+Mayús+S'], ['Imprimir', 'Ctrl+P'], ['Deshacer', 'Ctrl+Z']]],
+  ['Comparar PDF', [['Abrir la comparación', 'Ctrl+K → «Comparar»'], ['Cambio siguiente', 'F7'], ['Cambio anterior', 'Mayús+F7'], ['Cerrar', 'Esc']]],
   ['Buscar', [['Buscar en el documento', 'Ctrl+F'], ['Siguiente coincidencia', 'Enter'], ['Coincidencia anterior', 'Mayús+Enter'], ['Cerrar la búsqueda', 'Esc'], ['Ver todos los resultados', 'Botón de la lista']]],
   ['Vista', [['Pantalla completa', 'F11 (salir: F11 o Esc)'], ['Papel oscuro, sepia, contraste', 'Botón del ojo, abajo'], ['Acercar / alejar', 'Ctrl+rueda'], ['Acercar', 'Ctrl++'], ['Alejar', 'Ctrl+-'], ['Página completa', 'Ctrl+0'], ['Tamaño real (100%)', 'Ctrl+1'], ['Ajustar al ancho', 'Ctrl+2']]],
   ['Páginas', [['Elegir varias', 'Ctrl o Mayús+clic'], ['Elegir todas', 'Ctrl+A'], ['Borrar las elegidas', 'Supr'], ['Menú de la página', 'Clic derecho'], ['Mover la página elegida', 'Alt+↑ / ↓'], ['Girar a la derecha / izquierda', 'Ctrl+R / Ctrl+Mayús+R'], ['Ir a una página', 'Escribe su número']]],
