@@ -36,6 +36,9 @@ function alinea(A, B) { const x = bolsas([...A, ...B]), nA = A.length, sim = (i,
   ok(fi.length === 7 && fi.filter(f => f.t === 'movida').length === 1 && fi.filter(f => f.t === 'movida-origen').length === 1 && fi.filter(f => f.t === 'borrada').length === 1, 'filas: ' + JSON.stringify(fi));
   ok(al.pares.some(p => p.a === 1 && p.b === 1), 'la 2 revisada sigue emparejada con la 2');
   ok(al.pares.some(p => p.a === 2 && p.b === 2), 'la 3 con párrafo nuevo sigue emparejada con la 3'); }
+// página muy reescrita entre dos iguales: se queda emparejada (no borrada + nueva)
+{ const A = [pag(1), 'alfa beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau', pag(3)], B = [pag(1), 'Este texto no se parece en nada al anterior: otro asunto, otras palabras, otra cosa muy distinta del todo', pag(3)], al = alinea(A, B);
+  ok(al.pares.length === 3 && !al.borradas.length && !al.nuevas.length, 'página reescrita 1:1: ' + JSON.stringify(al)); }
 // documento igual
 { const A = [1, 2, 3].map(k => pag(k)), al = alinea(A, A); ok(al.pares.length === 3 && !al.movidas.length && !al.borradas.length && !al.nuevas.length, 'iguales'); }
 // una página insertada en medio y una página muy cambiada
@@ -49,6 +52,14 @@ function alinea(A, B) { const x = bolsas([...A, ...B]), nA = A.length, sim = (i,
 { const palabras = i => Array.from({length: 400}, (_, k) => 'w' + ((i * 7919 + k * 31) % 3000)).join(' '), A = Array.from({length: 300}, (_, i) => palabras(i)), B = A.map((t, i) => i % 20 === 0 ? t.replace('w', 'x') : t);
   const t0 = Date.now(), al = alinea(A, B); let nd = 0; for (const p of al.pares) { const a = CMP.tokenizar(A[p.a]).map(t => t.k), b = CMP.tokenizar(B[p.b]).map(t => t.k), ids = new Map(), id = k => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1), r = CMP.myers(a.map(id), b.map(id)); nd += CMP.hunks(r.delA, r.insB).length; }
   const ms = Date.now() - t0; ok(al.pares.length === 300 && nd === 15, `300 páginas: ${al.pares.length} pares, ${nd} cambios`); ok(ms < 3000, `300 páginas en ${ms} ms`); console.log(`300 páginas alineadas y comparadas en ${ms} ms`); }
+
+// 2b) guion blando, espacios de ancho cero, guion de fin de línea y escrituras sin espacios
+{ ok(CMP.tokenizar('docu\u00ADmento nuevo').length === 2 && CMP.tokenizar('docu\u200Bmento').length === 1, 'invisibles no parten la palabra');
+  ok(CMP.tokenizar('docu\u00ADmento')[0].k === 'documento', 'clave sin guion blando');
+  const raw = 'un documen-todo largo', t1 = CMP.tokenizar('un docu-mento largo', [8]); ok(t1.length === 3 && t1[1].k === 'documento' && t1[1].t === 'docu-mento', 'guion de fin de línea: ' + JSON.stringify(t1.map(x => x.k)));
+  ok(CMP.tokenizar('un docu- Mento', [8]).length === 4, 'si sigue una mayúscula no se une'); ok(CMP.tokenizar('pre-fijo largo').length === 4, 'guion dentro de la línea no se une');
+  ok(CMP.tokenizar('docu-\nmento').length === 1, 'salto de línea del OCR'); void raw;
+  ok(CMP.tokenizar('日本語のテキスト').length === 8, 'CJK de carácter en carácter: ' + CMP.tokenizar('日本語のテキスト').length); ok(CMP.tokenizar('한국어').length === 3, 'hangul'); ok(CMP.tokenizar('café 日本').length === 3, 'latino y CJK'); }
 
 // 6) protección del informe (C2): el contenido de un PDF protegido nunca sale sin protección
 { const ca = {abrir: 'a'}, cb = {abrir: 'b'};

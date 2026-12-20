@@ -8,11 +8,13 @@
 (function (G) {
   const CMP = {};
 
-  CMP.clave = t => t.normalize('NFKC').replace(/[\u00AD\u200B-\u200D\uFEFF]/g, '');
-  const RE_TOK = /[\p{L}\p{N}\p{M}]+(?:['’][\p{L}]+)?|[^\s\p{L}\p{N}\p{M}]/gu;
+  CMP.clave = t => t.normalize('NFKC').replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, '');
+  // letras (con marcas y caracteres invisibles que no parten una palabra: guion blando, espacios de ancho cero); el chino, japonés y coreano van de letra en letra
+  const CJK = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`, INV = String.raw`\u00AD\u200B-\u200D\u2060\uFEFF`;
+  const RE_TOK = new RegExp(String.raw`[${CJK}][\p{M}${INV}]*|(?:(?![${CJK}])[\p{L}\p{N}\p{M}${INV}])+(?:['’][\p{L}]+)?|[^\s\p{L}\p{N}\p{M}${INV}]`, 'gu');
   // raw = texto de la página; cortes = posiciones donde acaba una palabra aunque no haya espacio (fin de línea, hueco grande entre dos trozos)
   CMP.tokenizar = (raw, cortes) => {
-    const out = [], cs = cortes ? [...new Set(cortes)].sort((a, b) => a - b) : []; let ci = 0, m;
+    const out = [], cs = cortes ? [...new Set(cortes)].sort((a, b) => a - b) : [], corte = new Set(cs); let ci = 0, m;
     const poner = (s, e) => { const t = raw.slice(s, e), k = CMP.clave(t); if (k) out.push({t, k, s, e}); };
     RE_TOK.lastIndex = 0;
     while ((m = RE_TOK.exec(raw))) {
@@ -20,6 +22,13 @@
       while (ci < cs.length && cs[ci] <= s) ci++;
       for (let k = ci; k < cs.length && cs[k] < fin; k++) { poner(s, cs[k]); s = cs[k]; }
       poner(s, fin);
+    }
+    // palabra partida con guion al final de la línea («docu-» / «mento»): una sola palabra que abarca las dos líneas
+    for (let i = 1; i < out.length - 1; i++) {
+      const h = out[i], a = out[i - 1], b = out[i + 1];
+      if (h.t !== '-' || a.e !== h.s || !/\p{L}$/u.test(a.t) || !/^\p{Ll}/u.test(b.t)) continue;
+      if (!(corte.has(h.e) || /^[ \t]*\n/.test(raw.slice(h.e, b.s)))) continue;
+      out.splice(i - 1, 3, {t: raw.slice(a.s, b.e), k: a.k + b.k, s: a.s, e: b.e, unida: true}); i--;
     }
     return out;
   };
@@ -127,6 +136,17 @@
     const todos = anclas.concat(extra).sort((x, y) => x.a - y.a);
     for (const p of extra) { usA.add(p.a); usB.add(p.b); }
     moverSi(.85);                                     // 4) movidas y además retocadas
+    // 5) páginas muy reescritas: lo que sigue sin pareja en un hueco se empareja en orden con muy poco parecido (una sola frente a una sola, siempre que ambas tengan texto)
+    const hueco = [...todos].sort((x, y) => x.a - y.a); pa = -1; pb = -1; const extra2 = [];
+    for (const p of [...hueco, {a: nA, b: nB}]) {
+      const ia = [], jb = []; for (let i = pa + 1; i < p.a; i++) if (!usA.has(i) && !mA.has(i)) ia.push(i); for (let j = pb + 1; j < p.b; j++) if (!usB.has(j) && !mB.has(j)) jb.push(j);
+      let par = CMP.dp(ia, jb, sim, .1);
+      if (!par.length && ia.length === 1 && jb.length === 1 && larga('a', ia[0]) && larga('b', jb[0])) par = [[ia[0], jb[0]]];
+      for (const [a, b] of par) extra2.push({a, b});
+      pa = p.a; pb = p.b;
+    }
+    for (const p of extra2) { usA.add(p.a); usB.add(p.b); todos.push(p); }
+    todos.sort((x, y) => x.a - y.a);
     return {pares: todos, movidas: movidas.sort((x, y) => x.b - y.b),
       borradas: rango(nA).filter(i => !usA.has(i) && !mA.has(i)), nuevas: rango(nB).filter(j => !usB.has(j) && !mB.has(j))};
   };
