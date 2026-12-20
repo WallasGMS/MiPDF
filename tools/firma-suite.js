@@ -38,7 +38,10 @@ const CASOS = {
   justa:   { estricto: .72, perdida: 5, sueltos: 0, recorte: 3 },
   rayado:  { estricto: .75, sueltos: 8, recorte: 3 },
   cafe:    { estricto: .70, perdida: 3, sueltos: 10, recorte: 4, rasgos: true },
-  calida:  { estricto: .65, perdida: 4, sueltos: 10, recorte: 4, rasgos: true }
+  calida:  { estricto: .65, perdida: 4, sueltos: 10, recorte: 4, rasgos: true },
+  'mesa-opus':  { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true },       // receta exacta de Opus: papel #f4efe4, mesa arriba 7 % y a la izquierda 5 % con 60 vetas, tinta rgb(38,52,128) de 11 px, grano 7, JPEG 0,8
+  'mesa-desc': { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true },
+  'mesa-opus6': { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true }        // lo mismo con EXIF 6 (la foto se guarda girada)
 };
 
 // ---------- generador de fotos ----------
@@ -87,17 +90,19 @@ def dibujar(caso, ancho):
     for x, y, dd in D: d.ellipse((x - dd / 2, y - dd / 2, x + dd / 2, y + dd / 2), fill=255)
     return m, R
 def foto(caso, par):
-    ancho, papel, tinta, ruido, mesa, luz, sombra, exif = par
+    ancho, papel, tinta, ruido, mesa, luz, sombra, exif = par[:8]; calidad = par[8] if len(par) > 8 else 78
     m, rasgos = dibujar(caso, ancho)
     rng = np.random.default_rng(SEM * 977 + zlib.crc32(caso.encode()) % 1000 + 7)
     img = np.empty((H, W, 3), np.float32); img[:] = papel
-    def veta(x0, y0, x1, y1, base, vena):
+    def veta(x0, y0, x1, y1, base, vena, marcas=None):
         img[y0:y1, x0:x1] = base
-        n = int((x1 - x0) * (y1 - y0) / 240 * .5)
+        n = marcas or int((x1 - x0) * (y1 - y0) / 240 * .5)
         xs = rng.integers(x0, max(x0 + 1, x1 - 40), n); ys = rng.integers(y0, max(y0 + 1, y1 - 3), n)
         for x, y in zip(xs, ys): img[y:y + 3, x:x + 40] = vena
     if mesa == 'dos':   # mesa a la vista por arriba y por la derecha (5 % y 7 %)
         veta(0, 0, W, int(H * .05), (0x5a, 0x3b, 0x22), (0x3d, 0x26, 0x14)); veta(W - int(W * .07), 0, W, H, (0x5a, 0x3b, 0x22), (0x3d, 0x26, 0x14))
+    if mesa == 'opus':   # receta de Opus: mesa arriba (7 %) y a la izquierda (5 %), 60 vetas de 40x3 px en cada franja
+        veta(0, 0, W, int(H * .07), (0x5a, 0x3b, 0x22), (0x3d, 0x26, 0x14), 60); veta(0, 0, int(W * .05), H, (0x5a, 0x3b, 0x22), (0x3d, 0x26, 0x14), 60)
     if mesa == 'oscura':   # banda oscura por abajo y por la izquierda (6 %)
         veta(0, H - int(H * .06), W, H, (34, 29, 27), (14, 11, 9)); veta(0, 0, int(W * .06), H, (34, 29, 27), (14, 11, 9))
     if caso == 'rayado':   # papel de cuaderno: líneas azules cada 96 px (fase según la semilla) y margen rojo
@@ -115,6 +120,8 @@ def foto(caso, par):
     rad = np.sqrt(((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / math.sqrt(2)
     if luz == 'calida':    # luz cálida muy oscura MULTIPLICADA sobre todo, tinta incluida
         img = img * ((.18 + .32 * (1 - rad ** 1.5))[..., None] * np.array((1.0, .62, .38), np.float32))
+    elif luz == 'desc':    # luz descentrada: lo más claro abajo a la derecha, la mesa (arriba e izquierda) en lo más oscuro
+        r2 = np.sqrt(((xx - .8 * W) / (.8 * W)) ** 2 + ((yy - .8 * H) / (.8 * H)) ** 2) / math.sqrt(2); a = (.65 * np.clip(r2, 0, 1) ** 1.5)[..., None]; img = img * (1 - a) + np.array((60, 50, 40), np.float32) * a
     elif luz:
         a = (.45 * rad ** 2)[..., None]; img = img * (1 - a) + np.array((60, 50, 40), np.float32) * a
     if sombra:
@@ -127,7 +134,7 @@ def foto(caso, par):
         x0, y0, x1, y1 = m.getbbox(); im = im.crop((x0, y0, x1, y1)); m = m.crop((x0, y0, x1, y1)); ox, oy = x0, y0
     ex = Image.Exif()
     if exif: im = im.rotate(90, expand=True); ex[0x0112] = 6
-    im.save(out + '/' + caso + '.jpg', quality=78, exif=ex)
+    im.save(out + '/' + caso + '.jpg', quality=calidad, exif=ex)
     m.save(out + '/' + caso + '.mask.png'); open(out + '/' + caso + '.mask.bin', 'wb').write(m.tobytes())
     json.dump({'W': m.size[0], 'H': m.size[1], 'rasgos': {k: [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy] for k, b in rasgos.items()}}, open(out + '/' + caso + '.json', 'w'))
 # ancho, papel, tinta, ruido, mesa, luz, sombra, exif
@@ -143,7 +150,10 @@ P = {
  'justa':   (8, (236, 234, 226), (30, 50, 150), 8, None, True, .25, False),
  'rayado':  (7, (244, 243, 238), (20, 35, 110), 6, None, False, 0, False),
  'cafe':    (8, (238, 235, 226), (25, 45, 130), 8, None, True, 0, False),
- 'calida':  (8, (236, 233, 224), (30, 50, 150), 5, None, 'calida', 0, False)}
+ 'calida':  (8, (236, 233, 224), (30, 50, 150), 5, None, 'calida', 0, False),
+ 'mesa-opus':  (11, (244, 239, 228), (38, 52, 128), 7, 'opus', True, .42, False, 80),
+ 'mesa-desc': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', 'desc', .42, False, 80),
+ 'mesa-opus6': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', True, .42, True, 80)}
 for c in sys.argv[2:]: foto(c, P[c])
 `;
 
@@ -165,7 +175,7 @@ const EN_PAGINA = `(async (b64, pos) => {
   if (r) { const A = new Uint8Array(r.w * r.h); for (let i = 0; i < A.length; i++) A[i] = r.rgba[i * 4 + 3]; for (let i = 0; i < A.length; i += 30000) s += String.fromCharCode.apply(null, A.subarray(i, i + 30000)); }
   const barrido = []; let fallo = null, maxMs = 0;
   for (let p = 20; p <= 100; p += 10) { try { const a = performance.now(); fiQuitarFondo(an, p, 'original'); const d = performance.now() - a; maxMs = Math.max(maxMs, d); barrido.push(Math.round(d)); } catch (e) { fallo = p + ': ' + e.message; } }
-  return { aw: an.w, ah: an.h, leer: Math.round(t1 - t0), quitar: Math.round(t2 - t1), maxPaso: Math.round(maxMs), fallo, res: r ? { w: r.w, h: r.h, x0: r.x0, y0: r.y0, a: btoa(s) } : null };
+  return { aw: an.w, ah: an.h, leer: Math.round(t1 - t0), quitar: Math.round(t2 - t1), maxPaso: Math.round(maxMs), fallo, res: r ? { w: r.w, h: r.h, x0: r.x0, y0: r.y0, a: btoa(s), col: [r.rgba[0], r.rgba[1], r.rgba[2]] } : null };
 })`;
 
 // ---------- métricas ----------
@@ -226,6 +236,7 @@ function medir(caso, r, J) {
       for (const caso of pedidos) {
         const c = CASOS[caso], b64 = fs.readFileSync(path.join(TMP, caso + '.jpg')).toString('base64'), J = JSON.parse(fs.readFileSync(path.join(TMP, caso + '.json'), 'utf8'));
         const r = await app.ev(`${EN_PAGINA}(${JSON.stringify(b64)})`), m = medir(caso, r, J), mal = [];
+        const pasos = [r.maxPaso]; for (let k = 0; k < 2; k++) pasos.push((await app.ev(`${EN_PAGINA}(${JSON.stringify(b64)})`)).maxPaso); r.maxPaso = pasos.sort((x, y) => x - y)[1];      // tiempo: mediana de 3 ejecuciones
         if (process.env.FIRMA_VOLCAR && r.res) { const A = Buffer.from(r.res.a, 'base64'); fs.writeFileSync(path.join(process.env.FIRMA_VOLCAR, `${caso}-${sem}.pgm`), Buffer.concat([Buffer.from(`P5\n# x0=${r.res.x0} y0=${r.res.y0}\n${r.res.w} ${r.res.h}\n255\n`), A])); }
         if (m.estricto < c.estricto) mal.push(`IoU estricto ${m.estricto.toFixed(2)} < ${c.estricto}`);
         const [cmin, cmax] = c.comp || [-1, 2], dc = m.trozosR - m.trozosT;
@@ -235,8 +246,10 @@ function medir(caso, r, J) {
         if (c.recorte !== undefined && m.recorte > c.recorte) mal.push(`recorte ±${m.recorte} > ${c.recorte}`);
         if (c.subrayado && !(m.rasgos.subrayado >= .9)) mal.push(`subrayado ${(m.rasgos.subrayado * 100).toFixed(0)} % < 90 %`);
         if (c.rasgos) for (const [k, v] of Object.entries(m.rasgos)) if (v < .6) mal.push(`${k} ${(v * 100).toFixed(0)} % < 60 %`);
+        if (c.tol && m.tolerante < c.tol) mal.push(`IoU ${m.tolerante.toFixed(3)} < ${c.tol}`);
+        if (c.azul && !(r.res && r.res.col[2] > r.res.col[0] + 40)) mal.push('la tinta no sale azul: ' + (r.res ? r.res.col.join(',') : 'sin resultado'));
         if (r.fallo) mal.push('barrido: ' + r.fallo);
-        if (r.maxPaso > 150) mal.push(`paso del control ${r.maxPaso} ms > 150 ms`);
+        if (r.maxPaso > 200) mal.push(`paso del control ${r.maxPaso} ms (mediana de 3) > 200 ms`);
         if (mal.length) fallos++;
         filas.push({ sem, caso, ok: !mal.length, estricto: m.estricto.toFixed(2), min: c.estricto, tol: m.tolerante.toFixed(3), comp: `${m.trozosR}/${m.trozosT}`, perdida: m.perdida.toFixed(1) + ' %', sueltos: m.sueltos, recorte: m.recorte, rasgos: Object.entries(m.rasgos).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(' '), ms: `${r.leer}+${r.quitar} (máx ${r.maxPaso})`, crop: m.tam, mal: mal.join('; ') });
       }

@@ -117,22 +117,24 @@ function fiQuitarFondo(an, pos, tinta) {
   // (un trazo fino y flojo sale a rayitas). 3) Se decide por grupo de trozos unidos y se queda la tinta de los grupos que valen, con 3 px de crecimiento.
   const FIRME = 200, BAJO = 6, CRECE = 3;
   const B = an.buf || (an.buf = {etq: new Int32Array(n), pila: new Int32Array(n), dueno: new Int32Array(n), prof: new Uint8Array(n), padre: new Int32Array(n), puente: new Uint8Array(n), libre: new Uint8Array(n)});   // memoria que se reutiliza entre llamadas del control
-  const etq = B.etq.fill(0), pila = B.pila, areas = [0], picos = [0], cajas = [null], contacto = [0], perim = [0]; let id = 0;
+  const etq = B.etq.fill(0), pila = B.pila, areas = [0], picos = [0], cajas = [null], contacto = [0], perim = [0], banda = [0]; let id = 0;
+  const mx8 = Math.round(w * .08), my8 = Math.round(h * .08);
   for (let s = 0; s < n; s++) {
     if (a[s] < FIRME || etq[s]) continue;
-    id++; let sp = 0, cnt = 0, pico = 0, cont = 0, per = 0, bx0 = w, bx1 = 0, by0 = h, by1 = 0; pila[sp++] = s; etq[s] = id;
+    id++; let sp = 0, cnt = 0, pico = 0, cont = 0, per = 0, ban = 0, bx0 = w, bx1 = 0, by0 = h, by1 = 0; pila[sp++] = s; etq[s] = id;
     while (sp) {
       const p = pila[--sp]; cnt++; if (a[p] > pico) pico = a[p];
       const x = p % w, y = (p - x) / w;
       if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
       if (x === 0 || y === 0 || x === w - 1 || y === h - 1) cont++;                         // píxeles del trozo que están sobre el marco de la foto
+      if (x < mx8 || y < my8 || x >= w - mx8 || y >= h - my8) ban++;                          // píxeles dentro del 8 % del marco
       if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || a[p - 1] < FIRME || a[p + 1] < FIRME || a[p - w] < FIRME || a[p + w] < FIRME) per++;    // píxeles del contorno
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {                  // 8 vecinos: un trazo fino va en diagonal
         const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
         const q = Y * w + X; if (a[q] >= FIRME && !etq[q]) { etq[q] = id; pila[sp++] = q; }
       }
     }
-    areas.push(cnt); picos.push(pico); cajas.push({bx0, bx1, by0, by1}); contacto.push(cont); perim.push(per);
+    areas.push(cnt); picos.push(pico); cajas.push({bx0, bx1, by0, by1}); contacto.push(cont); perim.push(per); banda.push(ban);
   }
   const np = areas.length, lado = Math.min(w, h);
   // Qué no es firma. La mesa o el papel de al lado: un trozo que toca el marco y o bien se pega a él un buen trecho (>= 15 % del lado) y es grueso, o es una losa (llena su caja). Una firma que solo cruza
@@ -140,12 +142,30 @@ function fiQuitarFondo(an, pos, tinta) {
   const toca = c => c.bx0 === 0 || c.by0 === 0 || c.bx1 === w - 1 || c.by1 === h - 1;
   const losa = k => { const c = cajas[k]; return areas[k] >= Math.max(60, n * 5e-4) && areas[k] >= .35 * (c.bx1 - c.bx0 + 1) * (c.by1 - c.by0 + 1); };
   const grueso = k => { const c = cajas[k]; return areas[k] >= 12 * Math.max(c.bx1 - c.bx0 + 1, c.by1 - c.by0 + 1); };       // grosor medio >= 12 px: la mesa mide decenas; un trazo, unos pocos
-  const tabla = k => toca(cajas[k]) && (contacto[k] >= Math.max(20, .15 * lado) && grueso(k) || losa(k));
+  const tabla = k => toca(cajas[k]) && (contacto[k] >= Math.max(20, .15 * lado) && (grueso(k) || banda[k] >= .8 * areas[k]) || losa(k));       // (una mesa oscura bajo una luz que cae se queda en una L fina pegada al borde del papel: casi todo en el 8 % del marco)
   const raya = k => { const c = cajas[k], bw = c.bx1 - c.bx0 + 1, bh = c.by1 - c.by0 + 1; return Math.min(bw, bh) <= 6 && Math.max(bw, bh) > 30 * Math.min(bw, bh) && (bw > w * .6 || bh > h * .6); };
-  let mayor = 0; for (let k = 1; k < np; k++) if (!tabla(k) && !raya(k) && areas[k] > mayor) mayor = areas[k];       // (con bucle: un Math.max(...) con miles de trozos desborda la pila)
+  const esTabla = new Uint8Array(np); for (let k = 1; k < np; k++) esTabla[k] = tabla(k) ? 1 : 0;
+  // rayas partidas: una raya larga (de un cuaderno, el margen rojo) sale a trozos si es floja; se mide a lo largo de la fila o la columna entera: más del 60 % de la foto con tinta firme
+  const colN = new Int32Array(w), filN = new Int32Array(h), colA = new Int32Array(w).fill(h), colZ = new Int32Array(w).fill(-1), filA = new Int32Array(h).fill(w), filZ = new Int32Array(h).fill(-1);
+  for (let i = 0; i < n; i++) { const e = etq[i]; if (e && !esTabla[e]) { const x = i % w, y = (i - x) / w; colN[x]++; filN[y]++; if (y < colA[x]) colA[x] = y; if (y > colZ[x]) colZ[x] = y; if (x < filA[y]) filA[y] = x; if (x > filZ[y]) filZ[y] = x; } }
+  // una columna (o fila) es raya si su tinta firme llega de un extremo al otro de la foto (>= 90 %) y cubre >= 35 % (con una de las vecinas: una raya torcida se reparte entre dos). Un subrayado de la firma cubre la mitad de la foto, no la cruza entera.
+  const enRaya = (n0, a0, z0, k, L) => { for (let d = -1; d <= 1; d++) { const q = k + d; if (q >= 0 && q < n0.length && z0[q] - a0[q] >= .9 * L && n0[q] >= .35 * L) return true; } return false; };
+  const rl = new Int32Array(np);
+  for (let i = 0; i < n; i++) { const e = etq[i]; if (e && !esTabla[e]) { const x = i % w, y = (i - x) / w; if (enRaya(colN, colA, colZ, x, h) || enRaya(filN, filA, filZ, y, w)) rl[e]++; } }
+  const raya2 = k => areas[k] >= 6 && rl[k] >= .8 * areas[k];
+  let mayor = 0; for (let k = 1; k < np; k++) if (!esTabla[k] && !raya(k) && !raya2(k) && areas[k] > mayor) mayor = areas[k];       // (con bucle: un Math.max(...) con miles de trozos desborda la pila)
   const sinTabla = mayor >= Math.max(40, n * 5e-5);             // si no queda ningún trozo grande, lo que toca el marco no se descarta por pegarse a él (firma recortada justa): solo si es una losa
   const fuera = new Uint8Array(np);
-  for (let k = 1; k < np; k++) fuera[k] = raya(k) || (sinTabla ? tabla(k) : toca(cajas[k]) && losa(k)) ? 1 : 0;
+  for (let k = 1; k < np; k++) fuera[k] = raya(k) || raya2(k) || (sinTabla ? esTabla[k] : toca(cajas[k]) && losa(k)) ? 1 : 0;
+  if (sinTabla) {                                               // todo lo firme a menos de 4 px de la mesa descartada (grano, rayitas del borde del papel) tampoco es firma
+    const cerca = new Uint8Array(n); let qa = 0, qb = 0;
+    for (let i = 0; i < n; i++) { const e = etq[i]; if (e && esTabla[e]) { cerca[i] = 1; pila[qb++] = i; } }
+    if (qb) {
+      for (let r = 0; r < 4; r++) { const fin = qb; for (; qa < fin; qa++) { const p = pila[qa], x = p % w; for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p >= w ? p - w : -1, p < n - w ? p + w : -1]) if (q >= 0 && !cerca[q]) { cerca[q] = 1; pila[qb++] = q; } } }
+      const caen = new Uint8Array(np); for (let i = 0; i < n; i++) { const e = etq[i]; if (e && cerca[i] && !fuera[e]) caen[e] = 1; }
+      for (let k = 1; k < np; k++) if (caen[k]) fuera[k] = 1;
+    }
+  }
   // ancho del bolígrafo: 2 · área / contorno de los trozos firmes (un trazo de L × g tiene unos 2L píxeles de contorno)
   let sA = 0, sP = 0; for (let k = 1; k < np; k++) if (!fuera[k]) { sA += areas[k]; sP += perim[k]; }
   const pw = sP ? Math.max(1, 2 * sA / sP) : 2;
