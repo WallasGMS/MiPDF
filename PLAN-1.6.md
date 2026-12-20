@@ -363,6 +363,12 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - Firma: la mesa pegada al borde (L fina: ≥ 80 % de sus píxeles en el 8 % del marco y contacto largo) se descarta aunque sea fina; lo firme a menos de 4 px de la mesa descartada, también; las rayas partidas se miden de un extremo a otro de la foto (≥ 90 % de largo y ≥ 35 % de cobertura). Casos nuevos del banco: `mesa-opus`, `mesa-opus6`, `mesa-desc`, `mesa-peq`. Tiempo del banco: mediana de 3, límite 200 ms.
 - No reproducido: la regresión de la foto de «mesa» de Opus (IoU 0,32): con la receta tal como está escrita el código de la ronda 8 ya daba 0,80 estricto / 1,000 con tolerancia, así que el arreglo sigue su diagnóstico pero no se vio fallar antes.
 
+**Hecho (ronda 10)**
+- Redacción: si no se puede reabrir el documento aplanado (`pdfF`) se aborta con «No pude preparar las páginas que vas a tapar… No apliqué nada.» (antes volvía en silencio al original y perdía los valores de los campos). De paso: la variable local `aviso` de `aplicarRed` tapaba a la función `aviso()` y los errores del OCR o la cancelación salían como «aviso is not a function»; ahora se llama `avisoF`.
+- Redacción: el diálogo avisa (sin bloquear) cuando un campo o nota de una página que no se tapa repite algo de lo tapado: ««Secreto 999» también aparece en la página 2 (en un campo), que no se tapa.». Comentario de `formfuga.pdf` corregido: no se rechaza, solo se avisa.
+- Firma: nueva regla de rayas rotas (`rotas`/`raya3` en `fiQuitarFondo`): trozos finos y rectos (≤ 6 px de grueso, largo ≥ 10× el grueso) alineados en una columna o fila, de los que al menos uno llega al marco, que juntos cubren > 40 % de la foto; se descartan, y también los restos diminutos de esa misma raya. El margen rojo de `rayado.jpg` de Opus deja de salir (811 → 0 px; quedan unas 25 px de rebabas de 1 px donde una raya azul toca la firma).
+- Banco: las fotos de Opus (`tools/fixtures/firma-opus/`, JPEG + verdad `.gt.png`, no se empaquetan) entran como casos fijos `opus-mesa`, `-mesaB`, `-mesaC`, `-mesa2`, `-rayado`, `-fina`, `-acentos`, `-cuad` y `-persp`; no dependen de la semilla y se miden una vez por ejecución.
+
 **Límites conocidos de la ronda 8**
 - Un punto de i de 1,2× el grosor con un bolígrafo de 3 px (3,6 px de 4000) es del tamaño del grano de esa foto: el banco usa 1,5× en `fina` y aun así falla un punto de 8 en una de las cuatro semillas.
 - Los puentes por el hueco pueden unir dos trazos casi tocándose: añaden unos píxeles (el banco admite 5 sueltos en `mesa2`).
