@@ -42,8 +42,19 @@ const CASOS = {
   'mesa-opus':  { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true },       // receta exacta de Opus: papel #f4efe4, mesa arriba 7 % y a la izquierda 5 % con 60 vetas, tinta rgb(38,52,128) de 11 px, grano 7, JPEG 0,8
   'mesa-desc': { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true },
   'mesa-peq': { estricto: .6, tol: .85, perdida: 5, sueltos: 0, recorte: 3, azul: true },       // la misma receta en una foto de 1200×900 (sin reducir)
-  'mesa-opus6': { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true }        // lo mismo con EXIF 6 (la foto se guarda girada)
+  'mesa-opus6': { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true },       // lo mismo con EXIF 6 (la foto se guarda girada)
+  // Fotos fijas de Opus (tools/fixtures/firma-opus: JPEG del navegador + verdad .gt.png, 4000×3000 en orientación visual). No dependen de la semilla: se miden una vez.
+  'opus-mesa':    { fijo: 'mesa',    estricto: .85, tol: .98, perdida: 1, sueltos: 0, recorte: 3 },      // IoU medido: .90 (EXIF 6)
+  'opus-mesaB':   { fijo: 'mesaB',   estricto: .85, tol: .98, perdida: 1, sueltos: 0, recorte: 3 },      // .90 (sin EXIF)
+  'opus-mesaC':   { fijo: 'mesaC',   estricto: .84, tol: .98, perdida: 1, sueltos: 0, recorte: 3 },      // .89 (sin luz ni sombra)
+  'opus-mesa2':   { fijo: 'mesa2',   estricto: .82, tol: .98, perdida: 1, sueltos: 0, recorte: 3 },      // .87 (bandas oscuras a la derecha y abajo)
+  'opus-rayado':  { fijo: 'rayado',  estricto: .80, tol: .98, perdida: 1, sueltos: 30, recorte: 3, comp: [-1, 8] },   // .86; el margen rojo ya no sale (antes 811 px); quedan unas rebabas de 1 px donde una raya azul toca la firma (7 trozos sueltos de 1 px, alfa débil)
+  'opus-fina':    { fijo: 'fina',    estricto: .62, tol: .95, perdida: 1, sueltos: 0, recorte: 3 },      // .67 (bolígrafo de 3 px, punto de la i incluido)
+  'opus-acentos': { fijo: 'acentos', estricto: .78, tol: .98, perdida: 1, sueltos: 0, recorte: 3 },      // .83 (6 trozos = 6 de la verdad: puntos y acento)
+  'opus-cuad':    { fijo: 'cuad',    estricto: .83, tol: .98, perdida: 1, sueltos: 3, recorte: 3 },      // .88 (papel cuadriculado)
+  'opus-persp':   { fijo: 'persp',   estricto: .84, tol: .98, perdida: 1, sueltos: 0, recorte: 3 }       // .89 (papel inclinado sobre la mesa)
 };
+const FIJOS = path.join(__dirname, 'fixtures', 'firma-opus');
 
 // ---------- generador de fotos ----------
 const PY = String.raw`
@@ -52,6 +63,7 @@ from PIL import Image, ImageDraw, ImageFilter
 out = sys.argv[1]; W, H = 4000, 3000
 SEM = int(os.environ.get('FIRMA_SEMILLA', '0'))
 YS = {'mesa2': 2150}
+FIJ = json.loads(os.environ.get('FIRMA_FIJ', '{}'))
 PUNTOS = ('acentos', 'mesa2', 'fina', 'cafe', 'calida')       # casos con i: palo + punto de 1,2x y 1,5x el grosor
 def primitivas(caso, ancho):
     ys = YS.get(caso, 1500); t = np.linspace(0, 1, 900); L = []; D = []; R = {}
@@ -158,7 +170,13 @@ P = {
  'mesa-desc': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', 'desc', .42, False, 80),
  'mesa-peq': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', True, .42, False, 80, .3),
  'mesa-opus6': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', True, .42, True, 80)}
-for c in sys.argv[2:]: foto(c, P[c])
+def fijo(caso, nombre):                # foto fija de Opus: la verdad es el PNG (blanco = tinta) en orientación visual
+    g = np.array(Image.open(os.path.join(os.environ['FIRMA_FIJOS'], nombre + '.gt.png')).convert('L'))
+    h, w = g.shape; ((g > 127) * 255).astype(np.uint8).tofile(os.path.join(out, caso + '.mask.bin'))
+    json.dump({'W': int(w), 'H': int(h), 'rasgos': {}}, open(os.path.join(out, caso + '.json'), 'w'))
+for c in sys.argv[2:]:
+    if c in FIJ: fijo(c, FIJ[c])
+    else: foto(c, P[c])
 `;
 
 // ---------- Electron + CDP ----------
@@ -235,10 +253,11 @@ function medir(caso, r, J) {
   try {
     for (let i = 0; i < 100; i++) { try { if (await app.ev(`typeof firmaImgCargar === 'function' && document.readyState === 'complete'`)) break; } catch {} await sleep(300); }
     for (const sem of semillas) {
-      const t = Date.now(); const g = spawnSync('python', ['-I', path.join(TMP, 'gen.py'), TMP, ...pedidos], { stdio: 'inherit', env: { ...process.env, FIRMA_SEMILLA: sem } }); if (g.status) throw new Error('el generador falló');
+      const t = Date.now(); const g = spawnSync('python', ['-I', path.join(TMP, 'gen.py'), TMP, ...pedidos], { stdio: 'inherit', env: { ...process.env, FIRMA_SEMILLA: sem, FIRMA_FIJOS: FIJOS, FIRMA_FIJ: JSON.stringify(Object.fromEntries(Object.entries(CASOS).filter(([, v]) => v.fijo).map(([k, v]) => [k, v.fijo]))) } }); if (g.status) throw new Error('el generador falló');
       console.log(`semilla ${sem}: fotos generadas en ${((Date.now() - t) / 1000).toFixed(0)} s`);
       for (const caso of pedidos) {
-        const c = CASOS[caso], b64 = fs.readFileSync(path.join(TMP, caso + '.jpg')).toString('base64'), J = JSON.parse(fs.readFileSync(path.join(TMP, caso + '.json'), 'utf8'));
+        if (CASOS[caso].fijo && sem !== semillas[0]) continue;          // las fotos fijas no cambian con la semilla
+        const c = CASOS[caso], b64 = fs.readFileSync(CASOS[caso].fijo ? path.join(FIJOS, CASOS[caso].fijo + '.jpg') : path.join(TMP, caso + '.jpg')).toString('base64'), J = JSON.parse(fs.readFileSync(path.join(TMP, caso + '.json'), 'utf8'));
         const r = await app.ev(`${EN_PAGINA}(${JSON.stringify(b64)})`), m = medir(caso, r, J), mal = [];
         const pasos = [r.maxPaso]; for (let k = 0; k < 2; k++) pasos.push((await app.ev(`${EN_PAGINA}(${JSON.stringify(b64)})`)).maxPaso); r.maxPaso = pasos.sort((x, y) => x - y)[1];      // tiempo: mediana de 3 ejecuciones
         if (process.env.FIRMA_VOLCAR && r.res) { const A = Buffer.from(r.res.a, 'base64'); fs.writeFileSync(path.join(process.env.FIRMA_VOLCAR, `${caso}-${sem}.pgm`), Buffer.concat([Buffer.from(`P5\n# x0=${r.res.x0} y0=${r.res.y0}\n${r.res.w} ${r.res.h}\n255\n`), A])); }
