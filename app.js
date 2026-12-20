@@ -1,5 +1,6 @@
 'use strict';
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+const FUENTES_STD = new URL('lib/standard_fonts/', location.href).href;   // fuentes estándar locales: sin ellas el texto de fuentes no incrustadas se mide mal (resaltados corridos)
 const $ = id => document.getElementById(id);
 
 // pdf-lib (y fontkit) pesan casi 1,3 MB: se cargan la primera vez que algo los necesita, no al arrancar.
@@ -287,7 +288,7 @@ function restaurar(a) {
   if (pg) v.scrollTop = pg.offsetTop + a.f * pg.offsetHeight - LECTURA;
 }
 
-const abrirPdfjs = b => pdfjsLib.getDocument({data: b.slice(), password: claveLect, isEvalSupported: false}).promise;
+const abrirPdfjs = b => pdfjsLib.getDocument({data: b.slice(), password: claveLect, isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise;
 let hookCargar = null, hookSel = null;                  // la vista de cuadrícula (unir.js) se redibuja y repinta la selección con ellos
 let anclaPend = null;                                  // 'inicio' hasta que termine de dibujarse un documento recién abierto
 async function cargar(b, o = {}) {
@@ -541,7 +542,7 @@ function guardarUndo(b) {
 // Tras una edición que solo toca algunas páginas (trazo, texto, nota, firma): no se rehace el visor, solo esas páginas. false = hay que cargar todo.
 async function recargaLigera(out, pags) {
   let doc;
-  try { doc = await pdfjsLib.getDocument({data: out.slice(), password: claveLect, isEvalSupported: false}).promise; } catch { return false; }
+  try { doc = await pdfjsLib.getDocument({data: out.slice(), password: claveLect, isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise; } catch { return false; }
   if (!pdf || doc.numPages !== pdf.numPages) { doc.destroy(); return false; }
   const prev = pdf, cs = [...document.querySelectorAll('#viewer canvas, #thumbs canvas')];
   pdf = doc; bytes = out; seq++;
@@ -2182,7 +2183,7 @@ function previa(box, getIdx, aplicar) {
       await aplicar(d, [0]);
       const out = await d.save({updateFieldAppearances: false});
       if (my !== prevTok) return;
-      const doc = await pdfjsLib.getDocument({data: out, isEvalSupported: false}).promise, p = await doc.getPage(1);
+      const doc = await pdfjsLib.getDocument({data: out, isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise, p = await doc.getPage(1);
       const vp = p.getViewport({scale: 440 / p.getViewport({scale: 1}).width}), oc = document.createElement('canvas');
       oc.width = vp.width; oc.height = vp.height;
       await p.render({canvasContext: oc.getContext('2d'), viewport: vp, background: '#fff'}).promise; doc.destroy();
@@ -3363,7 +3364,7 @@ async function aplicarRed() {
       const fuga = buscarFugas(nd, T.terminos, T.crudos);
       if (fuga) throw new Error(`el texto ${fuga.crudo ? 'de una página tapada' : '«' + fuga.t.slice(0, 40) + '» de una página tapada'} seguiría dentro del archivo${dondeEsta(fuga, nd) ? ', en ' + dondeEsta(fuga, nd) : ' (en un formulario, una anotación, una capa o un recurso compartido)'}. No apliqué nada. ${pista}`);
       const out = await nd.save({updateFieldAppearances: false});
-      const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false}).promise;   // comprobación: esas páginas ya no tienen texto
+      const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise;   // comprobación: esas páginas ya no tienen texto
       try {
         if (chk.numPages !== total) throw new Error('el resultado no tiene las mismas páginas');
         for (const i of pgs) {
@@ -3545,7 +3546,7 @@ $('clver').onclick = () => {
 };
 const RO_MSG = 'Este PDF está protegido con contraseña: puedes leerlo, buscar en él e imprimirlo, pero no editarlo ni guardarlo con cambios.';
 async function pdfjsAbre(data, clave) {                // true | false (contraseña mala) ; lanza otros errores
-  try { const d = await pdfjsLib.getDocument({data: data.slice(), password: clave, isEvalSupported: false}).promise; d.destroy(); return true; }
+  try { const d = await pdfjsLib.getDocument({data: data.slice(), password: clave, isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise; d.destroy(); return true; }
   catch (e) { if (e && e.name === 'PasswordException') return false; throw e; }
 }
 // Quita la protección para poder editar: primero prueba sin contraseña (PDF con solo restricciones), luego pide la contraseña las veces que haga falta.

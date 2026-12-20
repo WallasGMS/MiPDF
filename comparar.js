@@ -50,7 +50,7 @@ async function compararDocs(elegidos) {
       const D = {name: f.name || 'documento.pdf', actual: !!f.actual, data: null, doc: null, pags: [], n: 0, ocr: false};
       docs.push(D);
       D.cif = f.cif || null; D.prot = !!f.cif;
-      if (D.actual) { D.data = f.data; D.clave = f.clave; D.doc = await pdfjsLib.getDocument({data: f.data.slice(), isEvalSupported: false, password: f.clave}).promise; }
+      if (D.actual) { D.data = f.data; D.clave = f.clave; D.doc = await pdfjsLib.getDocument({data: f.data.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, password: f.clave}).promise; }
       else {
         let datos = f.data;
         if (esCifrado(datos)) {
@@ -60,7 +60,7 @@ async function compararDocs(elegidos) {
           datos = r.data; D.clave = r.clave; D.cif = r.cif || null;
         }
         D.data = datos;
-        try { D.doc = await pdfjsLib.getDocument({data: datos.slice(), isEvalSupported: false, password: D.clave}).promise; }
+        try { D.doc = await pdfjsLib.getDocument({data: datos.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, password: D.clave}).promise; }
         catch { throw aviso('No se pudo leer «' + cmCorta(D.name, 40) + '». Parece dañado o no es un PDF válido.'); }
       }
       D.n = D.doc.numPages;
@@ -278,8 +278,8 @@ function cmRectas(D, n, toks) {
 function cmGeom(c) {                              // posición de cada fila y tamaños de página en esta anchura
   const main = c.dlg.querySelector('#cmp-main'), W = Math.max(280, main.clientWidth || 800);
   if (c.modo === 'texto') {
-    c.ancho = Math.max(220, Math.min(760, Math.floor((W - 3 * 14) / 2)));
-  } else c.ancho = Math.max(280, Math.min(900, W - 44));
+    c.ancho = Math.max(220, Math.min(760, Math.floor((W - 3 * 14) / 2) - 18));   // 18 = barra de desplazamiento de cada columna
+  } else c.ancho = Math.max(280, Math.min(900, W - 44 - 18));
   let top = 8;
   for (const f of c.filas) {
     const pa = f.a !== null ? c.A.pags[f.a] : null, pb = f.b !== null ? c.B.pags[f.b] : null;
@@ -379,7 +379,7 @@ function cmCeldaTexto(f, lado, gen) {
   const estado = f.t === 'par' ? (f.hunks.length ? `${f.hunks.length} ${f.hunks.length === 1 ? 'cambio' : 'cambios'}` : '') : CM_ESTADO[f.t] + (f.t === 'movida' && lado === 'b' ? ` (era la ${f.a + 1})` : '');
   cel.append(etq(`Página ${n + 1}`, estado));
   const caja = cmEl('div', {class: 'cmp-pag'}), cv = cmEl('canvas', {class: 'vacio', role: 'img', 'aria-label': `Página ${n + 1} de ${cmCorta(D.name, 30)}`}), hl = cmEl('div', {class: 'cmp-hls'});
-  cv.style.width = c.ancho + 'px'; cv.style.height = (c.ancho * pg.h / pg.w) + 'px'; caja.style.width = c.ancho + 'px'; caja.style.height = (c.ancho * pg.h / pg.w) + 'px';
+  cv.style.width = '100%'; cv.style.height = '100%'; caja.style.width = c.ancho + 'px'; caja.style.height = (c.ancho * pg.h / pg.w) + 'px';
   caja.append(cv, hl); cel.append(caja);
   const pintaMarcas = () => {
     for (const h of f.hunks || []) {

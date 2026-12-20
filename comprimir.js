@@ -264,7 +264,7 @@ async function cmpTrabajo(d, nivel, bytes0, doc0) {
 // ---------- Reparar PDF ----------
 // Cuenta las páginas que pdf.js puede leer: {total, malas: [n...]}; una página sin nada que dibujar o que da error cuenta como mala.
 async function repAnalizar(data, alAvanzar) {
-  let d; try { d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, stopAtErrors: false}).promise; } catch { return {total: 0, malas: [], abre: false}; }
+  let d; try { d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, stopAtErrors: false}).promise; } catch { return {total: 0, malas: [], abre: false}; }
   const malas = []; let total = 0;
   try {
     total = d.numPages;
@@ -321,7 +321,7 @@ async function repAbrir(data, nombre, ocr) {
 const repNombre = n => n.replace(/\.pdf$/i, '') + '-reparado.pdf';
 // Reconstruye cada página como imagen (200 ppp) con lo que pdf.js pueda dibujar
 async function repRasterizar(data) {
-  const d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, stopAtErrors: false}).promise;
+  const d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, stopAtErrors: false}).promise;
   const out = await crearPdf(), malas = []; let parado = false;
   try {
     const total = d.numPages;

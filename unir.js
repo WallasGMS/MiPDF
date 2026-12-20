@@ -24,7 +24,7 @@ async function uPrepara(f) {
 async function uMiniatura(e) {                         // primera página, pequeña, en e.miniCv
   let d;
   try {
-    d = await pdfjsLib.getDocument({data: (e.actual ? bytes : e.data).slice(), isEvalSupported: false, password: e.actual ? claveLect : undefined}).promise;
+    d = await pdfjsLib.getDocument({data: (e.actual ? bytes : e.data).slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, password: e.actual ? claveLect : undefined}).promise;
     const p = await d.getPage(1), vp0 = p.getViewport({scale: 1}), k = Math.min(88 / vp0.width, 116 / vp0.height), vp = p.getViewport({scale: k}), cv = document.createElement('canvas');
     cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
     await p.render({canvasContext: cv.getContext('2d'), viewport: vp, background: '#fff'}).promise;
@@ -41,7 +41,7 @@ function uVacia(doc, i) {
 }
 // Páginas que pdf.js no puede leer (flujos corruptos, sin contenido): se unen en blanco para que el resultado no arrastre datos dañados
 async function uMalas(data, doc) {
-  let d; try { d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, stopAtErrors: false}).promise; } catch { return []; }
+  let d; try { d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, stopAtErrors: false}).promise; } catch { return []; }
   const malas = [];
   try {
     for (let n = 1; n <= d.numPages; n++) {

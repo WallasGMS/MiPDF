@@ -97,7 +97,7 @@ function quitarTextoDialogo() {
           if (abortar) throw Object.assign(new Error('Cancelado. El PDF no cambió.'), {completo: true});
           const out = await d.save({updateFieldAppearances: false});
           est.textContent = 'Comprobando…';
-          const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false}).promise;   // comprobación: la búsqueda y la copia de texto ya no ven nada
+          const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise;   // comprobación: la búsqueda y la copia de texto ya no ven nada
           try { for (const i of idx) if ((await (await chk.getPage(i + 1)).getTextContent()).items.some(t => t.str.trim())) resid.push(i + 1); } finally { chk.destroy(); }
           if (abortar) throw Object.assign(new Error('Cancelado. El PDF no cambió.'), {completo: true});   // última ocasión: después de esto el cambio se aplica
           if (pdf !== doc0 || bytes !== bytes0) throw aviso('El documento cambió mientras se quitaba el texto; no se aplicó nada.');
@@ -207,7 +207,7 @@ async function extDecodificador(d, lista) {
   for (let k = n0 - 1; k >= 0; k--) d.removePage(k);
   for (const k of ['AcroForm', 'Outlines', 'Names', 'OpenAction', 'Dests', 'AA', 'Threads', 'StructTreeRoot', 'PageLabels']) d.catalog.delete(N(k));
   limpiarHuerfanos(d);
-  return pdfjsLib.getDocument({data: await d.save({updateFieldAppearances: false}), isEvalSupported: false}).promise;
+  return pdfjsLib.getDocument({data: await d.save({updateFieldAppearances: false}), isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise;
 }
 // Pixeles de la imagen k (0..) del decodificador -> lienzo w×h con alfa (sin escalar)
 async function extPixeles(dec, k, it) {
@@ -323,7 +323,7 @@ async function extSinTexto(idx, fuente) {               // fuente = documento de
   const d = fuente || await leerPdf(bytes, {updateMetadata: false});
   await quitarTextoDoc(d, idx, {anot: true});
   const nd = await crearPdf(), cop = await nd.copyPages(d, idx); cop.forEach(p => nd.addPage(p));
-  return pdfjsLib.getDocument({data: await nd.save({updateFieldAppearances: false}), isEvalSupported: false}).promise;
+  return pdfjsLib.getDocument({data: await nd.save({updateFieldAppearances: false}), isEvalSupported: false, standardFontDataUrl: FUENTES_STD}).promise;
 }
 // Dibuja la zona (x,y,w,h en puntos de la vista, origen arriba a la izquierda) a ppp; reduce los ppp si no cabe en un lienzo
 async function extZona(page, z, ppp, transp) {
