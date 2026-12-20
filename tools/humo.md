@@ -73,6 +73,14 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - «Superponer»: magenta solo anterior, cian solo nuevo; el deslizador atenúa la diferencia. «Guardar informe» → abrirlo: portada con el resumen, resaltado verde en la página 2 y la 3, y al final la página 5 tachada.
 - Dos copias del mismo PDF: «No hay diferencias». `escaneado.pdf` con sí mismo: aviso de OCR; «Reconocer texto» tarda ~25 s y acaba en «No hay diferencias». `clave.pdf` (1234) pide la contraseña. Esc cierra y Ctrl+K lo abre de nuevo. Claro y oscuro.
 
+## T9: PDF a Markdown / PowerPoint
+- `node tools/md-prueba.js <equipo>` (34 comprobaciones) y `node tools/convertir-app.js <equipo>` (app real, ~4 min con `grande.pdf`).
+- `md.pdf` → Ctrl+K «PDF a Markdown o texto…» → marca «Guardar las imágenes» → Convertir: resumen «3 páginas · 7 títulos · 7 elementos de lista · 2 tablas · 1 imagen», vista previa con `# Informe de pruebas`, columnas en orden (izquierda, cierre, derecha), sin «Confidencial» ni «Página N de 3». «Copiar todo» y pegar en un editor. Guardar → `md-texto.md` e `imagenes/pagina-3-imagen-1.png` enlazada.
+- `texto.pdf` → 10 capítulos, 10 tablas, sin el pie «Página N». `tabla.pdf` → 3 tablas, la primera con la celda combinada.
+- `escaneado.pdf` → «no tienen texto (parece un escaneo)». `restringido.pdf` → «no permite copiar» y no abre el diálogo.
+- Ctrl+K «PDF a PowerPoint…» → `md.pdf`, «Se ve idéntico» → `md-convertido.pptx`; abrir en PowerPoint/LibreOffice/Google Slides: 3 diapositivas, sin aviso de reparación, texto de la página en las notas. Repetir con «Texto editable (beta)»: cuadros de texto y tabla seleccionables sobre el fondo sin texto.
+- `grande.pdf` rango 1-50 en modo imagen: menos de 30 s (medido 15 s). Cancelar a medias (Cancelar en la barra): vuelve al diálogo y no queda ningún archivo.
+
 ## Firma desde foto: banco de pruebas
 - `node tools/firma-suite.js` (tarda ~1 min por semilla; `FIRMA_SEMILLAS=0,1,2,3` ejecuta cuatro, `FIRMA_VOLCAR=carpeta` guarda cada resultado como .pgm): genera 16 casos (mesa, mesa2, limpia, clara, gris, fina, acentos, borde, justa, rayado, cafe, calida, mesa-opus, mesa-opus6, mesa-desc, mesa-peq) y mide además 9 fotos fijas de Opus (`tools/fixtures/firma-opus`, casos `opus-*`, una vez por ejecución) y decide por IoU estricto, trozos frente a la verdad, pérdida, sueltos, recorte y rasgos finos. Con las cuatro semillas, 72 de 73 (falla el segundo punto de la i de `fina` en la semilla 2).
 - `fuga.pdf` (nombre en el texto, en un campo, en una nota y en un FreeText de la pág. 3): buscar «Juan Perez» con palabra completa da 4 coincidencias; marcarlas y aplicar deja la caja del campo y la del FreeText en negro, sin ninguna anotación en la página 3 (y un sello sin texto de la misma página no se pega en la imagen).
