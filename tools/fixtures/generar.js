@@ -219,7 +219,7 @@ function zip(arch) {
   // imágenes con Pillow: escaneado.pdf (5 páginas JPEG a 300 ppp) y fotos/
   const PIL = `
 import sys, os
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 out = sys.argv[1]
 def fuente(n):
     for f in ('arial.ttf', 'DejaVuSans.ttf'):
@@ -235,6 +235,33 @@ for o in (3, 6, 8):
     im = Image.new('RGB', (1200, 1600), (200, 220, 255)); d = ImageDraw.Draw(im); d.text((100, 100), 'ARRIBA (orientacion EXIF %d)' % o, fill=(0, 0, 0), font=fuente(70)); d.rectangle((50, 50, 1150, 1550), outline=(255, 0, 0), width=8); d.rectangle((60, 160, 460, 560), fill=(220, 30, 30)); d.rectangle((740, 1240, 1140, 1540), fill=(30, 60, 220))
     ex = Image.Exif(); ex[0x0112] = o; im.save(os.path.join(out, 'fotos', 'foto-exif%d.jpg' % o), exif=ex, quality=90)
 im = Image.new('RGBA', (600, 400), (0, 0, 0, 0)); d = ImageDraw.Draw(im); d.ellipse((50, 50, 550, 350), fill=(255, 0, 0, 160)); im.save(os.path.join(out, 'fotos', 'alfa.png'))
+
+# firma en papel: escaneo limpio (PNG) y foto de móvil con sombra, luz desigual, ruido y orientación EXIF 6 (el trazo es azul oscuro)
+import math, random
+def trazo(d, k):
+    pts = []
+    for t in range(0, 401):
+        u = t / 400.0
+        x = 60 + u * 1000 + 40 * math.sin(u * 22)
+        y = 200 + 90 * math.sin(u * 9 + .5) * (1 - u * .4) + 60 * math.cos(u * 31) * u
+        pts.append((x * k, y * k))
+    d.line(pts, fill=(20, 40, 150), width=int(9 * k), joint='curve')
+    d.line([(80 * k, 330 * k), (700 * k, 300 * k), (1000 * k, 345 * k)], fill=(20, 40, 150), width=int(5 * k), joint='curve')
+    d.ellipse((540 * k, 70 * k, 556 * k, 86 * k), fill=(20, 40, 150))
+k = 3
+big = Image.new('RGB', (1200 * k, 420 * k), (255, 255, 255)); trazo(ImageDraw.Draw(big), k)
+esc = big.resize((1200, 420), Image.LANCZOS); esc.save(os.path.join(out, 'fotos', 'firma-escaneo.png'))
+foto = Image.new('RGB', (1200, 420), (236, 233, 224)); fd = ImageDraw.Draw(foto)
+tmp = Image.new('RGB', (1200 * k, 420 * k), (236, 233, 224)); trazo(ImageDraw.Draw(tmp), k); foto = tmp.resize((1200, 420), Image.LANCZOS)
+px = foto.load(); random.seed(7)
+for y in range(420):
+    for x in range(1200):
+        r, g, b = px[x, y]
+        luz = 0.62 + 0.38 * (x / 1200.0) - 0.18 * math.exp(-((y - 380) ** 2) / 4000.0) - (0.25 if (x > 300 and x < 520 and y > 250) else 0) * (1 - abs(x - 410) / 110.0 if abs(x - 410) < 110 else 0)
+        n = random.randint(-7, 7)
+        px[x, y] = (max(0, min(255, int(r * luz) + n)), max(0, min(255, int(g * luz) + n)), max(0, min(255, int(b * luz) + n)))
+foto = foto.filter(ImageFilter.GaussianBlur(0.8)).rotate(90, expand=True)
+ex2 = Image.Exif(); ex2[0x0112] = 6; foto.save(os.path.join(out, 'fotos', 'firma-foto.jpg'), exif=ex2, quality=88)
 try: Image.new('RGB', (800, 600), (30, 160, 90)).save(os.path.join(out, 'fotos', 'imagen.webp'))
 except Exception as e: print('webp no disponible', e)
 `;

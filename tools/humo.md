@@ -42,3 +42,10 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - Una `.heic` dice «conviértela a JPG primero». «Un PDF por imagen» guarda un PDF por foto sin pisar nada.
 - «Añadir imágenes como páginas» a `texto.pdf`: Ctrl+Z lo deja como estaba.
 - «Exportar como imágenes» de `grande.pdf`, páginas 1-50 a 150 ppp JPG: unos segundos, nombres `grande-pagina-001.jpg`; Cancelar en 300 ppp para en menos de un segundo.
+
+## T6: firmar y editar
+- Ctrl+K «Firmar» → pestaña «Imagen» → `fotos/firma-foto.jpg` (foto con sombra, EXIF 6) y `fotos/firma-escaneo.png`: sale derecha, sin fondo, sin motas; el deslizador cambia el resultado al momento; «Tinta en negro/azul» recolorea; sobre damero, blanco y oscuro no se ve halo.
+- Usarla: clic en la página, mover arrastrando, esquinas para el tamaño, Intro. Debe verse nítida a 200 %. Un Ctrl+Z la quita.
+- En la caja: «Todas las páginas» / «Estas páginas…» con `grande.pdf` (rango 1-30): una sola edición, un Ctrl+Z; un rango mal escrito avisa y no aplica.
+- «Poner mis iniciales», «Poner mi nombre», «Poner la fecha» (probar los tres formatos).
+- Herramienta Texto: cambiar fuente, tamaño, negrita, cursiva y alineación; escribir «Ωmega жук» (usa Noto y avisa si la fuente elegida no sirve); cerrar y reabrir la app: se recuerdan.

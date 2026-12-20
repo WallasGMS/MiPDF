@@ -36,6 +36,7 @@
       "comprimir.js",
       "comprimir-worker.js",
       "imagenes.js",
+      "firmaimg.js",
       "lib/**",
       "icon.png",
       "!**/*.map",

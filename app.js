@@ -99,7 +99,7 @@ document.querySelectorAll('i[data-i]').forEach(el => { el.outerHTML = icono(el.d
 const DEF = {theme:'system', zoom:130, size:14, auto:true, repo:'WallasGMS/MiPDF', fhl:true, vista:'normal', ocrLang:'spa', busca:{caso:false, palabra:false, tildes:true}};
 const cfg = Object.assign({}, DEF, JSON.parse(localStorage.getItem('mipdf') || '{}'));
 const ANN0 = {resaltar:{color:'#FFD23F', opacity:55}, dibujar:{color:'#2F6FEB', width:3, opacity:100}, forma:{color:'#E5484D', width:3, opacity:100, shape:'rect'},
-  texto:{color:'#000000'}, nota:{color:'#FFD23F'}, firmar:{color:'#2F6FEB'}, ocultar:{color:'#000000'}};
+  texto:{color:'#000000', font:'helv', size:14, b:false, i:false, al:'l'}, nota:{color:'#FFD23F'}, firmar:{color:'#2F6FEB'}, ocultar:{color:'#000000'}};
 cfg.busca = Object.assign({}, DEF.busca, cfg.busca);
 if (!['normal', 'oscuro', 'sepia', 'contraste', 'gris'].includes(cfg.vista)) cfg.vista = 'normal';
 cfg.ann = Object.fromEntries(Object.entries(ANN0).map(([t, d]) => {      // última elección por herramienta, validada
@@ -108,6 +108,7 @@ cfg.ann = Object.fromEntries(Object.entries(ANN0).map(([t, d]) => {      // últ
   if ('width' in d) s.width = Math.min(12, Math.max(1, +s.width || d.width));
   if ('opacity' in d) s.opacity = Math.min(100, Math.max(10, +s.opacity || d.opacity));
   if (d.shape && !['rect', 'ellipse', 'line', 'arrow'].includes(s.shape)) s.shape = d.shape;
+  if (d.font) { if (!['helv', 'times', 'courier', 'noto'].includes(s.font)) s.font = d.font; s.size = Math.min(96, Math.max(6, Math.round(+s.size) || d.size)); s.b = !!s.b; s.i = !!s.i; if (!['l', 'c', 'r'].includes(s.al)) s.al = d.al; }
   return [t, s];
 }));
 const saveCfg = () => localStorage.setItem('mipdf', JSON.stringify(cfg));
@@ -167,13 +168,14 @@ function titulo() {
 // ---------- herramientas (modos del cursor sobre la página) ----------
 // Para añadir una: entrada en TOOLS + botón en #rail. down(ctx, evento) = arrastre; click(ctx, evento) = clic.
 // ctx = {pg, c, p, i, ov} de la página pulsada. o = grupos de opciones que muestra #opts. enter() al activarla.
+let firmaTipo = 'firma';                                  // lo que abre el diálogo de firma la próxima vez (firma, iniciales, nombre o fecha); vuelve a 'firma' al abrirlo
 const TOOLS = {
   resaltar: {btn: 'bhl', key: 'h', o: 'color opacity', hint: 'Arrastra sobre la página para resaltar', down: (x, e) => arrastrarForma(x, e), enter: () => { if (haySel()) resaltarSeleccion(); }},
   dibujar: {btn: 'bdraw', key: 'd', o: 'color width opacity draw', hint: 'Dibuja con el ratón. Pulsa Intro para aplicar los trazos', down: (x, e) => dibujar(x, e)},
   forma: {btn: 'bshape', key: 'r', o: 'shape color width opacity', hint: 'Arrastra para dibujar la forma. Con Mayús mantiene proporción o ángulo', down: (x, e) => arrastrarForma(x, e)},
-  texto: {btn: 'btext', key: 't', o: 'color', hint: 'Haz clic en la página donde quieres escribir', click: (x, e) => ponerTexto(x, e)},
+  texto: {btn: 'btext', key: 't', o: 'color text', hint: 'Haz clic en la página donde quieres escribir', click: (x, e) => ponerTexto(x, e)},
   nota: {btn: 'bnote', key: 'n', o: 'color', hint: 'Haz clic donde quieres dejar la nota', click: (x, e) => ponerNota(x, e)},
-  firmar: {btn: 'bsign', key: 's', o: '', hint: 'Elige una firma', click: (x, e) => crearCaja(x, e), enter: () => abrirFirma()},
+  firmar: {btn: 'bsign', key: 's', o: '', hint: 'Elige una firma', click: (x, e) => crearCaja(x, e), enter: () => { const t = firmaTipo; firmaTipo = 'firma'; abrirFirma(t); }},
   imagen: {btn: 'bimg', key: 'i', o: '', hint: 'Elige una imagen', click: (x, e) => crearCaja(x, e), enter: () => elegirImagen()},
   ocultar: {btn: 'bred', key: 'o', o: 'red', hint: 'Arrastra sobre lo que quieras tapar. Después pulsa «Aplicar redacción»', down: (x, e) => marcarRed(x, e)},
   formulario: {btn: 'bform2', key: 'f', o: '', hint: 'Arrastra sobre la página para crear un campo. Haz clic en uno para cambiarlo', down: (x, e) => crearArrastrando(x, e), click: () => seleccionarCampo(null), enter: () => entrarEditorForm()}
@@ -1039,6 +1041,7 @@ function pintarOpts() {
   $('o-w').value = a.width || 2; $('o-wv').textContent = (a.width || 2) + ' pt';
   $('o-o').value = a.opacity || 100; $('o-ov').textContent = (a.opacity || 100) + '%';
   o.querySelectorAll('[data-shape]').forEach(b => b.setAttribute('aria-pressed', b.dataset.shape === a.shape));
+  if (tool === 'texto') { $('o-font').value = a.font; $('o-size').value = a.size; $('o-b').setAttribute('aria-pressed', a.b); $('o-i').setAttribute('aria-pressed', a.i); $('o-al').value = a.al; }
   $('find').style.top = $('hint').style.top = o.offsetTop + o.offsetHeight + 8 + 'px';   // buscar y pista van debajo de las opciones       // la pista va debajo de la barra de opciones, tenga una o dos filas
   const n = pend.length;
   $('o-apply').textContent = n ? `Aplicar ${n === 1 ? '1 trazo' : n + ' trazos'}` : 'Aplicar'; $('o-apply').disabled = !n; $('o-disc').disabled = !n;
@@ -1048,18 +1051,35 @@ function pintarOpts() {
 $('o-w').oninput = () => { A().width = +$('o-w').value; $('o-wv').textContent = A().width + ' pt'; saveCfg(); };
 $('o-o').oninput = () => { A().opacity = +$('o-o').value; $('o-ov').textContent = A().opacity + '%'; saveCfg(); };
 $('opts').querySelectorAll('[data-shape]').forEach(b => b.onclick = () => { A().shape = b.dataset.shape; saveCfg(); pintarOpts(); });
+$('o-font').onchange = () => { A().font = $('o-font').value; saveCfg(); };
+$('o-size').oninput = () => { const v = Math.round(+$('o-size').value); if (v >= 6 && v <= 96) { A().size = v; saveCfg(); } };
+$('o-size').onchange = () => { const v = Math.min(96, Math.max(6, Math.round(+$('o-size').value) || A().size)); A().size = v; $('o-size').value = v; saveCfg(); };
+$('o-b').onclick = () => { A().b = !A().b; $('o-b').setAttribute('aria-pressed', A().b); saveCfg(); };
+$('o-i').onclick = () => { A().i = !A().i; $('o-i').setAttribute('aria-pressed', A().i); saveCfg(); };
+$('o-al').onchange = () => { A().al = $('o-al').value; saveCfg(); };
 $('o-apply').onclick = aplicarPend; $('o-disc').onclick = descartarPend;
 $('o-rapply').onclick = () => aplicarRed(); $('o-rdisc').onclick = () => { red = []; pintarRed(); pintarSel(); titulo(); toast('Marcas quitadas'); };
 $('bsel').onclick = () => setTool(null);
 for (const [k, v] of Object.entries(TOOLS)) $(v.btn).onclick = () => setTool(k);
 
 // ---------- texto ----------
+const TXT_CSS = {helv: 'Helvetica, Arial, sans-serif', times: '"Times New Roman", Times, serif', courier: '"Courier New", Courier, monospace', noto: '"Noto Sans MiPDF", "Noto Sans", sans-serif'};
+// Fuente para un texto del usuario: estándar del PDF (sin incrustar) si todo es WinAnsi; si no, Noto Sans incrustada (la cursiva se inclina). -> {font, skew, cambio}
+async function fuenteTipografia(d, t, o) {
+  await cargarPL();
+  const S = StandardFonts;
+  if (o.font !== 'noto' && WINANSI.test(t)) {
+    const n = o.font === 'times' ? [S.TimesRoman, S.TimesRomanBold, S.TimesRomanItalic, S.TimesRomanBoldItalic] : o.font === 'courier' ? [S.Courier, S.CourierBold, S.CourierOblique, S.CourierBoldOblique] : [S.Helvetica, S.HelveticaBold, S.HelveticaOblique, S.HelveticaBoldOblique];
+    return {font: await d.embedFont(n[(o.b ? 1 : 0) + (o.i ? 2 : 0)]), skew: 0, cambio: false};
+  }
+  return {font: await fuenteTexto(d, t, o.b, true), skew: o.i ? 12 : 0, cambio: o.font !== 'noto'};
+}
 function ponerTexto({pg, c, i}, e) {
   if (pg.querySelector('.tin')) return;
-  const k = c._k, r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, col = A().color;
+  const k = c._k, r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, o = {...A()}, col = o.color;
   const inp = Object.assign(document.createElement('input'), {className: 'tin'});
   inp.setAttribute('aria-label', 'Texto que quieres añadir');
-  inp.style.cssText = `left:${x}px;top:${y}px;font-size:${cfg.size * k}px;color:${col}`;
+  inp.style.cssText = `left:${x}px;top:${y}px;font-size:${o.size * k}px;color:${col};font-family:${TXT_CSS[o.font]};font-weight:${o.b ? 700 : 400};font-style:${o.i ? 'italic' : 'normal'};text-align:${{l: 'left', c: 'center', r: 'right'}[o.al]};transform:translate(${{l: '0', c: '-50%', r: '-100%'}[o.al]},-100%)`;
   let hecho = false;
   const fin = async ok => {
     if (hecho) return; hecho = true;
@@ -1068,8 +1088,9 @@ function ponerTexto({pg, c, i}, e) {
     const vp = (await pdf.getPage(i + 1)).getViewport({scale: 1}), [px, py] = vp.convertToPdfPoint(x / k, y / k);
     // rotate = giro de la página: el texto sale derecho en pantalla
     editar(async d => {
-      const font = await fuenteTexto(d, t);
-      d.getPage(i).drawText(t, {x: px, y: py, size: cfg.size, font, color: rgbHex(col), rotate: degrees(vp.rotation)});
+      const {font, skew, cambio} = await fuenteTipografia(d, t, o), ang = vp.rotation * Math.PI / 180, tw = font.widthOfTextAtSize(t, o.size), dx = o.al === 'c' ? tw / 2 : o.al === 'r' ? tw : 0;
+      d.getPage(i).drawText(t, {x: px - Math.cos(ang) * dx, y: py - Math.sin(ang) * dx, size: o.size, font, color: rgbHex(col), rotate: degrees(vp.rotation), ySkew: degrees(skew)});
+      if (cambio) toast('Esos caracteres no están en la fuente elegida: usé Noto Sans.');
     }, 'Texto añadido', {ligera: [i]});
   };
   inp.onkeydown = ev => { if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') { ev.stopPropagation(); fin(false); } };
@@ -1157,17 +1178,19 @@ function cancelarColocar() {
 }
 function crearCaja(ctx, e) {
   if (!colocar) return;
+  cajaDonde = 'esta'; cajaRango = '';                               // cada colocación empieza en «solo esta página»: poner algo en todas es una decisión de cada vez
   const {c, i} = ctx, k = c._k, r = c.getBoundingClientRect(), pw = r.width / k, ph = r.height / k, cx = (e.clientX - r.left) / k, cy = (e.clientY - r.top) / k;
   let w, h;
   if (caja) { w = caja.w; h = caja.h; }                       // otro clic: la misma caja se muda de sitio
   else {
-    w = colocar.kind === 'firma' ? 150 : colocar.kind === 'sello' ? 100 : Math.min(colocar.nat.w * .75, pw * .5);
+    w = SG_TIPOS[colocar.kind] ? SG_TIPOS[colocar.kind].w : Math.min(colocar.nat.w * .75, pw * .5);
     w = Math.max(30, Math.min(w, pw)); h = w * colocar.ratio;
     if (h > ph) { h = ph; w = h / colocar.ratio; }
   }
   caja = {i, x: Math.max(0, Math.min(cx - w / 2, pw - w)), y: Math.max(0, Math.min(cy - h / 2, ph - h)), w, h};
   pintarCaja(true); pintarSel();
 }
+let cajaDonde = 'esta', cajaRango = '';                    // en qué páginas se coloca la caja (se recuerda entre usos)
 function pintarCaja(foco) {
   titulo();
   document.querySelectorAll('.caja').forEach(e => e.remove());
@@ -1197,7 +1220,17 @@ function pintarCaja(foco) {
   const bar = Object.assign(document.createElement('div'), {className: 'cbar'});
   const no = Object.assign(document.createElement('button'), {className: 'btn', textContent: 'Cancelar', type: 'button'});
   const si = Object.assign(document.createElement('button'), {className: 'btn solid', innerHTML: icono('check') + 'Aplicar', type: 'button'});
-  no.onclick = cancelarColocar; si.onclick = aplicarCaja; bar.append(no, si); b.appendChild(bar);
+  no.onclick = cancelarColocar; si.onclick = aplicarCaja;
+  if (pdf.numPages > 1) {                                      // en qué páginas se coloca (misma posición relativa en todas)
+    const dd = Object.assign(document.createElement('select'), {className: 'cdonde'}); dd.setAttribute('aria-label', 'En qué páginas colocarlo');
+    dd.innerHTML = `<option value="esta">Solo esta página</option><option value="todas">Todas las páginas (${pdf.numPages})</option>${sel.size > 1 ? `<option value="sel">Las páginas elegidas (${sel.size})</option>` : ''}<option value="rango">Estas páginas…</option>`;
+    if (cajaDonde === 'sel' && sel.size < 2) cajaDonde = 'esta'; dd.value = cajaDonde;
+    const rg = Object.assign(document.createElement('input'), {type: 'text', className: 'crango', placeholder: '1-3, 5', value: cajaRango, hidden: cajaDonde !== 'rango'}); rg.setAttribute('aria-label', 'Páginas, por ejemplo 1-3, 5'); rg.autocomplete = 'off'; rg.spellcheck = false;
+    dd.onchange = () => { cajaDonde = dd.value; rg.hidden = dd.value !== 'rango'; if (!rg.hidden) rg.focus(); }; rg.oninput = () => { cajaRango = rg.value; };
+    rg.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); aplicarCaja(); } };
+    bar.append(dd, rg);
+  }
+  bar.append(no, si); b.appendChild(bar);
   b.onpointerdown = e => {                                    // mover
     if (e.target.closest('.cbar') || e.target.classList.contains('asa')) return;
     e.preventDefault(); b.focus(); capt(b, e.pointerId);
@@ -1214,13 +1247,25 @@ function pintarCaja(foco) {
 }
 async function aplicarCaja() {                          // true si quedó aplicada
   const B = caja, R = colocar; if (!B || !R) return true;
-  const msg = R.kind === 'imagen' ? 'Imagen añadida' : R.kind === 'sello' ? 'Sello de fecha añadido' : 'Firma añadida';
+  const msg0 = R.kind === 'imagen' ? 'Imagen añadida' : SG_TIPOS[R.kind] ? SG_TIPOS[R.kind].msg : 'Firma añadida', n = pdf.numPages;
+  let lista = [B.i];
+  if (n > 1 && cajaDonde !== 'esta') {
+    lista = cajaDonde === 'todas' ? [...Array(n).keys()] : cajaDonde === 'sel' && sel.size > 1 ? orden() : rangos(cajaRango, n);
+    if (!Array.isArray(lista)) { toast(lista.error || 'Escribe las páginas, por ejemplo 1-3, 5.'); const r = document.querySelector('.crango'); if (r) r.focus(); return false; }
+  }
+  const msg = lista.length > 1 ? `${msg0} en ${lista.length} páginas` : msg0;
   caja = null; pintarCaja();
-  const vp = (await pdf.getPage(B.i + 1)).getViewport({scale: 1}), [ox, oy] = vp.convertToPdfPoint(B.x, B.y + B.h);   // esquina inferior izquierda tal como se ve
+  const vp0 = (await pdf.getPage(B.i + 1)).getViewport({scale: 1}), fx = B.x / vp0.width, fy = B.y / vp0.height;     // posición relativa a la página de referencia
   const ok = await editar(async d => {
     const im = R.tipo === 'jpg' ? await d.embedJpg(R.bytes) : await d.embedPng(R.bytes);
-    d.getPage(B.i).drawImage(im, {x: ox, y: oy, width: B.w, height: B.h, rotate: degrees(vp.rotation)});
-  }, msg, {sinPend: true, ligera: [B.i]});
+    for (const j of lista) {
+      const vp = (await pdf.getPage(j + 1)).getViewport({scale: 1});
+      let w = B.w, h = B.h; if (w > vp.width) { w = vp.width; h = w * (B.h / B.w); } if (h > vp.height) { h = vp.height; w = h * (B.w / B.h); }
+      const x = Math.max(0, Math.min(fx * vp.width, vp.width - w)), y = Math.max(0, Math.min(fy * vp.height, vp.height - h));
+      const [ox, oy] = vp.convertToPdfPoint(j === B.i ? B.x : x, (j === B.i ? B.y : y) + h);           // esquina inferior izquierda tal como se ve
+      d.getPage(j).drawImage(im, {x: ox, y: oy, width: j === B.i ? B.w : w, height: j === B.i ? B.h : h, rotate: degrees(vp.rotation)});
+    }
+  }, msg, {sinPend: true, ligera: lista});
   if (ok) { if (colocar === R) liberar(); if (tool === 'firmar' || tool === 'imagen') setTool(null); }
   else if (tool === 'firmar' || tool === 'imagen') { caja = B; pintarCaja(); }
   return ok;
@@ -1243,17 +1288,24 @@ async function elegirImagen() {
   } catch { URL.revokeObjectURL(url); salir('No se pudo leer esa imagen'); }
 }
 
-// ---------- firmar ----------
-const FIRMAS = 'mipdf-firmas', MAXF = 5;
-const leerFirmas = () => { try { return JSON.parse(localStorage.getItem(FIRMAS) || '[]').filter(u => typeof u === 'string' && u.startsWith('data:image/png;base64,')).slice(0, MAXF); } catch { return []; } };
+// ---------- firmar (firma, iniciales, nombre y fecha) ----------
+const FIRMAS = 'mipdf-firmas', INICIALES = 'mipdf-iniciales', NOMBRE = 'mipdf-nombre', MAXF = 5;
+const leerFirmas = (clave = FIRMAS) => { try { return JSON.parse(localStorage.getItem(clave) || '[]').filter(u => typeof u === 'string' && u.startsWith('data:image/png;base64,')).slice(0, MAXF); } catch { return []; } };
 const urlABytes = u => Uint8Array.from(atob(u.split(',')[1]), ch => ch.charCodeAt(0));
-const FUENTES = ['Segoe Script', 'Lucida Handwriting', 'Ink Free', 'Brush Script MT'];
+const FUENTES = ['Segoe Script', 'Lucida Handwriting', 'Ink Free', 'Brush Script MT'], FUENTES_NOMBRE = ['Segoe UI', 'Arial', 'Georgia', 'Times New Roman'];
 const medidor = document.createElement('canvas').getContext('2d');
 const hayFuente = f => ['monospace', 'serif'].some(g => { const t = 'Abc xyz 123'; medidor.font = `40px ${g}`; const w0 = medidor.measureText(t).width; medidor.font = `40px "${f}", ${g}`; return medidor.measureText(t).width !== w0; });
-const Sg = {modo: 'd', trazos: [], fuente: 0, fuentes: []};
+// Qué se puede colocar: modos = formas de crearlo (d dibujar, e escribir, i imagen, f fecha); w = ancho inicial de la caja en puntos
+const SG_TIPOS = {
+  firma: {t: 'Firma', usa: 'Usar firma', modos: ['d', 'e', 'i'], clave: FIRMAS, mias: 'Mis firmas', guarda: 'Guardarla para usarla otra vez (hasta 5)', w: 150, msg: 'Firma añadida'},
+  iniciales: {t: 'Iniciales', usa: 'Usar iniciales', modos: ['d', 'e', 'i'], clave: INICIALES, mias: 'Mis iniciales', guarda: 'Guardarlas para usarlas otra vez (hasta 5)', w: 70, msg: 'Iniciales añadidas'},
+  nombre: {t: 'Nombre', usa: 'Usar nombre', modos: ['e'], clave: null, w: 150, msg: 'Nombre añadido'},
+  fecha: {t: 'Fecha', usa: 'Usar fecha', modos: ['f'], clave: null, w: 110, msg: 'Fecha añadida'}
+};
+const Sg = {modo: 'd', tipo: 'firma', trazos: [], fuente: 0, fuentes: [], an: null, res: null};
 const PW = 460, PH = 150, PX = 2;                       // lienzo del pad (px CSS) y su factor de resolución
-const pad = $('spad'), prev = $('sprev');
-pad.width = PW * PX; pad.height = PH * PX; prev.width = PW * PX; prev.height = PH * PX;
+const pad = $('spad'), prev = $('sprev'), fprev = $('sfprev'), iprev = $('simgprev');
+pad.width = PW * PX; pad.height = PH * PX; prev.width = PW * PX; prev.height = PH * PX; fprev.width = PW * PX; fprev.height = PH * PX; iprev.width = PW * PX; iprev.height = PH * PX;
 const tinta = () => cfg.ann.firmar.color;
 function pintarPad() {
   const x = pad.getContext('2d'); x.setTransform(PX, 0, 0, PX, 0, 0); x.clearRect(0, 0, PW, PH);
@@ -1266,14 +1318,14 @@ function pintarPad() {
   }
 }
 function pintarEscrita() {
-  const x = prev.getContext('2d'), t = $('stext').value.trim(), f = Sg.fuentes[Sg.fuente] || 'cursive';
+  const x = prev.getContext('2d'), t = $('stext').value.trim(), f = Sg.fuentes[Sg.fuente] || 'cursive', fam = Sg.tipo === 'nombre' ? 'sans-serif' : 'cursive';
   x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, prev.width, prev.height);
   if (!t) return;
-  let px = 120; x.font = `${px}px "${f}", cursive`;
-  while (px > 24 && x.measureText(t).width > prev.width - 60) { px -= 4; x.font = `${px}px "${f}", cursive`; }
+  let px = 120; x.font = `${px}px "${f}", ${fam}`;
+  while (px > 24 && x.measureText(t).width > prev.width - 60) { px -= 4; x.font = `${px}px "${f}", ${fam}`; }
   x.fillStyle = tinta(); x.textBaseline = 'middle'; x.fillText(t, 30, prev.height / 2);
 }
-function recortar(cv) {                                 // PNG transparente ajustado a la tinta
+function recortarFirma(cv) {                                 // PNG transparente ajustado a la tinta
   const w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data;
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -1282,11 +1334,23 @@ function recortar(cv) {                                 // PNG transparente ajus
   o.getContext('2d').drawImage(cv, x0, y0, x1 - x0 + 1, y1 - y0 + 1, m, m, x1 - x0 + 1, y1 - y0 + 1);
   return o.toDataURL('image/png');
 }
-function selloFecha() {
-  const f = new Date(), t = [f.getDate(), f.getMonth() + 1].map(n => String(n).padStart(2, '0')).concat(f.getFullYear()).join('/');
-  const cv = document.createElement('canvas'), x = cv.getContext('2d'); cv.width = 520; cv.height = 140;
-  x.font = '700 80px "Segoe UI Variable Text","Segoe UI",sans-serif'; x.fillStyle = tinta(); x.textBaseline = 'middle'; x.fillText(t, 20, 70);
-  return recortar(cv);
+// Fecha: formatos y texto (dia = 'aaaa-mm-dd' del campo de fecha)
+const FECHAS = [['dd/mm/aaaa', f => [f.getDate(), f.getMonth() + 1].map(n => String(n).padStart(2, '0')).concat(f.getFullYear()).join('/')],
+  ['18 de diciembre de 2026', f => f.toLocaleDateString('es', {day: 'numeric', month: 'long', year: 'numeric'})],
+  ['aaaa-mm-dd', f => `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`]];
+const diaElegido = () => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec($('sdia').value); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(); };
+const textoFecha = () => FECHAS[+$('sfmt').value][1](diaElegido());
+function lienzoFecha() {
+  const t = textoFecha(), cv = document.createElement('canvas'), x = cv.getContext('2d'); cv.width = 1400; cv.height = 200;
+  let px = 110; x.font = `600 ${px}px "Segoe UI Variable Text","Segoe UI",sans-serif`;
+  while (px > 30 && x.measureText(t).width > cv.width - 40) { px -= 4; x.font = `600 ${px}px "Segoe UI Variable Text","Segoe UI",sans-serif`; }
+  x.fillStyle = tinta(); x.textBaseline = 'middle'; x.fillText(t, 20, cv.height / 2); return cv;
+}
+function pintarFecha() {
+  const x = fprev.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, fprev.width, fprev.height);
+  const t = textoFecha(); let px = 110; x.font = `600 ${px}px "Segoe UI Variable Text","Segoe UI",sans-serif`;
+  while (px > 24 && x.measureText(t).width > fprev.width - 60) { px -= 4; x.font = `600 ${px}px "Segoe UI Variable Text","Segoe UI",sans-serif`; }
+  x.fillStyle = tinta(); x.textBaseline = 'middle'; x.fillText(t, 30, fprev.height / 2);
 }
 async function usarImagen(url, kind) {                  // pasa a "colocar": el siguiente clic sobre una página crea la caja
   const nat = await dimsDe(url);
@@ -1295,41 +1359,63 @@ async function usarImagen(url, kind) {                  // pasa a "colocar": el 
   $('dsign').close(); pintarSel();
 }
 function pintarMias() {
-  const l = leerFirmas(), box = $('slist'); box.innerHTML = ''; $('smine').hidden = !l.length;
+  const T = SG_TIPOS[Sg.tipo], l = T.clave ? leerFirmas(T.clave) : [], box = $('slist'); box.innerHTML = ''; $('smine').hidden = !l.length; $('smine-t').textContent = T.mias || '';
   l.forEach((u, k) => {
     const d = document.createElement('div'); d.className = 'sf';
-    const b = Object.assign(document.createElement('button'), {className: 'sfb', type: 'button', title: 'Usar esta firma'}); b.setAttribute('aria-label', 'Usar la firma ' + (k + 1));
-    b.appendChild(Object.assign(new Image(), {src: u, alt: ''})); b.onclick = () => usarImagen(u, 'firma');
-    const x = Object.assign(document.createElement('button'), {className: 'sfx', type: 'button', title: 'Borrar esta firma', innerHTML: icono('close')}); x.setAttribute('aria-label', 'Borrar la firma ' + (k + 1));
-    x.onclick = () => { localStorage.setItem(FIRMAS, JSON.stringify(leerFirmas().filter(v => v !== u))); pintarMias(); };
+    const b = Object.assign(document.createElement('button'), {className: 'sfb', type: 'button', title: 'Usar esta ' + (Sg.tipo === 'firma' ? 'firma' : 'imagen')}); b.setAttribute('aria-label', 'Usar la opción guardada ' + (k + 1));
+    b.appendChild(Object.assign(new Image(), {src: u, alt: ''})); b.onclick = () => usarImagen(u, Sg.tipo);
+    const x = Object.assign(document.createElement('button'), {className: 'sfx', type: 'button', title: 'Borrar esta', innerHTML: icono('close')}); x.setAttribute('aria-label', 'Borrar la opción guardada ' + (k + 1));
+    x.onclick = () => { localStorage.setItem(T.clave, JSON.stringify(leerFirmas(T.clave).filter(v => v !== u))); pintarMias(); };
     d.append(b, x); box.appendChild(d);
   });
 }
+const inicialesDe = n => n.trim().split(/\s+/).filter(Boolean).map(p => p[0]).join('').toUpperCase().slice(0, 4);
 function modoFirma(m) {
   Sg.modo = m;
-  for (const [id, mm] of [['tab-d', 'd'], ['tab-e', 'e']]) { $(id).setAttribute('aria-selected', mm === m); $(id).tabIndex = mm === m ? 0 : -1; }
-  $('pane-d').hidden = m !== 'd'; $('pane-e').hidden = m !== 'e'; $('serr').textContent = '';
+  for (const [id, mm] of [['tab-d', 'd'], ['tab-e', 'e'], ['tab-i', 'i']]) { $(id).setAttribute('aria-selected', mm === m); $(id).tabIndex = mm === m ? 0 : -1; }
+  $('pane-d').hidden = m !== 'd'; $('pane-e').hidden = m !== 'e'; $('pane-i').hidden = m !== 'i'; $('pane-f').hidden = m !== 'f'; $('serr').textContent = '';
+  $('stinta-fila').hidden = m === 'i';
   if (m === 'e') { pintarEscrita(); $('stext').focus(); }
+  if (m === 'f') pintarFecha();
+  if (m === 'i') pintarImg();
 }
-function abrirFirma() {
-  Sg.trazos = []; Sg.fuentes = FUENTES.filter(hayFuente); if (!Sg.fuentes.length) Sg.fuentes = ['cursive']; Sg.fuente = 0;
-  $('stext').value = ''; $('ssave').checked = true; $('serr').textContent = '';
+function cambiaTipo(t) {
+  Sg.tipo = t; const T = SG_TIPOS[t], nom = localStorage.getItem(NOMBRE) || '';
+  $('stit').textContent = T.t; $('suse').textContent = T.usa; $('stipo').value = t;
+  for (const [id, mm] of [['tab-d', 'd'], ['tab-e', 'e'], ['tab-i', 'i']]) $(id).hidden = !T.modos.includes(mm);
+  $('stabs').hidden = T.modos.length < 2;
+  $('stabs').setAttribute('aria-label', t === 'iniciales' ? 'Cómo crear las iniciales' : 'Cómo crear la firma');
+  $('sguarda').hidden = !T.clave; if (T.guarda) $('sguarda-t').textContent = T.guarda;
+  const lista = (t === 'nombre' ? FUENTES_NOMBRE : FUENTES).filter(hayFuente); Sg.fuentes = lista.length ? lista : [t === 'nombre' ? 'sans-serif' : 'cursive']; Sg.fuente = 0;
   $('sfonts').innerHTML = '';
   Sg.fuentes.forEach((f, k) => {
-    const b = Object.assign(document.createElement('button'), {type: 'button', className: 'ff', textContent: 'Firma'}); b.style.fontFamily = `"${f}", cursive`; b.title = f;
+    const b = Object.assign(document.createElement('button'), {type: 'button', className: 'ff', textContent: t === 'nombre' ? 'Nombre' : t === 'iniciales' ? 'AB' : 'Firma'}); b.style.fontFamily = `"${f}", ${t === 'nombre' ? 'sans-serif' : 'cursive'}`; b.title = f;
     b.setAttribute('role', 'radio'); b.setAttribute('aria-label', 'Letra ' + f);
     b.onclick = () => { Sg.fuente = k; [...$('sfonts').children].forEach((e, j) => e.setAttribute('aria-checked', j === k)); pintarEscrita(); };
     b.setAttribute('aria-checked', k === 0); $('sfonts').appendChild(b);
   });
-  swatches($('sink'), tinta, c => { cfg.ann.firmar.color = c; saveCfg(); pintarPad(); pintarEscrita(); });
-  pintarMias(); pintarPad(); modoFirma('d');
+  $('stext').value = t === 'iniciales' ? inicialesDe(nom) : t === 'nombre' ? nom : t === 'firma' ? nom : '';
+  $('stext').placeholder = t === 'iniciales' ? 'Escribe tus iniciales' : 'Escribe tu nombre'; $('stext').setAttribute('aria-label', t === 'iniciales' ? 'Tus iniciales' : 'Tu nombre');
+  pintarMias(); pintarPad(); modoFirma(T.modos.includes(Sg.modo) ? Sg.modo : T.modos[0]);
+}
+function abrirFirma(tipo) {
+  Sg.trazos = []; Sg.an = null; Sg.res = null; $('ssave').checked = true; $('serr').textContent = '';
+  $('simgctl').hidden = true; $('simgn').textContent = ''; $('simgayuda').hidden = false;
+  $('sfmt').innerHTML = FECHAS.map(([n], k) => `<option value="${k}">${esc(n)}</option>`).join(''); const h = new Date(); $('sdia').value = `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`;
+  swatches($('sink'), tinta, c => { cfg.ann.firmar.color = c; saveCfg(); pintarPad(); pintarEscrita(); pintarFecha(); });
+  Sg.modo = 'd'; cambiaTipo(SG_TIPOS[tipo] ? tipo : 'firma');
   $('dsign').showModal();
 }
-$('dsign').addEventListener('close', () => { if (tool === 'firmar' && !colocar) setTool(null); });
-$('tab-d').onclick = () => modoFirma('d'); $('tab-e').onclick = () => modoFirma('e');
-$('dsign').querySelector('[role=tablist]').onkeydown = e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); modoFirma(Sg.modo === 'd' ? 'e' : 'd'); $(Sg.modo === 'd' ? 'tab-d' : 'tab-e').focus(); } };
+$('dsign').addEventListener('close', () => { Sg.an = null; Sg.res = null; if (tool === 'firmar' && !colocar) setTool(null); });
+$('stipo').onchange = () => cambiaTipo($('stipo').value);
+$('tab-d').onclick = () => modoFirma('d'); $('tab-e').onclick = () => modoFirma('e'); $('tab-i').onclick = () => modoFirma('i');
+$('stabs').onkeydown = e => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault();
+  const ms = SG_TIPOS[Sg.tipo].modos, k = (ms.indexOf(Sg.modo) + (e.key === 'ArrowRight' ? 1 : ms.length - 1)) % ms.length;
+  modoFirma(ms[k]); $('tab-' + ms[k]).focus();
+};
 $('sclear').onclick = () => { Sg.trazos = []; pintarPad(); };
-$('stext').oninput = pintarEscrita;
+$('stext').oninput = pintarEscrita; $('sfmt').onchange = $('sdia').oninput = pintarFecha;
 pad.onpointerdown = e => {
   e.preventDefault(); capt(pad, e.pointerId);
   const r = pad.getBoundingClientRect(), pt = ev => ({x: (ev.clientX - r.left) * PW / r.width, y: (ev.clientY - r.top) * PH / r.height}), s = [pt(e)];
@@ -1337,13 +1423,57 @@ pad.onpointerdown = e => {
   const mv = ev => { s.push(pt(ev)); pintarPad(); }, fin = () => { pad.removeEventListener('pointermove', mv); pad.removeEventListener('pointerup', fin); pad.removeEventListener('pointercancel', fin); };
   pad.addEventListener('pointermove', mv); pad.addEventListener('pointerup', fin); pad.addEventListener('pointercancel', fin);
 };
-$('sdate').onclick = () => usarImagen(selloFecha(), 'sello');
+// --- pestaña Imagen: foto o escaneo de la firma, con el fondo quitado ---
+let fiP = null;
+const firmaImgCargar = () => fiP ||= cargarScript('firmaimg.js').catch(e => { fiP = null; throw e; });
+const tintaImg = () => document.querySelector('input[name=stinta]:checked').value;
+let imgRaf = 0;
+function pintarImg() {
+  cancelAnimationFrame(imgRaf);
+  imgRaf = requestAnimationFrame(() => {
+    if (!Sg.an || Sg.modo !== 'i') return;
+    $('sthrv').textContent = $('sthr').value + ' %';
+    const r = Sg.res = fiQuitarFondo(Sg.an, +$('sthr').value, tintaImg()), x = iprev.getContext('2d');
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, iprev.width, iprev.height);
+    if (!r) { $('serr').textContent = 'No encuentro tinta con ese ajuste: mueve el control hacia la izquierda.'; return; }
+    $('serr').textContent = '';
+    const t = document.createElement('canvas'); t.width = r.w; t.height = r.h; t.getContext('2d').putImageData(new ImageData(r.rgba, r.w, r.h), 0, 0);
+    const k = Math.min((iprev.width - 40) / r.w, (iprev.height - 30) / r.h, 3); x.imageSmoothingQuality = 'high';
+    x.drawImage(t, (iprev.width - r.w * k) / 2, (iprev.height - r.h * k) / 2, r.w * k, r.h * k); t.width = t.height = 0;
+  });
+}
+$('simgbtn').onclick = async () => {
+  try {
+    await firmaImgCargar();
+    const r = await api.openFiles({filtro: 'imagen', multi: false}); if (!r) return;
+    if (!r.files || !r.files.length) { $('serr').textContent = (r.errors && r.errors[0] || 'No se pudo usar esa imagen') + '.'; return; }
+    $('serr').textContent = ''; $('simgn').textContent = 'Leyendo…';
+    const f = r.files[0], an = await fiLeer(f.data);
+    Sg.an = an; $('simgn').textContent = f.name; $('simgn').title = f.name; $('simgayuda').hidden = true; $('simgctl').hidden = false;
+    $('sthr').value = Math.round((an.auto - .03) / .42 * 100);
+    pintarImg();
+  } catch (e) { $('simgn').textContent = ''; $('serr').textContent = e.message || 'No se pudo leer esa imagen.'; }
+};
+$('sthr').oninput = pintarImg;
+document.querySelectorAll('input[name=stinta]').forEach(i => i.onchange = pintarImg);
+document.querySelectorAll('input[name=sfondo]').forEach(i => i.onchange = () => { iprev.className = 'sdamero' + (i.value === 'damero' ? '' : ' ' + i.value); });
 $('scancel').onclick = () => $('dsign').close();
-$('suse').onclick = () => {
-  const url = Sg.modo === 'd' ? (Sg.trazos.length ? recortar(pad) : null) : ($('stext').value.trim() ? recortar(prev) : null);
-  if (!url) { $('serr').textContent = Sg.modo === 'd' ? 'Dibuja tu firma en el recuadro.' : 'Escribe tu nombre.'; return; }
-  if ($('ssave').checked) { const l = leerFirmas().filter(v => v !== url); l.unshift(url); localStorage.setItem(FIRMAS, JSON.stringify(l.slice(0, MAXF))); }
-  usarImagen(url, 'firma');
+$('suse').onclick = async () => {
+  const T = SG_TIPOS[Sg.tipo]; let url = null;
+  if (Sg.modo === 'd') { if (Sg.trazos.length) url = recortarFirma(pad); }
+  else if (Sg.modo === 'e') { if ($('stext').value.trim()) url = recortarFirma(prev); }
+  else if (Sg.modo === 'f') url = recortarFirma(lienzoFecha());
+  else if (Sg.modo === 'i') {
+    if (!Sg.an) { $('serr').textContent = 'Elige primero una foto de tu firma.'; return; }
+    if (Sg.res) { try { url = fiDataUrl(await fiPng(fiEscalar(Sg.res))); } catch { url = null; } }
+  }
+  if (!url) { $('serr').textContent = Sg.modo === 'd' ? 'Dibuja en el recuadro.' : Sg.modo === 'e' ? (Sg.tipo === 'iniciales' ? 'Escribe tus iniciales.' : 'Escribe tu nombre.') : Sg.modo === 'i' ? 'No queda nada de la firma con ese ajuste.' : 'No se pudo crear la imagen.'; return; }
+  if (Sg.modo === 'e' && (Sg.tipo === 'nombre' || Sg.tipo === 'firma') && $('stext').value.trim()) localStorage.setItem(NOMBRE, $('stext').value.trim());
+  if (T.clave && $('ssave').checked) {
+    const l = leerFirmas(T.clave).filter(v => v !== url); l.unshift(url);
+    try { localStorage.setItem(T.clave, JSON.stringify(l.slice(0, MAXF))); } catch { toast('No se pudo guardar para después: se usa solo esta vez.'); }
+  }
+  usarImagen(url, Sg.tipo);
 };
 
 // ---------- zoom y navegación ----------
@@ -3157,7 +3287,10 @@ const CMD = [
   {g: 'Anotar', ic: 'shapes', t: 'Formas', d: 'Rectángulo, elipse, línea o flecha.', k: 'R', f: usarTool('forma'), edita: true, kw: 'rectangulo elipse flecha linea'},
   {g: 'Anotar', ic: 'text', t: 'Añadir texto', d: 'Escribe texto en cualquier sitio de la página.', k: 'T', f: usarTool('texto'), edita: true},
   {g: 'Anotar', ic: 'note', t: 'Nota adhesiva', d: 'Deja un comentario en la página.', k: 'N', f: usarTool('nota'), edita: true, kw: 'comentario'},
-  {g: 'Anotar', ic: 'sign', t: 'Firmar o sello de fecha', d: 'Dibuja o escribe tu firma y colócala.', k: 'S', f: usarTool('firmar'), edita: true},
+  {g: 'Anotar', ic: 'sign', t: 'Firmar', d: 'Dibuja, escribe o sube una foto de tu firma y colócala donde quieras.', k: 'S', f: usarTool('firmar'), edita: true, kw: 'firma electronica imagen foto fondo'},
+  {g: 'Anotar', ic: 'sign', t: 'Poner mis iniciales', d: 'Colócalas en una página o en todas.', f: () => { firmaTipo = 'iniciales'; if (tool === 'firmar') { firmaTipo = 'firma'; abrirFirma('iniciales'); } else setTool('firmar'); }, edita: true, kw: 'rubrica'},
+  {g: 'Anotar', ic: 'sign', t: 'Poner mi nombre', d: 'Tu nombre en letra clara.', f: () => { firmaTipo = 'nombre'; if (tool === 'firmar') { firmaTipo = 'firma'; abrirFirma('nombre'); } else setTool('firmar'); }, edita: true},
+  {g: 'Anotar', ic: 'calendar', t: 'Poner la fecha', d: 'Una fecha en el formato que elijas.', f: () => { firmaTipo = 'fecha'; if (tool === 'firmar') { firmaTipo = 'firma'; abrirFirma('fecha'); } else setTool('firmar'); }, edita: true, kw: 'sello de fecha hoy'},
   {g: 'Anotar', ic: 'image', t: 'Insertar imagen', d: 'Pon un PNG o JPG sobre la página.', k: 'I', f: usarTool('imagen'), edita: true, kw: 'foto'},
   {g: 'Anotar', ic: 'redact', t: 'Ocultar información', d: 'Tapa datos privados de verdad: el texto de debajo desaparece.', k: 'O', f: usarTool('ocultar'), edita: true, kw: 'redactar censurar tachar'},
   {g: 'Formularios', ic: 'form', t: 'Editar formulario', d: 'Crea campos nuevos o cambia los que ya tiene el PDF.', k: 'F', f: usarTool('formulario'), edita: true, kw: 'campos'},

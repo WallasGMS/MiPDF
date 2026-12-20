@@ -81,6 +81,11 @@ li[aria-expanded=true]>.mk-row .tg svg{transform:rotate(90deg)}
 #viewer{flex:1;position:relative;overflow:auto;padding:100px 24px 90px;scroll-padding-top:72px}
 .page{position:relative;margin:0 auto 18px;width:max-content;box-shadow:var(--shadow);background:#fff}
 .page canvas{display:block}
+@font-face{font-family:"Noto Sans MiPDF";src:url(lib/fonts/NotoSans-Regular.ttf);font-weight:400}
+@font-face{font-family:"Noto Sans MiPDF";src:url(lib/fonts/NotoSans-Bold.ttf);font-weight:700}
+#opts select,#opts input[type=number]{height:30px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);padding:0 6px;font:inherit}
+#opts input[type=number]{width:62px}
+#opts .btn.ic[aria-pressed=true]{background:var(--mark);color:#18202C;border-color:var(--ink)}
 .page .tin{position:absolute;z-index:6;transform:translateY(-100%);border:1.5px dashed #18202C;background:#FFD23F66;color:#000;font-family:Helvetica,Arial,sans-serif;padding:0 3px;outline:0;min-width:80px}
 
 /* capa de texto de pdf.js (seleccionar y copiar) */
@@ -116,6 +121,9 @@ body[data-tool=texto] .ov{cursor:text}
 .asa.ne{right:-7px;top:-7px;cursor:nesw-resize}.asa.sw{left:-7px;bottom:-7px;cursor:nesw-resize}
 .cbar{position:absolute;top:calc(100% + 12px);right:0;display:flex;gap:6px;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);cursor:default}
 .cbar .btn{height:32px}
+.cbar select,.cbar .crango{height:32px;max-width:190px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);padding:0 6px;font:inherit}
+.cbar .crango{width:90px}
+.cbar .crango[hidden]{display:none}
 #selbar{position:fixed;z-index:20;box-shadow:var(--shadow)}
 #selbar[hidden]{display:none}
 
@@ -259,8 +267,18 @@ kbd{font:600 11.5px var(--mono);padding:2px 7px;border-radius:5px;background:var
 .tabs{display:flex;gap:4px;padding:8px 22px 0}
 .tabs button{padding:6px 14px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-weight:600}
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--mark)}
-#pane-d,#pane-e{padding:10px 22px 4px;position:relative}
-#pane-d[hidden],#pane-e[hidden]{display:none}
+#pane-d,#pane-e,#pane-i,#pane-f{padding:10px 22px 4px;position:relative}
+#pane-d[hidden],#pane-e[hidden],#pane-i[hidden],#pane-f[hidden]{display:none}
+#pane-i .srow,#pane-f .srow{padding-left:0;padding-right:0}
+#pane-i .rad{display:inline-flex;margin-right:10px}
+#pane-i input[type=range]{flex:1;min-width:120px}
+#simgn{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#simgprev,#sfprev{display:block;width:100%;aspect-ratio:460/150;border:1px solid var(--line);border-radius:10px}
+#sfprev{background:#fff}
+.sdamero{background:conic-gradient(#c9ced6 25%,#f1f3f6 0 50%,#c9ced6 0 75%,#f1f3f6 0) 0 0/16px 16px}
+.sdamero.blanco{background:#fff}
+.sdamero.oscuro{background:#1b1f27}
+#dsign .fld{display:flex;flex-direction:column;gap:4px;font-size:13px}
 #spad,#sprev{display:block;width:100%;aspect-ratio:460/150;background:#fff;border:1px solid var(--line);border-radius:10px}
 #spad{cursor:crosshair;touch-action:none}
 #sprev{margin-top:8px;background:#fff}

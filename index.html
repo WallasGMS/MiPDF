@@ -81,6 +81,13 @@
         <button class="btn ic" data-shape="arrow" title="Flecha" aria-label="Flecha" aria-pressed="false"><i data-i="arrow"></i></button>
       </div>
       <div class="og" data-g="color" id="o-sw" role="group" aria-label="Color"></div>
+      <div class="og" data-g="text" role="group" aria-label="Tipografía del texto">
+        <select id="o-font" aria-label="Fuente" title="Fuente"><option value="helv">Helvetica</option><option value="times">Times</option><option value="courier">Courier</option><option value="noto">Noto Sans</option></select>
+        <input type="number" id="o-size" min="6" max="96" step="1" aria-label="Tamaño del texto, de 6 a 96 puntos" title="Tamaño (6 a 96 pt)">
+        <button class="btn ic" id="o-b" type="button" aria-pressed="false" title="Negrita" aria-label="Negrita"><b>B</b></button>
+        <button class="btn ic" id="o-i" type="button" aria-pressed="false" title="Cursiva" aria-label="Cursiva"><i>I</i></button>
+        <select id="o-al" aria-label="Alineación respecto al punto donde haces clic" title="Alineación"><option value="l">Izquierda</option><option value="c">Centro</option><option value="r">Derecha</option></select>
+      </div>
       <label class="og rg" data-g="width"><span>Grosor</span><input type="range" id="o-w" min="1" max="12" step="1"><output id="o-wv"></output></label>
       <label class="og rg" data-g="opacity"><span>Opacidad</span><input type="range" id="o-o" min="10" max="100" step="5"><output id="o-ov"></output></label>
       <div class="og" data-g="draw">
@@ -221,10 +228,12 @@
 
 <dialog id="dsign" aria-labelledby="stit">
   <h2 id="stit">Firma</h2>
-  <div id="smine" hidden><h3>Mis firmas</h3><div id="slist"></div></div>
-  <div class="tabs" role="tablist" aria-label="Cómo crear la firma">
+  <label class="srow"><span>Qué quieres colocar</span><select id="stipo" aria-label="Qué quieres colocar"><option value="firma">Firma</option><option value="iniciales">Iniciales</option><option value="nombre">Nombre</option><option value="fecha">Fecha</option></select></label>
+  <div id="smine" hidden><h3 id="smine-t">Mis firmas</h3><div id="slist"></div></div>
+  <div class="tabs" role="tablist" aria-label="Cómo crear la firma" id="stabs">
     <button role="tab" id="tab-d" aria-selected="true" aria-controls="pane-d" type="button">Dibujar</button>
     <button role="tab" id="tab-e" aria-selected="false" aria-controls="pane-e" type="button" tabindex="-1">Escribir</button>
+    <button role="tab" id="tab-i" aria-selected="false" aria-controls="pane-i" type="button" tabindex="-1">Imagen</button>
   </div>
   <div id="pane-d" role="tabpanel" aria-labelledby="tab-d">
     <canvas id="spad" aria-label="Recuadro para dibujar tu firma"></canvas>
@@ -235,10 +244,26 @@
     <div id="sfonts" role="radiogroup" aria-label="Tipo de letra"></div>
     <canvas id="sprev" aria-hidden="true"></canvas>
   </div>
-  <div class="srow"><span>Color de la tinta</span><div class="og" id="sink" role="group" aria-label="Color de la tinta"></div></div>
-  <label class="srow"><span>Guardarla para usarla otra vez (hasta 5)</span><input type="checkbox" id="ssave" checked></label>
+  <div id="pane-i" role="tabpanel" aria-labelledby="tab-i" hidden>
+    <div class="srow"><button class="btn" id="simgbtn" type="button"><i data-i="image"></i>Elegir foto o escaneo…</button><span id="simgn" class="note"></span></div>
+    <p class="note" id="simgayuda">Una foto de tu firma en papel blanco (JPG, PNG o WEBP). Quito el fondo y las sombras solas.</p>
+    <div id="simgctl" hidden>
+      <label class="srow"><span>Quitar el fondo</span><input type="range" id="sthr" min="0" max="100" value="40" aria-label="Cuánto fondo quitar: más a la derecha quita más"><output id="sthrv" for="sthr"></output></label>
+      <div class="srow"><span>Tinta</span><div id="stinta" role="radiogroup" aria-label="Color de la tinta de la imagen">
+        <label class="rad"><input type="radio" name="stinta" value="orig" checked>Tal cual</label><label class="rad"><input type="radio" name="stinta" value="negro">Negro</label><label class="rad"><input type="radio" name="stinta" value="azul">Azul</label></div></div>
+      <div class="srow"><span>Ver sobre</span><div id="sfondo" role="radiogroup" aria-label="Fondo de la vista previa">
+        <label class="rad"><input type="radio" name="sfondo" value="damero" checked>Cuadros</label><label class="rad"><input type="radio" name="sfondo" value="blanco">Blanco</label><label class="rad"><input type="radio" name="sfondo" value="oscuro">Oscuro</label></div></div>
+      <canvas id="simgprev" class="sdamero" aria-label="Vista previa de la firma sin fondo"></canvas>
+    </div>
+  </div>
+  <div id="pane-f" hidden>
+    <div class="two"><label class="fld"><span>Formato</span><select id="sfmt"></select></label><label class="fld"><span>Día</span><input type="date" id="sdia"></label></div>
+    <canvas id="sfprev" aria-hidden="true"></canvas>
+  </div>
+  <div class="srow" id="stinta-fila"><span>Color de la tinta</span><div class="og" id="sink" role="group" aria-label="Color de la tinta"></div></div>
+  <label class="srow" id="sguarda"><span id="sguarda-t">Guardarla para usarla otra vez (hasta 5)</span><input type="checkbox" id="ssave" checked></label>
   <p id="serr" role="alert"></p>
-  <footer><button class="btn" id="sdate" type="button"><i data-i="calendar"></i>Sello de fecha</button><span class="fa"><button class="btn" id="scancel" type="button">Cancelar</button><button class="btn solid" id="suse" type="button">Usar firma</button></span></footer>
+  <footer><span class="fa"><button class="btn" id="scancel" type="button">Cancelar</button><button class="btn solid" id="suse" type="button">Usar firma</button></span></footer>
 </dialog>
 
 <script src="lib/pdf.min.js"></script>

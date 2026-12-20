@@ -257,6 +257,20 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - Las miniaturas de fotos enormes tardan en aparecer (se decodifican en segundo plano); el PDF no depende de ellas.
 - Cancelar la exportación deja las tandas ya escritas (archivos completos): «Se guardaron N de M».
 
+**Hecho (T6)**
+- **Firma desde foto** (`firmaimg.js`, perezoso; `firmaImgCargar`): pestaña «Imagen» en Firmar/Iniciales. Acepta PNG/JPG (EXIF aplicado por el navegador). `fiAnalizar` estima el color del papel por bloques (máximo local + filtro de cierre + desenfoque), así que aguanta sombras y luz desigual; `fiQuitarFondo` convierte «oscuridad respecto al papel» en alfa con un umbral ajustable (deslizador con vista previa sobre damero/blanco/oscuro), quita motas y bordes de sombra desvaídos, recorta a la tinta y usa **un solo color de tinta** (original, negro o azul) en todos los píxeles: no hay halo de papel sobre ningún fondo. Se incrusta como PNG con alfa (SMask) y se guarda en «Mis firmas» (máx. 5).
+- Tipos **Firma / Iniciales / Nombre / Fecha** (`SG_TIPOS`): iniciales con lista propia (`mipdf-iniciales`) y sugeridas desde el nombre recordado; fecha con formatos dd/mm/aaaa, «18 de diciembre de 2026» y aaaa-mm-dd; atajos en Ctrl+K.
+- **Colocar en varias páginas**: la caja tiene «Solo esta página / Todas / Elegidas / Estas páginas…»; se incrusta una vez y se dibuja en cada página en la misma posición relativa, con una sola edición (un Ctrl+Z). Cada colocación empieza en «solo esta página».
+- **Tipografía del texto**: fuente (Helvetica/Times/Courier/Noto Sans), tamaño 6–96, negrita, cursiva, alineación y color; se recuerdan en `cfg.ann.texto`. Fuentes estándar del PDF si el texto es WinAnsi; si no, Noto Sans incrustada (cursiva inclinada) con aviso. La vista previa usa la misma familia y tamaño.
+- Corregido un fallo antiguo: `recortar()` (recortar páginas) pisaba al `recortar()` de las firmas dibujadas/escritas, que dejaron de funcionar; la de firmas es ahora `recortarFirma`.
+- Pruebas: foto de móvil con sombra y EXIF 6 → misma firma que el escaneo limpio (IoU 0,91, 0 píxeles de tinta lejos de la firma); un solo color con alfa; PNG con 5 900–9 500 px de borde suave; sobre blanco y sobre fondo oscuro a 200 % no hay píxeles más claros que la tinta; en 10 páginas `qpdf --check` 0, SMask presente, un Ctrl+Z; iniciales en 30 páginas 1,8 s, un Ctrl+Z, rango inválido avisa y no aplica; arrastrar y redimensionar la caja; texto Times negrita cursiva 30 pt centrado (qpdf 0, BaseFont `Times-BoldItalic`); Noto con griego/cirílico se ve bien.
+
+**Límites conocidos (T6)**
+- Edge/Acrobat no se pudieron comprobar (solo pdf.js y Chromium del propio Electron).
+- Una firma muy clara (lápiz, bolígrafo amarillo) necesita subir el deslizador a mano; el ajuste automático parte de Otsu.
+- Noto Sans no tiene cursiva propia: se inclina 12° (sintética).
+- Foto con la firma muy pequeña dentro de un papel enorme: se analiza a 1400 px de lado largo, así que los trazos finos pueden perder detalle.
+
 #### T5 · Marca de agua v2, números v2 y recortar automático
 - **Marca de agua**:
   - Pestañas «Texto | Imagen».
