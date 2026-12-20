@@ -68,6 +68,6 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 
 
 ## Firma desde foto: banco de pruebas
-- `node tools/firma-suite.js` (tarda ~2 min; `FIRMA_SEMILLA=n` cambia el grano, `FIRMA_VOLCAR=carpeta` guarda cada resultado como .pgm): genera 7 casos (mesa, mesa2, limpia, clara, gris, fina, acentos) y debe terminar con «7 de 7 casos pasan». Hay que pasarlo entero antes de tocar `firmaimg.js`.
+- `node tools/firma-suite.js` (tarda ~1 min por semilla; `FIRMA_SEMILLAS=0,1,2,3` ejecuta cuatro, `FIRMA_VOLCAR=carpeta` guarda cada resultado como .pgm): genera 12 casos (mesa, mesa2, limpia, clara, gris, fina, acentos, borde, justa, rayado, cafe, calida) y decide por IoU estricto, trozos frente a la verdad, pérdida, sueltos, recorte y rasgos finos. Con las cuatro semillas, 47 de 48 (falla el segundo punto de la i de `fina` en la semilla 2).
 - `fuga.pdf` (nombre en el texto, en un campo, en una nota y en un FreeText de la pág. 3): buscar «Juan Perez» con palabra completa da 4 coincidencias; marcarlas y aplicar deja la caja del campo y la del FreeText en negro, sin ninguna anotación en la página 3 (y un sello sin texto de la misma página no se pega en la imagen).
 
