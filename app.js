@@ -182,6 +182,7 @@ const TOOLS = {
 };
 function salirDeHerramienta() {
   gestoAct && gestoAct(); cerrarPop();
+  if (tool === 'ocultar' && boP) boCerrar();
   if (caja || tool === 'formulario') aplicarTodo(); else { liberar(); aplicarPend(); }       // la firma/imagen ya colocada se aplica, no se tira
 }
 function setTool(t) {
@@ -1058,6 +1059,9 @@ $('o-b').onclick = () => { A().b = !A().b; $('o-b').setAttribute('aria-pressed',
 $('o-i').onclick = () => { A().i = !A().i; $('o-i').setAttribute('aria-pressed', A().i); saveCfg(); };
 $('o-al').onchange = () => { A().al = $('o-al').value; saveCfg(); };
 $('o-apply').onclick = aplicarPend; $('o-disc').onclick = descartarPend;
+let boP = null;
+const boCargar = () => boP ||= cargarScript('buscar-ocultar.js').catch(e => { boP = null; throw e; });
+$('o-rbus').onclick = async () => { if (!pdf) return; try { await boCargar(); boAbrir(); } catch { toast('No se pudo abrir la búsqueda. Reinstala Mi PDF.'); } };
 $('o-rapply').onclick = () => aplicarRed(); $('o-rdisc').onclick = () => { red = []; pintarRed(); pintarSel(); titulo(); toast('Marcas quitadas'); };
 $('bsel').onclick = () => setTool(null);
 for (const [k, v] of Object.entries(TOOLS)) $(v.btn).onclick = () => setTool(k);
@@ -3186,6 +3190,27 @@ async function aplanarForm(bytesDoc, d0) {
   d2.getPages().forEach(quitarWidgets);
   return {d: d2, nivel: 'perdido', malos: []};
 }
+// Textos que quedan tapados (para comprobar que el OCR no los reescribe): lo buscado y, en zonas dibujadas a mano, las cadenas que caen dentro de la zona.
+const limpiaTxt = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').toLowerCase();   // sin tildes ni espacios: el OCR puede partir una palabra distinto
+async function textosOcultos(marcas, pgs) {
+  const out = [], porClave = new Map();
+  for (const m of marcas) if (m.t && limpiaTxt(m.t).length >= 3) { const k = m.i + '\u0000' + m.t; (porClave.get(k) || porClave.set(k, {i: m.i, t: m.t, ids: new Set()}).get(k)).ids.add(m.id); }
+  for (const c of porClave.values()) {             // si el mismo texto sale más veces de las que se marcaron, el resto sigue a la vista y el OCR lo leerá: no se puede comprobar
+    const tx = limpiaTxt((await textoPagina(pdf, c.i + 1)).items.map(x => x.str).join('')), q = limpiaTxt(c.t);
+    let veces = 0; for (let at = tx.indexOf(q); at >= 0; at = tx.indexOf(q, at + q.length)) veces++;
+    if (veces <= c.ids.size) out.push({i: c.i, t: c.t});
+  }
+  for (const i of pgs) {
+    const zs = marcas.filter(m => m.i === i && !m.t); if (!zs.length) continue;
+    const t = await textoPagina(pdf, i + 1);
+    for (const it of t.items) {
+      const fs = Math.hypot(it.transform[0], it.transform[1]), s = it.str.trim(); if (!fs || s.replace(/\s/g, '').length < 3) continue;
+      const m = pdfjsLib.Util.transform(t.vp.transform, it.transform), x0 = m[4], x1 = m[4] + it.width, y0 = m[5] - fs, y1 = m[5];
+      if (zs.some(z => x0 >= Math.min(z.a.x, z.b.x) - 1 && x1 <= Math.max(z.a.x, z.b.x) + 1 && y0 >= Math.min(z.a.y, z.b.y) - 1 && y1 <= Math.max(z.a.y, z.b.y) + 1)) out.push({i, t: s});
+    }
+  }
+  return out;
+}
 async function aplicarRed() {
   const pgs = [...new Set(red.map(m => m.i))].sort((a, b) => a - b);
   if (!pgs.length) return;
@@ -3204,7 +3229,12 @@ async function aplicarRed() {
   } catch {}
   dialogo({titulo: 'Ocultar información', verbo: 'Aplicar redacción', peligro: true, cuerpo: box => {
     campos(box, `<p class="warn"><b>Las páginas marcadas se convertirán en imagen:</b> el texto de esas páginas dejará de poder seleccionarse o buscarse. No se puede deshacer después de guardar.</p>
-      <p id="r-n"></p><p class="note" id="r-p"></p><p class="note" id="r-m"></p><p class="note" id="r-x"></p><p class="note" id="r-r"></p>`);
+      <p id="r-n"></p><p class="note" id="r-p"></p><p class="note" id="r-m"></p><p class="note" id="r-x"></p><p class="note" id="r-r"></p>
+      <label class="rad"><input type="checkbox" id="r-meta">Quitar también los datos del archivo (título, autor, asunto, palabras clave, XMP)</label>
+      <label class="rad"><input type="checkbox" id="r-ocr">Volver a hacer buscable el resto de la página (OCR)</label>
+      <p class="note" id="r-ocrn">Con el OCR, el texto que no tapaste se podrá buscar y copiar otra vez. Se reconoce sobre la imagen ya tapada, así que lo oculto no vuelve. Tarda unos segundos por página y puede equivocar alguna letra.</p>`);
+    const ocultosT = red.map(z => z.t).filter(Boolean), nm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').toLowerCase();
+    $('r-meta').checked = ocultosT.some(t => meta.some(m => nm(m).includes(nm(t))));      // si un dato ocultado sale en los datos del archivo, se propone quitarlos
     $('r-n').textContent = `${red.length === 1 ? '1 zona' : red.length + ' zonas'} en ${pgs.length === 1 ? 'la página' : 'las páginas'} ${pgs.map(i => i + 1).join(', ')}.`;
     $('r-p').textContent = 'También se quitan las anotaciones de esas páginas. En el documento se pierde: ' + (perd.length ? perd.join(', ') : 'nada más que las anotaciones') + '. El JavaScript del PDF se conserva.';
     $('r-m').textContent = meta.length ? 'Se conservan estos datos del archivo; revísalos por si dicen algo privado. ' + meta.join(' · ') : '';
@@ -3212,19 +3242,24 @@ async function aplicarRed() {
     const pp = [...new Set(rep.map(r => r.pagina))];
     $('r-r').textContent = pp.length ? `Parte del texto tapado aparece también en ${pp.length === 1 ? 'la página' : 'las páginas'} ${pp.slice(0, 5).join(', ')} (por ejemplo «${rep[0].t.slice(0, 40)}»). Si debe ocultarse, tapa también esa parte.` : '';
   }, ok: async () => {
-    const marcas = red.slice(), n = pgs.length;
-    let aviso = '';
+    const marcas = red.slice(), n = pgs.length, sinMeta = $('r-meta').checked, conOcr = $('r-ocr').checked;
+    let aviso = '', abortar = false, aviso0 = '';
+    if (conOcr) { await ocrCargar(); $('tcancel').disabled = false; dtAbort = () => { abortar = true; api.ocrCancel(); }; }
+    const ocultos = conOcr ? await textosOcultos(marcas, pgs) : [];
     const hecho = await editar(async d0 => {
       const total = d0.getPageCount(), nd = await crearPdf(), limpias = [...Array(total).keys()].filter(i => !pgs.includes(i));
       const js = leerJS(d0);
       const infoV = [['Title', d0.getTitle()], ['Author', d0.getAuthor()], ['Subject', d0.getSubject()], ['Keywords', d0.getKeywords()]];
       const T = await terminosTapados(pgs, total, d0);   // antes de aplanar: lee las páginas tal como están
-      for (const [f, v] of infoV) if (v) ponerInfo(nd, f, v);
+      if (!sinMeta) for (const [f, v] of infoV) if (v) ponerInfo(nd, f, v);   // «Quitar también los datos del archivo»: no se copian el título, autor, asunto ni palabras clave
       const fo = await aplanarForm(bytes, d0), d = fo.d;   // un widget arrastraría su /Parent y con él los /Kids (y el valor) de la página tapada
       if (fo.nivel === 'perdido') aviso = ' Los valores de los campos de las páginas no tapadas se han perdido.';
       else if (fo.malos.length) aviso = ' Estos campos no se pudieron aplanar y se quitaron: ' + fo.malos.join(', ') + '.';
       limpias.forEach(i => { sinSaltos(d.getPage(i)); limpiarAnotaciones(d.getPage(i)); });
       const copias = await nd.copyPages(d, limpias); let c = 0;
+      const ocrRes = []; let hechas = 0;
+      if (conOcr) { const ini = await api.ocrInit(OCR_IDIOMAS.some(x => x[0] === cfg.ocrLang) ? cfg.ocrLang : 'spa'); if (ini.error) throw aviso(ini.error); }
+      try {
       for (let i = 0; i < total; i++) {
         if (!pgs.includes(i)) { nd.addPage(copias[c++]); continue; }
         const p = await pdf.getPage(i + 1), b = p.getViewport({scale: 1}), s = Math.min(200 / 72, 6000 / Math.max(b.width, b.height)), vp = p.getViewport({scale: s});
@@ -3232,11 +3267,22 @@ async function aplicarRed() {
         await p.render({canvasContext: cx, viewport: vp, background: '#fff'}).promise;
         cx.fillStyle = '#000';
         for (const m of marcas) if (m.i === i) cx.fillRect(Math.min(m.a.x, m.b.x) * s, Math.min(m.a.y, m.b.y) * s, Math.abs(m.b.x - m.a.x) * s, Math.abs(m.b.y - m.a.y) * s);
+        if (conOcr) {                                   // el OCR lee la imagen YA tapada: lo oculto no puede volver a salir
+          $('tok').textContent = `Reconociendo ${++hechas} de ${n}…`;
+          const png = await new Promise(r => cv.toBlob(r, 'image/png')); if (!png) throw new Error('no se pudo preparar la página ' + (i + 1));
+          const rr = await api.ocrPage(new Uint8Array(await png.arrayBuffer()));
+          if (abortar || rr.cancelado) throw aviso('Cancelaste el reconocimiento. No cambié nada.');
+          if (rr.error) throw aviso(rr.error);
+          if (!rr.timeout) { const pal = ocrPalabras(vp, rr.lineas); if (pal.length) ocrRes.push({i, pal}); }
+          else aviso0 = ' El reconocimiento de la página ' + (i + 1) + ' tardó demasiado: esa página queda sin texto.';
+        }
         const jpg = await new Promise(r => cv.toBlob(r, 'image/jpeg', .9)); if (!jpg) throw new Error('no se pudo crear la imagen de la página ' + (i + 1));
         const g = geom(d.getPage(i)), np = nd.addPage([g.w, g.h]), [x, y] = aPdf(g, 0, 0);
         np.setMediaBox(g.x0, g.y0, g.w, g.h); np.setRotation(degrees(g.r));
         np.drawImage(await nd.embedJpg(new Uint8Array(await jpg.arrayBuffer())), {x, y, width: g.W, height: g.H, rotate: degrees(g.r)}); cv.width = cv.height = 0;
       }
+      } finally { if (conOcr) await api.ocrEnd().catch(() => {}); }
+      if (ocrRes.length) await ocrAplicar(nd, ocrRes);   // texto invisible de lo que NO se tapó
       const vistos = new Set();
       nd.getPages().forEach((q, i) => { if (!pgs.includes(i)) podarRecursos(q.node, contenidoPag(q.node), vistos); });
       nd.getPages().forEach((q, i) => {                  // apariencias /AP de las anotaciones conservadas: pueden compartir el /Resources de la página tapada
@@ -3259,13 +3305,20 @@ async function aplicarRed() {
       const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false}).promise;   // comprobación: esas páginas ya no tienen texto
       try {
         if (chk.numPages !== total) throw new Error('el resultado no tiene las mismas páginas');
-        for (const i of pgs) if ((await (await chk.getPage(i + 1)).getTextContent()).items.some(t => t.str.trim())) throw new Error(`el texto de la página ${i + 1} seguía en el archivo, así que no apliqué nada`);
+        for (const i of pgs) {
+          const tx = (await (await chk.getPage(i + 1)).getTextContent()).items.map(t => t.str).join(' ');
+          if (!conOcr) { if (tx.trim()) throw new Error(`el texto de la página ${i + 1} seguía en el archivo, así que no apliqué nada`); continue; }
+          const plano = limpiaTxt(tx);
+          const h = ocultos.find(o => o.i === i && plano.includes(limpiaTxt(o.t)));
+          if (h) throw new Error(`el reconocimiento volvió a escribir «${h.t.slice(0, 30)}» en la página ${i + 1}, así que no apliqué nada`);
+        }
       } finally { chk.destroy(); }
       red = [];                                       // ya verificado: cargar() no debe volver a pintar las marcas
       return out;
     }, n === 1 ? 'Información oculta en 1 página' : `Información oculta en ${n} páginas`, {redaccion: true});
     if (!hecho) { if (!red.length) red = marcas; return editar.err || 'No se pudo aplicar la redacción.'; }
     pintarRed(); pintarSel(); titulo(); if (tool === 'ocultar') setTool(null);
+    aviso += aviso0;
     if (aviso) toast((n === 1 ? 'Información oculta en 1 página.' : `Información oculta en ${n} páginas.`) + aviso, 'Deshacer', deshacer);
   }});
 }
@@ -3314,6 +3367,7 @@ const CMD = [
   {g: 'Anotar', ic: 'calendar', t: 'Poner la fecha', d: 'Una fecha en el formato que elijas.', f: () => { firmaTipo = 'fecha'; if (tool === 'firmar') { firmaTipo = 'firma'; abrirFirma('fecha'); } else setTool('firmar'); }, edita: true, kw: 'sello de fecha hoy'},
   {g: 'Anotar', ic: 'image', t: 'Insertar imagen', d: 'Pon un PNG o JPG sobre la página.', k: 'I', f: usarTool('imagen'), edita: true, kw: 'foto'},
   {g: 'Anotar', ic: 'redact', t: 'Ocultar información', d: 'Tapa datos privados de verdad: el texto de debajo desaparece.', k: 'O', f: usarTool('ocultar'), edita: true, kw: 'redactar censurar tachar'},
+  {g: 'Anotar', ic: 'redact', t: 'Buscar qué ocultar…', d: 'Busca palabras o datos (correos, teléfonos, DNI, IBAN…) y los marca para ocultarlos.', f: hacer(async () => { setTool('ocultar'); if (tool !== 'ocultar') return; await boCargar(); boAbrir(); }), edita: true, kw: 'redactar censurar buscar datos correo telefono dni iban tarjeta privados'},
   {g: 'Formularios', ic: 'form', t: 'Editar formulario', d: 'Crea campos nuevos o cambia los que ya tiene el PDF.', k: 'F', f: usarTool('formulario'), edita: true, kw: 'campos'},
   {g: 'Formularios', ic: 'trash', t: 'Borrar formulario', d: 'Vacía todos los campos que has rellenado.', f: () => borrarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},
   {g: 'Formularios', ic: 'check', t: 'Aplanar formulario', d: 'Convierte los campos en texto fijo.', f: () => aplanarFormulario(), edita: true, ok: () => formN > 0, no: 'Este PDF no tiene campos para rellenar.'},

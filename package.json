@@ -38,6 +38,7 @@
       "imagenes.js",
       "firmaimg.js",
       "marcas.js",
+      "buscar-ocultar.js",
       "lib/**",
       "icon.png",
       "!**/*.map",

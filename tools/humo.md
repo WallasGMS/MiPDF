@@ -60,3 +60,9 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - «Números de página y pie»: plantilla «Página 1 de N», «No numerar las primeras 1», estilo i, ii, páginas enfrentadas; Ctrl+Z lo deja como estaba.
 - «Recortar páginas» → «Detectar márgenes» en `texto.pdf`: ~3 mm de holgura alrededor del contenido; con `mixto.pdf` y todas las páginas, probar «la unión» y «cada página la suya».
 
+## T7: buscar qué ocultar
+- Ocultar (O) → «Buscar qué ocultar…» (también en Ctrl+K). Con `buscar-ocultar.pdf`: escribe `Juan Pérez`, `Calle Mayor 12`, `ACME-77`, `Lucía Gómez` (una por línea) y marca «Palabra completa»: salen 25 coincidencias en las 10 páginas (8/6/6/5) y ninguna de «Juan Pérezoso», «Juanita Pérez», «Calle Mayor 123/12B», «ACME-770». Sin «Palabra completa» salen 29; con «Distinguir mayúsculas», 23. Pulsar una coincidencia lleva a ella y la resalta.
+- «Marcar todas» → «Poner en rojo las marcadas»: salen zonas rojas justo sobre cada palabra (tildes y colas dentro). Volver a pulsarlo no duplica. «Aplicar redacción»: la casilla de los datos del archivo sale marcada (el título dice «Juan Pérez»). Aplicar: ninguna búsqueda se encuentra después con Ctrl+F; Ctrl+Z lo deja como estaba.
+- Repetirlo con «Volver a hacer buscable el resto de la página (OCR)» (tarda unos segundos por página; Cancelar para): Ctrl+F encuentra «domicilio» o «Comercial asignada» y no «Juan Pérez».
+- `patrones.pdf` con las 7 casillas de datos: 15 resultados (2 correos, 3 teléfonos, 2 DNI/NIE, 1 IBAN, 1 tarjeta, 3 fechas, 3 importes) y ni el pedido 20240315001, ni v1.2.3, ni 32/13/2024, ni el IBAN ni la tarjeta con el control mal.
+

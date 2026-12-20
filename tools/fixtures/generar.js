@@ -195,6 +195,40 @@ function zip(arch) {
   // enblanco.pdf: una hoja en blanco a propósito y otra con texto (unirlo no debe decir que está dañado)
   { const d = await nuevo(); d.addPage([300, 300]); const p = d.addPage([300, 300]); p.drawText('hola', { x: 50, y: 150 }); guardar('enblanco.pdf', Buffer.from(await d.save())); }
 
+  // buscar-ocultar.pdf (T7): 10 páginas, 25 coincidencias de 4 búsquedas (Juan Pérez ×8, Calle Mayor 12 ×6, ACME-77 ×6, Lucía Gómez ×5; dos de «Juan Pérez» van en mayúsculas y una partida en dos líneas)
+  // y palabras parecidas que NO deben salir con «Palabra completa» (Juan Pérezoso, Juanita Pérez, Calle Mayor 123, Calle Mayor 12B, ACME-770). Datos del archivo y una nota en la página 2 con el mismo nombre.
+  { const T1 = 'Juan Pérez', T2 = 'Calle Mayor 12', T3 = 'ACME-77', T4 = 'Lucía Gómez';
+    const pags = [
+      [`Cliente: ${T1}, con domicilio en otra ciudad.`, `Comercial asignada: ${T4}.`],
+      [`El contrato lo firma ${T1} el día acordado.`, `Dirección de envío: ${T2}, planta baja.`, `Referencia interna ${T3} para el pedido.`],
+      [`Esta página no menciona al cliente: sale ${T4} en copia.`, 'Parecidos que no cuentan: Juan Pérezoso, Calle Mayor 123 y ACME-770.'],
+      [`Factura a nombre de ${T1}.`, `Código de proyecto ${T3} aprobado.`],
+      [`Se acuerda pagar a Juan`, `Pérez el día quince.`, `Entrega en ${T2}.`],
+      [`Almacén en ${T2} (no en Calle Mayor 12B).`, `Proyecto ${T3} y Juanita Pérez no son lo mismo.`],
+      [`FIRMADO: ${T1.toUpperCase()}`, `Testigo: ${T4}.`],
+      [`Recogida en ${T2}.`, `Pedido ${T3} listo.`, `Contacto: ${T4}.`],
+      [`Cliente ${T1} confirma la entrega en ${T2}.`, `Cuenta del proyecto ${T3}.`],
+      [`${T1.toUpperCase()} y ${T1} aparecen aquí.`, `${T4} revisa ${T3} en ${T2}.`]
+    ];
+    const { d, f } = await simple(10, { pag: k => ({ titulo: `Informe ${k}`, lineas: pags[k - 1] }) });
+    d.setTitle('Contrato de Juan Pérez'); d.setAuthor('Lucía Gómez'); d.setSubject('Pedido ACME-77'); d.setKeywords(['cliente', 'ACME-77']);
+    const ctx = d.context, p2 = d.getPage(1);
+    p2.node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [400, 700, 420, 720], Contents: PDFHexString.fromText('Nota sobre Juan Pérez y ACME-77'), F: 4 }))]));
+    guardar('buscar-ocultar.pdf', Buffer.from(await d.save({ useObjectStreams: false }))); }
+
+  // patrones.pdf (T7): datos con forma conocida. Deben salir: 2 correos, 3 teléfonos, 2 DNI/NIE, 1 IBAN, 1 tarjeta, 3 fechas, 3 importes; y nada de lo que parece pero no es.
+  { const { d } = await simple(1, { pag: () => ({ titulo: 'Ficha de datos', lineas: [
+      'Correo: ana.lopez@ejemplo.com y soporte@empresa.es.',
+      'Teléfonos: +34 612 345 678, 612345678 y 91 234 56 78.',
+      'Documentos: 12345678Z y X1234567L.',
+      'IBAN ES91 2100 0418 4502 0005 1332 domiciliado.',
+      'Tarjeta 4111 1111 1111 1111 caduca pronto.',
+      'Fechas: 15/03/2024, 2024-03-15 y 3 de marzo de 2024.',
+      'Importes: 1.234,56 € y € 99,90 y 250 EUR en total.',
+      'No son datos: pedido 20240315001, versión v1.2.3, fecha 32/13/2024, IBAN ES00 1234 5678 9012 3456 7890, tarjeta 4111 1111 1111 1112.'
+    ] }) });
+    guardar('patrones.pdf', Buffer.from(await d.save())); }
+
   // cortado.pdf: texto.pdf linealizado (la estructura va al principio) y cortado al 60 %: una descarga a medias que sí se puede recuperar en parte
   { const r = await qpdf(['--linearize', '--object-streams=disable', '--', '/in.pdf', '/out.pdf'], { 'in.pdf': new Uint8Array(fs.readFileSync(path.join(out, 'texto.pdf'))) }, ['out.pdf']);
     if (r.out['out.pdf']) { const b = Buffer.from(r.out['out.pdf']); guardar('cortado.pdf', b.subarray(0, Math.floor(b.length * .6))); } else console.log('  cortado.pdf: no se pudo (' + r.log + ')'); }

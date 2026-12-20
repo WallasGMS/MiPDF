@@ -95,6 +95,7 @@
         <button class="btn" id="o-disc" disabled title="Descartar los trazos sin aplicar (Esc)">Descartar</button>
       </div>
       <div class="og" data-g="red">
+        <button class="btn" id="o-rbus" title="Busca palabras o datos (correos, teléfonos, DNI, IBAN…) y márcalos para ocultar">Buscar qué ocultar…</button>
         <button class="btn solid" id="o-rapply" disabled>Aplicar redacción</button>
         <button class="btn" id="o-rdisc" disabled title="Quitar todas las zonas marcadas">Quitar marcas</button>
       </div>
@@ -112,6 +113,27 @@
         <button class="btn ic" id="fclose" title="Cerrar (Esc)" aria-label="Cerrar la búsqueda"><i data-i="close"></i></button>
       </div>
       <div id="fres" hidden><ul id="fresl" aria-label="Resultados de la búsqueda"></ul><p id="fresn"></p></div>
+    </div>
+    <div id="obus" class="float" role="group" aria-label="Buscar qué ocultar" hidden>
+      <div class="obh"><b>Buscar qué ocultar</b><button class="btn ic" id="ob-close" title="Cerrar" aria-label="Cerrar la búsqueda de qué ocultar"><i data-i="close"></i></button></div>
+      <label class="fld"><span>Palabras o frases (una por línea)</span><textarea id="ob-t" rows="3" spellcheck="false" autocomplete="off" placeholder="Juan Pérez&#10;Calle Mayor 12"></textarea></label>
+      <fieldset class="obp"><legend>Datos con forma conocida</legend>
+        <label class="rad"><input type="checkbox" data-p="correo">Correos</label>
+        <label class="rad"><input type="checkbox" data-p="telefono">Teléfonos</label>
+        <label class="rad"><input type="checkbox" data-p="dni">DNI / NIE</label>
+        <label class="rad"><input type="checkbox" data-p="iban">IBAN</label>
+        <label class="rad"><input type="checkbox" data-p="tarjeta">Tarjetas</label>
+        <label class="rad"><input type="checkbox" data-p="fecha">Fechas</label>
+        <label class="rad"><input type="checkbox" data-p="importe">Importes</label>
+      </fieldset>
+      <div class="obo"><label class="rad"><input type="checkbox" id="ob-caso">Distinguir mayúsculas</label><label class="rad"><input type="checkbox" id="ob-pal">Palabra completa</label></div>
+      <div class="obb"><button class="btn solid" id="ob-buscar" type="button">Buscar</button><span id="ob-n" role="status" aria-live="polite"></span></div>
+      <div id="ob-res" hidden>
+        <div class="obs"><button class="btn" id="ob-todas" type="button">Marcar todas</button><button class="btn" id="ob-ningu" type="button">Ninguna</button></div>
+        <ul id="ob-list" aria-label="Coincidencias"></ul>
+        <button class="btn solid" id="ob-marcar" type="button" disabled>Poner en rojo las marcadas</button>
+        <p class="note">Las zonas salen en rojo en el documento. Se ocultan de verdad al pulsar «Aplicar redacción».</p>
+      </div>
     </div>
     <div id="hint"></div>
     <div id="viewer"></div>
