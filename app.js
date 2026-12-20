@@ -3238,7 +3238,11 @@ function dondeEsta(fuga, nd) {                        // «(página 6, en un sel
       const nodo = pgs[i].node, an = nodo.lookupMaybe(N('Annots'), PDFArray);
       if (an) for (let k = 0; k < an.size(); k++) { if (alcanza(an.get(k), fuga.ref)) { const d = an.lookupMaybe(k, PDFDict); return `la página ${i + 1}, en ${nom(d && d.has(N('Subtype')) ? String(d.get(N('Subtype'))).slice(1) : '')}`; } }
       const c = nodo.get(N('Contents')); if (c && alcanza(c, fuga.ref)) return `la página ${i + 1}, en el contenido de la página`;
-      const r = nodo.get(N('Resources')); if (r && alcanza(r, fuga.ref)) return `la página ${i + 1}, en un recurso de la página (una imagen, un formulario o una capa)`;
+      const r = nodo.get(N('Resources')); if (r && alcanza(r, fuga.ref)) {
+        const xo = nodo.Resources() && nodo.Resources().lookupMaybe(N('XObject'), PDFDict);
+        if (xo) for (const [k, v] of xo.entries()) if (/^FlatWidget/.test(k.decodeText()) && alcanza(v, fuga.ref)) return `la página ${i + 1}, en un campo aplanado`;
+        return `la página ${i + 1}, en un recurso de la página (una imagen, un formulario o una capa)`;
+      }
     }
     const campos = nd.catalog.get(N('AcroForm')); if (campos && alcanza(campos, fuga.ref)) return 'un campo de formulario';
   } catch {}
@@ -3290,12 +3294,13 @@ async function aplicarRed() {
       else if (fo.malos.length) aviso = ' Estos campos no se pudieron aplanar y se quitaron: ' + fo.malos.join(', ') + '.';
       limpias.forEach(i => { sinSaltos(d.getPage(i)); limpiarAnotaciones(d.getPage(i)); });
       const copias = await nd.copyPages(d, limpias); let c = 0;
+      let pdfF = pdf; try { pdfF = await abrirPdfjs(await d.save()); } catch {}   // las páginas tapadas se dibujan desde el documento con los campos ya aplanados: sus valores son contenido de la página y se quedan; lo privado ya va tapado en negro
       const ocrRes = []; let hechas = 0;
       if (conOcr) { const ini = await api.ocrInit(OCR_IDIOMAS.some(x => x[0] === cfg.ocrLang) ? cfg.ocrLang : 'spa'); if (ini.error) throw aviso(ini.error); }
       try {
       for (let i = 0; i < total; i++) {
         if (!pgs.includes(i)) { nd.addPage(copias[c++]); continue; }
-        const p = await pdf.getPage(i + 1), b = p.getViewport({scale: 1}), s = Math.min(200 / 72, 6000 / Math.max(b.width, b.height)), vp = p.getViewport({scale: s});
+        const p = await pdfF.getPage(i + 1), b = p.getViewport({scale: 1}), s = Math.min(200 / 72, 6000 / Math.max(b.width, b.height)), vp = p.getViewport({scale: s});
         const cv = document.createElement('canvas'), cx = cv.getContext('2d'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
         await p.render({canvasContext: cx, viewport: vp, background: '#fff', annotationMode: pdfjsLib.AnnotationMode.DISABLE}).promise;   // sin anotaciones ni campos: su apariencia (un nombre en un campo, un sello) no puede quedar pegada en la imagen
         cx.fillStyle = '#000';
@@ -3314,7 +3319,7 @@ async function aplicarRed() {
         np.setMediaBox(g.x0, g.y0, g.w, g.h); np.setRotation(degrees(g.r));
         np.drawImage(await nd.embedJpg(new Uint8Array(await jpg.arrayBuffer())), {x, y, width: g.W, height: g.H, rotate: degrees(g.r)}); cv.width = cv.height = 0;
       }
-      } finally { if (conOcr) await api.ocrEnd().catch(() => {}); }
+      } finally { if (pdfF !== pdf) pdfF.destroy(); if (conOcr) await api.ocrEnd().catch(() => {}); }
       if (ocrRes.length) await ocrAplicar(nd, ocrRes);   // texto invisible de lo que NO se tapó
       const vistos = new Set();
       nd.getPages().forEach((q, i) => { if (!pgs.includes(i)) podarRecursos(q.node, contenidoPag(q.node), vistos); });

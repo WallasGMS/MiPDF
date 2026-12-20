@@ -229,6 +229,18 @@ function zip(arch) {
     ] }) });
     guardar('patrones.pdf', Buffer.from(await d.save())); }
 
+  // formfill.pdf (T7): una página con «Codigo Secreto 999» en el texto, el campo ciudad = «Madrid Centro» y una casilla marcada. Tapar solo «Secreto 999»: «Madrid Centro» y la marca deben seguir a la vista.
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), p = d.addPage([400, 300]), form = d.getForm();
+    p.drawText('Codigo Secreto 999', { x: 30, y: 250, size: 16, font: f });
+    const tf = form.createTextField('ciudad'); tf.setText('Madrid Centro'); tf.addToPage(p, { x: 30, y: 180, width: 220, height: 30, font: f });
+    const cb = form.createCheckBox('acepto'); cb.check(); cb.addToPage(p, { x: 30, y: 120, width: 30, height: 30 });
+    guardar('formfill.pdf', Buffer.from(await d.save())); }
+  // formfuga.pdf (T7): «Secreto 999» en el texto de la pág. 1 y como valor de un campo de la pág. 2. Tapar la 1 debe rechazarse: «página 2, en un campo aplanado».
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), form = d.getForm();
+    d.addPage([400, 300]).drawText('Codigo Secreto 999', { x: 30, y: 250, size: 16, font: f });
+    const p2 = d.addPage([400, 300]); p2.drawText('Segunda pagina', { x: 30, y: 250, size: 16, font: f });
+    const tf = form.createTextField('codigo'); tf.setText('Secreto 999'); tf.addToPage(p2, { x: 30, y: 180, width: 220, height: 30, font: f });
+    guardar('formfuga.pdf', Buffer.from(await d.save())); }
   // fuga.pdf (T7): 6 páginas; en la 3 hay un nombre en el texto, en un campo de formulario, en una nota y en un FreeText con apariencia, y un sello sin texto buscable.
   // fuga-sello6.pdf: igual, y un sello en la página 6 cuya apariencia dice el nombre (tapar la 3 debe rechazarse diciendo «página 6, en un sello»).
   for (const con6 of [false, true]) {
