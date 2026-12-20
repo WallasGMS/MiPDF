@@ -106,22 +106,27 @@
 
   // sim(i, j) = parecido de la página i del anterior y la j del nuevo; larga(lado, i) = tiene bastante texto para dar una página por movida
   CMP.alinear = (nA, nB, sim, larga) => {
-    const rango = n => Array.from({length: n}, (_, i) => i);
-    const pares = CMP.dp(rango(nA), rango(nB), sim, .6).map(([a, b]) => ({a, b}));
-    // lo que quedó entre dos anclas: páginas más cambiadas (se aceptan con menos parecido)
+    const rango = n => Array.from({length: n}, (_, i) => i), EXACTA = .999;
+    // 1) las páginas idénticas mandan: se emparejan en orden (anclas); páginas parecidas por plantilla (solo cambia una cifra) no pueden competir con ellas
+    const anclas = CMP.dp(rango(nA), rango(nB), sim, EXACTA - .01).map(([a, b]) => ({a, b}));
+    const usA = new Set(anclas.map(p => p.a)), usB = new Set(anclas.map(p => p.b)), movidas = [], mA = new Set(), mB = new Set();
+    const moverSi = (umbral) => {
+      const libA = rango(nA).filter(i => !usA.has(i) && !mA.has(i) && larga('a', i)).slice(0, 400), libB = rango(nB).filter(j => !usB.has(j) && !mB.has(j) && larga('b', j)).slice(0, 400), cand = [];
+      for (const a of libA) for (const b of libB) { const s = sim(a, b); if (s >= umbral) cand.push({a, b, s}); }
+      cand.sort((x, y) => y.s - x.s || x.a - y.a);
+      for (const c of cand) if (!mA.has(c.a) && !mB.has(c.b)) { mA.add(c.a); mB.add(c.b); movidas.push({a: c.a, b: c.b}); }
+    };
+    moverSi(EXACTA);                                  // 2) idénticas pero en otro sitio = movidas
+    // 3) lo que queda entre dos anclas: páginas cambiadas (se aceptan con menos parecido); cada pareja suma lo que pasa de .5
     const extra = []; let pa = -1, pb = -1;
-    for (const p of [...pares, {a: nA, b: nB}]) {
-      const ia = [], jb = []; for (let i = pa + 1; i < p.a; i++) ia.push(i); for (let j = pb + 1; j < p.b; j++) jb.push(j);
-      for (const [a, b] of CMP.dp(ia, jb, sim, .45)) extra.push({a, b});
+    for (const p of [...anclas, {a: nA, b: nB}]) {
+      const ia = [], jb = []; for (let i = pa + 1; i < p.a; i++) if (!mA.has(i)) ia.push(i); for (let j = pb + 1; j < p.b; j++) if (!mB.has(j)) jb.push(j);
+      for (const [a, b] of CMP.dp(ia, jb, sim, .5)) extra.push({a, b});
       pa = p.a; pb = p.b;
     }
-    const todos = pares.concat(extra).sort((x, y) => x.a - y.a);
-    const usA = new Set(todos.map(p => p.a)), usB = new Set(todos.map(p => p.b));
-    const libA = rango(nA).filter(i => !usA.has(i) && larga('a', i)).slice(0, 400), libB = rango(nB).filter(j => !usB.has(j) && larga('b', j)).slice(0, 400), cand = [];
-    for (const a of libA) for (const b of libB) { const s = sim(a, b); if (s >= .85) cand.push({a, b, s}); }
-    cand.sort((x, y) => y.s - x.s || x.a - y.a);
-    const movidas = [], mA = new Set(), mB = new Set();
-    for (const c of cand) if (!mA.has(c.a) && !mB.has(c.b)) { mA.add(c.a); mB.add(c.b); movidas.push({a: c.a, b: c.b}); }
+    const todos = anclas.concat(extra).sort((x, y) => x.a - y.a);
+    for (const p of extra) { usA.add(p.a); usB.add(p.b); }
+    moverSi(.85);                                     // 4) movidas y además retocadas
     return {pares: todos, movidas: movidas.sort((x, y) => x.b - y.b),
       borradas: rango(nA).filter(i => !usA.has(i) && !mA.has(i)), nuevas: rango(nB).filter(j => !usB.has(j) && !mB.has(j))};
   };
