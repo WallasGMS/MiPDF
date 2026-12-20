@@ -588,3 +588,9 @@ body.gridv #rail,body.gridv #opts{display:none}
 .pos.p-l span::after{left:7px}
 .pos.p-c span::after{left:calc(50% - 8px)}
 .pos.p-r span::after{right:7px}
+
+[hidden]{display:none !important}
+#simgprev[hidden]{display:none}
+#dsign{max-height:calc(100vh - 40px);overflow-y:auto}
+#dsign footer{position:sticky;bottom:0;background:var(--panel);padding-top:8px;box-shadow:0 -1px 0 var(--line)}
+#simgenc{aspect-ratio:4/3}

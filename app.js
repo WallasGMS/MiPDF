@@ -1446,7 +1446,7 @@ function pintarImg() {
 }
 // Encuadrar: se ve la foto entera con un cuadro; al pulsar «Listo» se vuelve a analizar solo lo de dentro
 const enc = $('simgenc'); let encR = null, encK = 1, encO = [0, 0];
-enc.width = iprev.width; enc.height = iprev.height;
+enc.width = iprev.width; enc.height = Math.round(iprev.width * 3 / 4);          // al encuadrar la foto se ve más grande (4:3)
 function pintarEnc() {
   const S = Sg.an.src, x = enc.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, enc.width, enc.height);
   encK = Math.min((enc.width - 24) / S.w, (enc.height - 24) / S.h); encO = [(enc.width - S.w * encK) / 2, (enc.height - S.h * encK) / 2];
@@ -1481,7 +1481,14 @@ enc.onpointerdown = e => {
   };
   enc.addEventListener('pointermove', mv); enc.addEventListener('pointerup', fin); enc.addEventListener('pointercancel', fin);
 };
-enc.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('simgenc-ok').click(); } };
+enc.onkeydown = e => {                                   // teclado: flechas mueven el cuadro (Mayús = 10 px), Ctrl o Alt + flechas cambian el tamaño por la esquina de abajo a la derecha
+  if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('simgenc-ok').click(); return; }
+  const d = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key]; if (!d || !encR) return;
+  e.preventDefault(); e.stopPropagation(); const S = Sg.an.src, p = e.shiftKey ? 10 : 1, R = encR, cl = (v, m) => Math.min(m, Math.max(0, v));
+  if (e.ctrlKey || e.altKey) { R.x1 = Math.max(R.x0 + 24, cl(R.x1 + d[0] * p, S.w)); R.y1 = Math.max(R.y0 + 24, cl(R.y1 + d[1] * p, S.h)); }
+  else { const dx = Math.min(S.w - R.x1, Math.max(-R.x0, d[0] * p)), dy = Math.min(S.h - R.y1, Math.max(-R.y0, d[1] * p)); R.x0 += dx; R.x1 += dx; R.y0 += dy; R.y1 += dy; }
+  pintarEnc();
+};
 $('simgenc-btn').onclick = () => encuadrar(true);
 $('simgenc-ok').onclick = () => {
   try {
