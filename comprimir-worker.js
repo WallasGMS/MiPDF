@@ -1,7 +1,7 @@
 'use strict';
 // Trabajo de píxeles de «Comprimir PDF» fuera del hilo de la interfaz: decodifica, reduce y vuelve a codificar una imagen.
 // Mensaje de entrada: {id, jpeg?: Uint8Array (JPEG tal cual, sin canal alfa), bitmap?: ImageBitmap, raw?: {kind, data} (kind 2 = RGB, 3 = RGBA), w, h, nw, nh, q, prev?: {cw, ch}}
-// Respuesta: {id, jpeg, alfa|null (gris, Flate), nw, nh, prev?: {antes, despues: ImageBitmap}} o {id, error}
+// Respuesta: {id, jpeg, alfa|null (gris, Flate), nw, nh, prev?: {antes, despues: Blob PNG}} o {id, error}
 const lienzo = (w, h) => new OffscreenCanvas(Math.max(1, w), Math.max(1, h));
 function reducir(fuente, sw, sh, nw, nh) {            // en pasos de ½ (sin aliasing) y un último ajuste exacto
   let cur = fuente, cw = sw, ch = sh;
@@ -15,6 +15,20 @@ function reducir(fuente, sw, sh, nw, nh) {            // en pasos de ½ (sin ali
   const c = lienzo(nw, nh), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(cur, 0, 0, cw, ch, 0, 0, nw, nh);
   if (cur instanceof OffscreenCanvas && cur !== fuente) cur.width = cur.height = 1;
   return c;
+}
+// Ventana cw×ch con más detalle (varianza de luminosidad en una copia pequeña): en un escaneo el centro suele estar en blanco
+function ventana(fin, nw, nh, cw, ch) {
+  const s = Math.min(1, 200 / Math.max(nw, nh)), pw = Math.max(1, Math.round(nw * s)), ph = Math.max(1, Math.round(nh * s)), c = lienzo(pw, ph), x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(fin, 0, 0, pw, ph); const d = x.getImageData(0, 0, pw, ph).data;
+  const ww = Math.max(1, Math.round(cw * s)), wh = Math.max(1, Math.round(ch * s));
+  let mejor = -1, bx = Math.floor((nw - cw) / 2), by = Math.floor((nh - ch) / 2);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    const px = Math.round((pw - ww) * i / 3), py = Math.round((ph - wh) * j / 3); let su = 0, sq = 0, n = 0;
+    for (let yy = py; yy < py + wh; yy += 2) for (let xx = px; xx < px + ww; xx += 2) { const o = (yy * pw + xx) * 4, l = d[o] * .3 + d[o + 1] * .59 + d[o + 2] * .11; su += l; sq += l * l; n++; }
+    const v = n ? sq / n - (su / n) ** 2 : 0;
+    if (v > mejor) { mejor = v; bx = Math.min(nw - cw, Math.round(px / s)); by = Math.min(nh - ch, Math.round(py / s)); }
+  }
+  return [Math.max(0, bx), Math.max(0, by)];
 }
 async function deflate(u8) {
   const cs = new CompressionStream('deflate'), w = cs.writable.getWriter(); w.write(u8); w.close();
@@ -43,10 +57,10 @@ onmessage = async ({ data: m }) => {
     const blob = await fin.convertToBlob({ type: 'image/jpeg', quality: m.q });
     r.jpeg = new Uint8Array(await blob.arrayBuffer()); r.nw = nw; r.nh = nh; r.alfa = null;
     if (m.prev) {                                      // recorte del centro, antes y después, al tamaño de la imagen nueva
-      const cw = Math.min(m.prev.cw, nw), ch = Math.min(m.prev.ch, nh), x0 = Math.floor((nw - cw) / 2), y0 = Math.floor((nh - ch) / 2), k = sw / nw;
+      const cw = Math.min(m.prev.cw, nw), ch = Math.min(m.prev.ch, nh), [x0, y0] = ventana(fin, nw, nh, cw, ch), k = sw / nw;
       const a = lienzo(cw, ch), ax = a.getContext('2d'); ax.imageSmoothingQuality = 'high'; ax.drawImage(color, x0 * k, y0 * (sh / nh), cw * k, ch * (sh / nh), 0, 0, cw, ch);
       const b = lienzo(cw, ch); b.getContext('2d').drawImage(await createImageBitmap(blob), x0, y0, cw, ch, 0, 0, cw, ch);
-      r.prev = { antes: a.transferToImageBitmap(), despues: b.transferToImageBitmap() };
+      r.prev = { antes: await a.convertToBlob({ type: 'image/png' }), despues: await b.convertToBlob({ type: 'image/png' }) };   // como PNG: un ImageBitmap que sale de un hilo llega en blanco
     }
     if (alfaPlano) {
       const ac = lienzo(sw, sh); ac.getContext('2d').putImageData(new ImageData(alfaPlano, sw, sh), 0, 0);
@@ -57,6 +71,6 @@ onmessage = async ({ data: m }) => {
     if (fuenteBmp && fuenteBmp.close) fuenteBmp.close();
   } catch (e) { r.error = String(e && e.message || e); }
   const t = [];
-  if (r.jpeg) t.push(r.jpeg.buffer); if (r.alfa) t.push(r.alfa.buffer); if (r.prev) t.push(r.prev.antes, r.prev.despues);
+  if (r.jpeg) t.push(r.jpeg.buffer); if (r.alfa) t.push(r.alfa.buffer); 
   postMessage(r, t);
 };

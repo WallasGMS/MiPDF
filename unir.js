@@ -17,6 +17,7 @@ async function uPrepara(f) {
     }
     e.doc = await leerPdf(datos); e.data = datos; e.n = e.doc.getPageCount();
     if (!e.n) throw aviso('No tiene páginas.');
+    e.malas = await uMalas(datos);
   } catch (x) { e.doc = e.data = null; e.error = x.userMsg ? x.message : 'Parece dañado o no es un PDF válido.'; }
   return e;
 }
@@ -29,6 +30,18 @@ async function uMiniatura(e) {                         // primera página, peque
     await p.render({canvasContext: cv.getContext('2d'), viewport: vp, background: '#fff'}).promise;
     e.miniCv = cv;
   } catch { /* sin miniatura */ } finally { d && d.destroy().catch(() => {}); }
+}
+// Páginas que pdf.js no puede leer (flujos corruptos, sin contenido): se unen en blanco para que el resultado no arrastre datos dañados
+async function uMalas(data) {
+  let d; try { d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, stopAtErrors: false}).promise; } catch { return []; }
+  const malas = [];
+  try {
+    for (let n = 1; n <= d.numPages; n++) {
+      try { const p = await d.getPage(n), ol = await p.getOperatorList(); if (!ol.fnArray.length) malas.push(n); p.cleanup(); } catch { malas.push(n); }
+      if (n % 8 === 0) await new Promise(r => setTimeout(r));
+    }
+  } finally { d.destroy().catch(() => {}); }
+  return malas.length === d.numPages ? [] : malas;      // si TODAS parecen vacías (p. ej. páginas en blanco) no se toca nada
 }
 const uSinPdf = n => n.replace(/\.pdf$/i, '');
 
@@ -88,6 +101,7 @@ async function uConstruir(lista, o, doc0, bytes0) {
         const src = e.doc; sinPaginaEnWidgets(src); resolverDestinos(src);
         mar = o.marcadores ? uLeerMarcadores(src) : [];
         cs = await out.copyPages(src, e.idx);
+        if (e.malas && e.malas.length) cs.forEach((p, j) => { if (e.malas.includes(e.idx[j] + 1)) p.node.set(N('Contents'), out.context.register(out.context.flateStream(new Uint8Array(0)))); });
         if (k === 0 && !hayActual) for (const [g, s] of [['setTitle', 'getTitle'], ['setAuthor', 'getAuthor'], ['setSubject', 'getSubject']]) { const v = src[s](); if (v) out[g](v); }
       }
     } catch { saltadas.push(e.name); return; }
@@ -101,9 +115,9 @@ async function uConstruir(lista, o, doc0, bytes0) {
   if (!out.getPageCount()) throw aviso('Ningún archivo se pudo unir. Comprueba que no estén dañados.');
   if (hayActual) {
     out.catalog.delete(N('Outlines')); out.catalog.delete(N('PageLabels'));             // los marcadores se reescriben; las etiquetas de página ya no encajan con la nueva numeración
-    limpiarCampos(out); limpiarDestinos(out);          // lo que apuntaba a páginas que no entraron
   }
-  repararEnlaces(out);
+  repararEnlaces(out);                                 // primero se redirigen los enlaces de los archivos añadidos...
+  if (hayActual) { limpiarCampos(out); limpiarDestinos(out); }          // ...y después se quita lo que apuntaba a páginas que no entraron
   const ps = out.getPages(), nodo = (m, e, ini) => m.map(x => ({t: x.t, pag: x.p >= 0 && e.idx.includes(x.p) ? ps[ini + e.idx.indexOf(x.p)].ref : null, rest: x.rest, hijos: nodo(x.hijos, e, ini)})).filter(x => x.pag || x.hijos.length);   // sin página incluida ni hijos: se descarta
   let arbol = [];
   if (o.marcadores) arbol = tits.map(t => ({t: t.titulo, pag: ps[t.pagina].ref, hijos: nodo(t.marc, t.e, t.pagina)}));            // un marcador por archivo con los suyos dentro
@@ -133,7 +147,7 @@ function unirDialogo() {
       const nm = document.createElement('span'); nm.className = 'unm';
       const b = Object.assign(document.createElement('b'), {textContent: e.actual ? `${e.name} (documento abierto)` : e.name, title: e.name});
       const sm = document.createElement('small'); sm.id = 'un-' + e.id; sm.setAttribute('aria-live', 'polite');
-      const nota = () => { const t = e.rango.trim(); let m = ''; if (t) { const r = rangos(t, e.n); m = Array.isArray(r) ? `${r.length} de ${e.n} páginas` : r.error; e.rmal = !Array.isArray(r); } else e.rmal = false; sm.textContent = e.error ? 'No se podrá unir: ' + e.error : m || `${e.n} ${e.n === 1 ? 'página' : 'páginas'}`; li.classList.toggle('mal', !!e.error || e.rmal); rg.setAttribute('aria-invalid', e.rmal ? 'true' : 'false'); };
+      const nota = () => { const t = e.rango.trim(); let m = ''; if (t) { const r = rangos(t, e.n); m = Array.isArray(r) ? `${r.length} de ${e.n} páginas` : r.error; e.rmal = !Array.isArray(r); } else e.rmal = false; sm.textContent = e.error ? 'No se podrá unir: ' + e.error : (m || `${e.n} ${e.n === 1 ? 'página' : 'páginas'}`) + (e.malas && e.malas.length ? ` · ${e.malas.length} ${e.malas.length === 1 ? 'dañada' : 'dañadas'}: se unirán en blanco` : ''); li.classList.toggle('mal', !!e.error || e.rmal); rg.setAttribute('aria-invalid', e.rmal ? 'true' : 'false'); };
       nm.append(b, sm);
       const rg = Object.assign(document.createElement('input'), {type: 'text', value: e.rango, placeholder: 'Todas', autocomplete: 'off', spellcheck: false, disabled: !!e.error});
       rg.setAttribute('aria-label', `Páginas de ${e.name} (vacío = todas), por ejemplo 1-3, 7`); rg.setAttribute('aria-describedby', sm.id);

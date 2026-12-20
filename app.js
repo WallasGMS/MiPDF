@@ -754,7 +754,7 @@ const base = () => name.replace(/\.pdf$/i, '');
 // Las copias que salen de un PDF protegido (extraer, dividir) llevan la misma protección: si no, serían una forma de saltársela.
 async function conProteccion(data) {
   if (!cif || cif.mantener === false) return data;
-  const e = await api.qpdfEncrypt({data, abrir: cif.abrir, owner: cif.owner || crypto.randomUUID(), info: cif.info});
+  const e = await api.qpdfEncrypt({data, abrir: cif.abrir, owner: cif.owner || crypto.randomUUID(), info: cif.info, linearize: !!cif.lineal});
   if (!e || !e.data) throw aviso(e && e.error || 'No se pudo proteger la copia. Quita la protección del documento («Quitar la protección») si quieres guardarla sin contraseña.');
   return new Uint8Array(e.data);
 }
@@ -783,7 +783,7 @@ async function guardar(como) {                        // true si el archivo qued
   let salida = data;
   if (cif && cif.mantener === null) { const m = await preguntarProteccion(); if (m === null) return false; cif.mantener = m; if (!m) cifSucio = true; }
   if (cif && cif.mantener) {                          // se edita descifrado: la contraseña se pone al escribir el archivo
-    const e = await api.qpdfEncrypt({data, abrir: cif.abrir, owner: cif.owner || crypto.randomUUID(), info: cif.info});
+    const e = await api.qpdfEncrypt({data, abrir: cif.abrir, owner: cif.owner || crypto.randomUUID(), info: cif.info, linearize: !!cif.lineal});
     if (!e || !e.data) { toast(e && e.error || 'No se pudo proteger el PDF. Inténtalo otra vez o guárdalo sin contraseña.'); return false; }
     salida = new Uint8Array(e.data);
   }
@@ -3524,7 +3524,7 @@ async function abrirFichero(f) {                      // f = {name, data, path|n
     if (f.path && !nuevoCif && !claveLect) guardarMini(f.path, pdf);
   } catch (e) {
     ({soloLectura, claveLect} = prev);
-    if (/password|encrypt/i.test(e.message) || !e || e.name === 'PasswordException') return toast('No se pudo abrir «' + f.name + '»: está protegido con contraseña.');
+    if (!e || /password|encrypt/i.test(e.message) || e.name === 'PasswordException') return toast('No se pudo abrir «' + f.name + '»: está protegido con contraseña.');
     if (f.data && f.data.length > 8) return ofrecerReparar(f);              // no es de contraseña: se ofrece repararlo
     return toast('No se pudo abrir «' + f.name + '»: el archivo no es un PDF válido o está dañado.');
   }

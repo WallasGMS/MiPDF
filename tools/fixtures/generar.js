@@ -192,6 +192,10 @@ function zip(arch) {
     for (let hechos = 0; hechos < 2 && (pos = b.lastIndexOf(Buffer.from([0x0a, 0x78, 0x9c]), pos - 1)) >= 0; hechos++) { b[pos + 1] = 0; b[pos + 2] = 0; }   // los dos últimos flujos son los nuevos
     guardar('danado-parcial.pdf', Buffer.concat([b.subarray(0, b.lastIndexOf('startxref')), Buffer.from('startxref\n99999999\n%%EOF\n')])); }
 
+  // cortado.pdf: texto.pdf linealizado (la estructura va al principio) y cortado al 60 %: una descarga a medias que sí se puede recuperar en parte
+  { const r = await qpdf(['--linearize', '--object-streams=disable', '--', '/in.pdf', '/out.pdf'], { 'in.pdf': new Uint8Array(fs.readFileSync(path.join(out, 'texto.pdf'))) }, ['out.pdf']);
+    if (r.out['out.pdf']) { const b = Buffer.from(r.out['out.pdf']); guardar('cortado.pdf', b.subarray(0, Math.floor(b.length * .6))); } else console.log('  cortado.pdf: no se pudo (' + r.log + ')'); }
+
   // cifrados (con qpdf wasm): clave.pdf (AES-256, apertura «1234») y restringido.pdf (solo de propietario)
   { const b = new Uint8Array(fs.readFileSync(path.join(out, 'texto.pdf')));
     let r = await qpdf(['--encrypt', '--user-password=1234', '--owner-password=dueno1234', '--bits=256', '--', '/in.pdf', '/out.pdf'], { 'in.pdf': b }, ['out.pdf']); if (r.out['out.pdf']) guardar('clave.pdf', Buffer.from(r.out['out.pdf'])); else console.log('  clave.pdf: no se pudo (' + r.log + ')');

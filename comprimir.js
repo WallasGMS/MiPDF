@@ -174,8 +174,12 @@ function comprimirDialogo() {
       let out = await d.save({useObjectStreams: false, updateFieldAppearances: false});
       const q = await api.qpdfOptimize({data: out, linearize: opt.lineal});
       if (q && q.data && (q.data.length < out.length || opt.lineal)) out = q.data;         // linealizar puede pesar algo más: si se pidió, se respeta
-      if (out.length >= antes) throw Object.assign(new Error(st.reducidas ? 'No se pudo reducir el tamaño: el archivo comprimido no pesaba menos. No hice cambios.' : 'Este PDF ya estaba optimizado: no se pudo reducir más. No hice cambios.'), {completo: true});
+      const ahorro = antes - out.length;
+      if (opt.lineal) { if (out.length > antes * 1.1 + 4096) throw Object.assign(new Error('Linealizar haría el archivo más de un 10 % mayor. No hice cambios.'), {completo: true}); }
+      else if (!st.reducidas && ahorro < Math.max(2048, antes * .01)) throw Object.assign(new Error('Este PDF ya estaba optimizado: no se puede reducir más. No hice cambios.'), {completo: true});
+      else if (out.length >= antes) throw Object.assign(new Error('No se pudo reducir el tamaño: el archivo comprimido no pesaba menos. No hice cambios.'), {completo: true});
       fin.bytes = out.length;
+      if (opt.lineal && cif) cif.lineal = true;                                             // al guardar con contraseña se vuelve a linealizar
       return out;
     }, 'PDF comprimido');
     if (!hecho) return editar.err || 'No se pudo comprimir.';
@@ -185,12 +189,13 @@ function comprimirDialogo() {
     if (st.reducidas) partes.push(`${st.reducidas} ${st.reducidas === 1 ? 'imagen reducida' : 'imágenes reducidas'}`);
     if (st.conservadas) partes.push(`${st.conservadas} ${st.conservadas === 1 ? 'se dejó' : 'se dejaron'} como estaban (no ganaban nada)`);
     if (st.fallidas) partes.push(`${st.fallidas} no se pudieron leer y se dejaron como estaban`);
-    cmpResultado($('c-res'), antes, ahora, pc, st);
-    return {verbo: 'Listo', ok: async () => {}, info: `${fmtBytes(antes)} → ${fmtBytes(ahora)} (−${pc} %).` + (partes.length ? ' ' + partes.join('; ') + '.' : '') + (firmas ? ' Las firmas digitales quedaron invalidadas.' : '')};
+    cmpResultado($('c-res'), antes, ahora, pc, st, opt.lineal && !st.reducidas);
+    document.querySelectorAll('#tbody input').forEach(i => { i.disabled = true; });       // ya está hecho: los controles no valen para nada
+    return {verbo: 'Listo', ok: async () => {}, info: (partes.join('; ') + (partes.length ? '.' : '') + (firmas ? ' Las firmas digitales quedaron invalidadas.' : '')).trim() || 'Hecho.'};
   }});
 }
-function cmpResultado(div, antes, ahora, pc, st) {
-  const t = document.createElement('p'); t.className = 'cmp-res'; t.innerHTML = `<b>${esc(fmtBytes(antes))} → ${esc(fmtBytes(ahora))} (−${pc} %)</b>`; div.replaceChildren(t);
+function cmpResultado(div, antes, ahora, pc, st, lineal) {
+  const t = document.createElement('p'); t.className = 'cmp-res'; t.innerHTML = lineal ? `<b>Linealizado (${esc(fmtBytes(antes))} → ${esc(fmtBytes(ahora))})</b>` : `<b>${esc(fmtBytes(antes))} → ${esc(fmtBytes(ahora))} (−${pc} %)</b>`; div.replaceChildren(t);
   if (!st || !st.prev) return;
   const fig = document.createElement('div'); fig.className = 'cmp-ant';
   for (const [tit, bmp] of [['Antes', st.prev.antes], ['Después', st.prev.despues]]) {
@@ -237,6 +242,7 @@ async function cmpTrabajo(d, nivel, bytes0, doc0) {
       Object.assign(msg, {nw: it.nw, nh: it.nh, q: nivel.q}); if (it === mayor) msg.prev = {cw: 260, ch: 170};
       const r = await pool.enviar(msg, tr);
       if (r.error) { st.fallidas++; return; }
+      if (r.prev) { const a = r.prev.antes, b = r.prev.despues; r.prev = {antes: await createImageBitmap(a), despues: await createImageBitmap(b)}; }
       const nuevo = r.jpeg.length + (r.alfa ? r.alfa.length : 0);
       if (nuevo >= it.bytesOrig * .97) { st.conservadas++; if (r.prev) { r.prev.antes.close(); r.prev.despues.close(); } return; }      // nunca más grande que el original
       res.set(it, r); if (r.prev) { if (st.prev) { st.prev.antes.close(); st.prev.despues.close(); } st.prev = r.prev; }
@@ -270,9 +276,38 @@ async function repAnalizar(data, alAvanzar) {
   } catch { /* total ya vale lo que se pudo */ } finally { d.destroy().catch(() => {}); }
   return {total, malas, abre: true};
 }
+// Quita del árbol de páginas lo que apunta a objetos que no existen (archivo cortado): así lo que sí está se puede abrir
+function repPodar(d) {
+  const poda0 = n => { try { const poda = (m, p) => { const k = m.lookupMaybe(N('Kids'), PDFArray); if (!k || p > 20) return 0; let t = 0; for (let i = k.size() - 1; i >= 0; i--) { const h = d.context.lookupMaybe(k.get(i), PDFDict); if (!h) { k.remove(i); continue; } if (String(h.get(N('Type'))) === '/Pages') { const c = poda(h, p + 1); if (!c) { k.remove(i); continue; } t += c; } else t++; } m.set(N('Count'), PDFNumber.of(t)); return t; }; poda(n, 0); } catch { /* se rehace abajo */ } };
+  const cx = d.context; let raiz = null;
+  try { raiz = d.catalog.lookupMaybe(N('Pages'), PDFDict); } catch { /* sin raíz */ }
+  const vacia = () => { try { return !raiz || !paginasVivas(d).length; } catch { return true; } };
+  if (!raiz || (poda0(raiz), vacia())) {                                            // el árbol de páginas estaba en la parte que falta: se rehace con las páginas que sí quedan, por orden de objeto
+    const pags = [];
+    for (const [ref, o] of cx.enumerateIndirectObjects()) if (o instanceof PDFDict && String(o.get(N('Type'))) === '/Page') pags.push(ref);
+    if (!pags.length) return;
+    pags.sort((x, y) => x.objectNumber - y.objectNumber);
+    const kids = cx.obj(pags); raiz = cx.obj({Type: 'Pages', Kids: kids, Count: pags.length});
+    const rref = cx.register(raiz);
+    for (const r of pags) cx.lookup(r, PDFDict).set(N('Parent'), rref);
+    d.catalog.set(N('Pages'), rref); return;
+  }
+  const poda = (n, prof) => {
+    const kids = n.lookupMaybe(N('Kids'), PDFArray); if (!kids || prof > 20) return 0;
+    let total = 0;
+    for (let i = kids.size() - 1; i >= 0; i--) {
+      const k = cx.lookupMaybe(kids.get(i), PDFDict);
+      if (!k) { kids.remove(i); continue; }
+      if (String(k.get(N('Type'))) === '/Pages') { const c = poda(k, prof + 1); if (!c) { kids.remove(i); continue; } total += c; } else total++;
+    }
+    n.set(N('Count'), PDFNumber.of(total)); return total;
+  };
+  poda(raiz, 0);
+}
 const repLista = n => n.length === 1 ? 'La página ' + n[0] : 'Las páginas ' + (n.length > 6 ? n.slice(0, 6).join(', ') + '…' : n.slice(0, -1).join(', ') + ' y ' + n[n.length - 1]);
 function repInforme(inf) {
   const buenas = inf.total - inf.malas.length;
+  if (inf.cortado) return `Recuperé ${buenas} ${buenas === 1 ? 'página' : 'páginas'}. Al archivo le faltaba el final, así que puede que falten páginas.` + (inf.malas.length ? ` ${repLista(inf.malas)} ${inf.malas.length === 1 ? 'estaba vacía o dañada' : 'estaban vacías o dañadas'}.` : '');
   if (!inf.malas.length) return inf.total === 1 ? 'Recuperé la página.' : `Recuperé las ${inf.total} páginas.`;
   return `Recuperé ${buenas} de ${inf.total} páginas. ${repLista(inf.malas)} ${inf.malas.length === 1 ? 'estaba vacía o dañada' : 'estaban vacías o dañadas'}.`;
 }
@@ -317,8 +352,8 @@ function repararDialogo(f, auto) {
     await repAbrir(data, repNombre(nombre), ocr);
     toast(repInforme(inf) + (via === 'img' ? ' Las páginas son imágenes: no se puede seleccionar el texto.' : ''));
   };
-  const porImagenes = async () => {
-    const r = await repRasterizar(f.data), inf = {total: r.total, malas: r.malas};
+  const porImagenes = async inf2 => {
+    const r = await repRasterizar(f.data), inf = {total: r.total, malas: [...new Set([...r.malas, ...((inf2 && inf2.malas) || [])])].sort((a, b) => a - b)};
     await finaliza(r.data, inf, 'img');
   };
   dialogo({titulo: auto ? 'Este PDF parece dañado' : 'Reparar PDF', verbo: 'Intentar repararlo', ancho: 480, cuerpo: box => {
@@ -331,14 +366,18 @@ function repararDialogo(f, auto) {
       const inf = await repAnalizar(q.data);
       if (inf.abre && inf.total > inf.malas.length) { await finaliza(q.data, inf, 'qpdf'); return; }
     }
-    try {                                                                            // paso 1b: pdf-lib lee los objetos uno tras otro sin fiarse de la xref
-      const d = await leerPdf(f.data, {throwOnInvalidObject: false}), out = await d.save({updateFieldAppearances: false});
-      const inf = await repAnalizar(out);
-      if (inf.abre && inf.total > inf.malas.length) { await finaliza(out, inf, 'pdflib'); return; }
-    } catch { /* se sigue con el paso 2 */ }
+    for (const cortar of [false, true]) {                                            // paso 1b: pdf-lib lee los objetos uno tras otro sin fiarse de la xref; si no puede, se corta tras el último «endobj» (descarga a medias, basura al final)
+      try {
+        let datos = f.data;
+        if (cortar) { const k = new TextDecoder('latin1').decode(datos).lastIndexOf('endobj'); if (k < 0) break; datos = new Uint8Array([...datos.subarray(0, k + 6), ...new TextEncoder().encode('\n%%EOF\n')]); const t = new TextDecoder('latin1').decode(datos), m = /\/Pages\s+(\d+)\s+(\d+)\s+R/.exec(t); if (m && !new RegExp('(^|[\\r\\n])' + m[1] + '\\s+' + m[2] + '\\s+obj').test(t)) datos = new Uint8Array([...datos.subarray(0, datos.length - 7), ...new TextEncoder().encode(`\n${m[1]} ${m[2]} obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n%%EOF\n`)]); }
+        const d = await leerPdf(datos, {throwOnInvalidObject: false}); repPodar(d);
+        const out = await (await leerPdf(await d.save({updateFieldAppearances: false, addDefaultPage: false}), {throwOnInvalidObject: false})).save({updateFieldAppearances: false}), inf = await repAnalizar(out);   // se guarda y se vuelve a leer: así el árbol rehecho es de verdad un árbol de páginas
+        if (inf.abre && inf.total > inf.malas.length) { inf.cortado = cortar; await finaliza(out, inf, 'pdflib'); return; }
+      } catch { /* se prueba lo siguiente */ }
+    }
     // paso 2: ni qpdf ni pdf.js bastan con la estructura
     const inf2 = await repAnalizar(f.data);
     if (!inf2.abre || !inf2.total || inf2.total === inf2.malas.length) return 'No pude recuperar nada de este archivo: está demasiado dañado.';
-    return {verbo: 'Reconstruir como imágenes', ok: porImagenes, info: `No pude arreglar la estructura, pero puedo leer ${inf2.total - inf2.malas.length} de ${inf2.total} páginas. Si sigues, cada página se dibuja como una imagen (se pierde el texto seleccionable, los enlaces y los campos).`};
+    return {verbo: 'Reconstruir como imágenes', ok: () => porImagenes(inf2), info: `No pude arreglar la estructura, pero puedo leer ${inf2.total - inf2.malas.length} de ${inf2.total} páginas. Si sigues, cada página se dibuja como una imagen (se pierde el texto seleccionable, los enlaces y los campos).`};
   }});
 }

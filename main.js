@@ -417,10 +417,10 @@ ipcMain.handle('qpdf-decrypt', async (_e, { data, password }) => {
   return { data: aBuf(r.out['out.pdf']), info, rol, abrirOrig: um && um[1].replace(/\r/g, '') ? um[1].replace(/\r/g, '') : undefined };   // vacío = no la sabe (cifrado AES-256)
 });
 // {data, abrir, owner, info} -> {data cifrado AES-256} | {error}
-ipcMain.handle('qpdf-encrypt', async (_e, { data, abrir, owner, info }) => {
+ipcMain.handle('qpdf-encrypt', async (_e, { data, abrir, owner, info, linearize }) => {
   const i = info || {}, pr = ['none', 'low', 'full'].includes(i.imprimir) ? i.imprimir : 'full', md = ['none', 'assembly', 'form', 'annotate', 'all'].includes(i.modificar) ? i.modificar : 'all';
   // formato con «=»: una contraseña que empieza por «-» o «@» no se confunde con una opción
-  const args = ['--encrypt', '--user-password=' + String(abrir || ''), '--owner-password=' + String(owner || abrir || ''), '--bits=256', '--print=' + pr, '--extract=' + (i.copiar === false ? 'n' : 'y'), '--modify=' + md, '--', '/in.pdf', '/out.pdf'];
+  const args = ['--encrypt', '--user-password=' + String(abrir || ''), '--owner-password=' + String(owner || abrir || ''), '--bits=256', '--print=' + pr, '--extract=' + (i.copiar === false ? 'n' : 'y'), '--modify=' + md, '--', ...(linearize === true ? ['--linearize'] : []), '/in.pdf', '/out.pdf'];
   const r = await qpdf(args, { 'in.pdf': data }, ['out.pdf']);
   if (r.timeout) return { error: 'El PDF tardó demasiado en procesarse (más de 60 s). Prueba con un archivo más pequeño.' };
   if (!r.out['out.pdf'] || (r.code !== 0 && r.code !== 3)) return { error: 'No se pudo proteger el PDF: ' + sinSecretos(r.log.trim().split('\n').pop(), [abrir, owner]) };
