@@ -155,6 +155,14 @@ function zip(arch) {
       for (const k of ks) { const o = base(k); if (cambia && k === 2) o.lineas[0] = 'Este es el contenido único de la sección 2 revisado.'; if (cambia && k === 3) o.lineas.push('Párrafo nuevo que solo existe en la segunda versión del documento.'); await paginaTexto(d, f, fb, k, o); } return d.save(); };
     guardar('v1.pdf', await mk([1, 2, 3, 4, 5, 6])); guardar('v2.pdf', await mk([1, 2, 3, 6, 4], true)); }
 
+  // comp100a.pdf / comp100b.pdf (T8): 100 páginas con ~150 palabras cada una; en la segunda cambian 5 palabras sueltas, se borra la 40 y se añade una al final
+  { const palabras = (i, extra) => Array.from({ length: 8 }, (_, l) => `Línea ${l + 1} de la página ${i}: ` + Array.from({ length: 16 }, (_, k) => 'palabra' + ((i * 7919 + l * 131 + k * 31) % 997)).join(' ') + (extra && l === 3 ? ' ' + extra : ''));
+    const mk = async (ks, cambios) => { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica);
+      for (const k of ks) { const p = d.addPage(A4); palabras(k, cambios && cambios[k]).forEach((t, l) => p.drawText(t, { x: 40, y: 790 - l * 20, size: 7.5, font: f })); } return d.save(); };
+    const todas = Array.from({ length: 100 }, (_, i) => i + 1);
+    guardar('comp100a.pdf', await mk(todas));
+    guardar('comp100b.pdf', await mk([...todas.filter(k => k !== 40), 101], { 10: 'CAMBIO10', 25: 'CAMBIO25', 50: 'CAMBIO50', 75: 'CAMBIO75', 90: 'CAMBIO90' })); }
+
   // tabla.pdf: con líneas, sin líneas y con celdas combinadas
   { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold), p = d.addPage(A4);
     const datos = [['Producto', 'Unidades', 'Precio', 'Total'], ['Lápiz', '10', '1,20', '12,00'], ['Cuaderno', '5', '3,50', '17,50'], ['Goma', '8', '0,75', '6,00']];

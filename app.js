@@ -21,6 +21,7 @@ function cargarPL() {
 
 // ---------- iconos ----------
 const ICONS = {
+  compare:'<rect x="3" y="4" width="10" height="16" rx="1.5"/><rect x="11" y="4" width="10" height="16" rx="1.5"/>',
   code:'<path d="m8 8-5 4 5 4M16 8l5 4-5 4M14 4l-4 16"/>',
   save:'<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3M8 21v-7h8v7"/>',
   saveas:'<path d="M12 21H5V3h11l3 3v4"/><path d="M8 3v6h7V3M8 21v-7h4"/><path d="M18 14v7M14.5 17.5h7"/>',
@@ -1072,6 +1073,9 @@ $('o-b').onclick = () => { A().b = !A().b; $('o-b').setAttribute('aria-pressed',
 $('o-i').onclick = () => { A().i = !A().i; $('o-i').setAttribute('aria-pressed', A().i); saveCfg(); };
 $('o-al').onchange = () => { A().al = $('o-al').value; saveCfg(); };
 $('o-apply').onclick = aplicarPend; $('o-disc').onclick = descartarPend;
+let cpP = null;
+const compararCargar = () => cpP ||= cargarScript('comparar-nucleo.js').then(() => cargarScript('comparar.js')).catch(e => { cpP = null; throw e; });
+const compararCmd = libre => hacer(async () => { if (!libre && !pdf) return; await compararCargar(); await compararAbrir(libre); });
 let boP = null;
 const boCargar = () => boP ||= cargarScript('buscar-ocultar.js').catch(e => { boP = null; throw e; });
 $('o-rbus').onclick = async () => { if (!pdf) return; try { await boCargar(); boAbrir(); } catch { toast('No se pudo abrir la búsqueda. Reinstala Mi PDF.'); } };
@@ -3412,6 +3416,8 @@ const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toL
 const usarTool = t => () => tool !== t && setTool(t);
 const CMD = [
   {g: 'Archivo', ic: 'printer', t: 'Imprimir', d: 'Imprime todo el documento, la página actual o un rango.', k: 'Ctrl+P', f: () => imprimir(), kw: 'impresora papel'},
+  {g: 'Archivo', ic: 'compare', t: 'Comparar con otro PDF…', d: 'Pon el documento abierto junto a otra versión y mira qué cambió: palabras, páginas añadidas, borradas o movidas.', f: compararCmd(false), kw: 'diferencias versiones cambios diff comparar revisar'},
+  {g: 'Archivo', ic: 'compare', t: 'Comparar dos PDF…', d: 'Elige dos archivos y compáralos sin abrirlos.', f: compararCmd(true), libre: true, kw: 'diferencias versiones cambios diff'},
   {g: 'Archivo', ic: 'info', t: 'Propiedades', d: 'Título, autor y datos del archivo.', k: 'Ctrl+D', f: () => propiedades(), edita: true, kw: 'metadatos autor titulo'},
   {g: 'Anotar', ic: 'hl', t: 'Resaltar', d: 'Marca texto con color de resaltador.', k: 'H', f: usarTool('resaltar'), edita: true},
   {g: 'Anotar', ic: 'pen', t: 'Dibujar a mano', d: 'Traza a mano alzada sobre la página.', k: 'D', f: usarTool('dibujar'), edita: true, kw: 'lapiz boligrafo'},

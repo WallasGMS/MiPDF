@@ -39,6 +39,8 @@
       "firmaimg.js",
       "marcas.js",
       "buscar-ocultar.js",
+      "comparar-nucleo.js",
+      "comparar.js",
       "lib/**",
       "icon.png",
       "!**/*.map",
