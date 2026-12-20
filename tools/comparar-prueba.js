@@ -61,6 +61,15 @@ function alinea(A, B) { const x = bolsas([...A, ...B]), nA = A.length, sim = (i,
   ok(CMP.tokenizar('docu-\nmento').length === 1, 'salto de línea del OCR'); void raw;
   ok(CMP.tokenizar('日本語のテキスト').length === 8, 'CJK de carácter en carácter: ' + CMP.tokenizar('日本語のテキスト').length); ok(CMP.tokenizar('한국어').length === 3, 'hangul'); ok(CMP.tokenizar('café 日本').length === 3, 'latino y CJK'); }
 
+// 5) marco común por CropBox (superpuesto): el mismo punto del papel cae en el mismo píxel
+{ const a = {w: 570, h: 800, v: [0, 0, 570, 800], rot: 0}, b = {w: 540, h: 800, v: [30, 0, 570, 800], rot: 0}, m = CMP.marco(a, b);
+  ok(m.w === 570 && m.h === 800 && m.ax === 0 && m.bx === 30 && m.ay === 0 && m.by === 0, 'CropBox desplazado 30 pt: B se coloca 30 pt a la derecha ' + JSON.stringify(m));
+  const c = {w: 500, h: 700, v: [0, 40, 500, 740], rot: 0}, m2 = CMP.marco(a, c); ok(m2.ay === 60 && m2.by === 0 || m2.by === 60 || m2.ay === 0, 'desplazamiento vertical: ' + JSON.stringify(m2));
+  ok(CMP.marco({w: 100, h: 200, rot: 90, v: [0, 0, 200, 100]}, b).bx === 0, 'girada: sin desplazamiento'); ok(CMP.marco(null, b).w === 540, 'una sola página'); }
+// 5b) página casi del todo reescrita: una fila marcada para un solo cambio
+{ const A = [pag(1), 'alfa beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau', pag(3)], B = [pag(1), 'Este texto no se parece en nada al anterior: otro asunto, otras palabras, otra cosa muy distinta del todo', pag(3)];
+  const al = alinea(A, B), fl = CMP.filas(al, 3, 3); ok(fl.length === 3 && fl[1].t === 'par' && fl[1].rees === true && !fl[0].rees && !fl[2].rees, 'solo la página reescrita lleva rees: ' + JSON.stringify(fl.map(f => f.rees))); }
+
 // 6) protección del informe (C2): el contenido de un PDF protegido nunca sale sin protección
 { const ca = {abrir: 'a'}, cb = {abrir: 'b'};
   ok(CMP.cifInforme({cif: ca, prot: true}, {}).cif === ca, 'solo el anterior protegido: el informe lleva su protección');

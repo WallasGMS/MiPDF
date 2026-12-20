@@ -142,7 +142,7 @@
       const ia = [], jb = []; for (let i = pa + 1; i < p.a; i++) if (!usA.has(i) && !mA.has(i)) ia.push(i); for (let j = pb + 1; j < p.b; j++) if (!usB.has(j) && !mB.has(j)) jb.push(j);
       let par = CMP.dp(ia, jb, sim, .1);
       if (!par.length && ia.length === 1 && jb.length === 1 && larga('a', ia[0]) && larga('b', jb[0])) par = [[ia[0], jb[0]]];
-      for (const [a, b] of par) extra2.push({a, b});
+      for (const [a, b] of par) extra2.push(sim(a, b) < .2 ? {a, b, rees: true} : {a, b});
       pa = p.a; pb = p.b;
     }
     for (const p of extra2) { usA.add(p.a); usB.add(p.b); todos.push(p); }
@@ -158,10 +158,18 @@
       for (; i < ia; i++) filas.push(movA.has(i) ? {t: 'movida-origen', a: i, b: null, haciaB: movA.get(i)} : {t: 'borrada', a: i, b: null});
       for (; j < jb; j++) filas.push(movB.has(j) ? {t: 'movida', a: movB.get(j), b: j} : {t: 'nueva', a: null, b: j});
     };
-    for (const p of al.pares) { hasta(p.a, p.b); filas.push({t: 'par', a: p.a, b: p.b}); i = p.a + 1; j = p.b + 1; }
+    for (const p of al.pares) { hasta(p.a, p.b); filas.push(p.rees ? {t: 'par', a: p.a, b: p.b, rees: true} : {t: 'par', a: p.a, b: p.b}); i = p.a + 1; j = p.b + 1; }
     hasta(nA, nB);
     return filas;
   };
+
+  // marco común (superpuesto): ver comparar.js
+  CMP.marco = (pa, pb) => {
+  if (!pa || !pb) { const p = pa || pb; return {w: p ? p.w : 1, h: p ? p.h : 1, ax: 0, ay: 0, bx: 0, by: 0}; }
+  if (!pa.v || !pb.v || pa.rot || pb.rot) return {w: Math.max(pa.w, pb.w), h: Math.max(pa.h, pb.h), ax: 0, ay: 0, bx: 0, by: 0};
+  const x0 = Math.min(pa.v[0], pb.v[0]), top = Math.max(pa.v[3], pb.v[3]), x1 = Math.max(pa.v[2], pb.v[2]), y0 = Math.min(pa.v[1], pb.v[1]);
+  return {w: x1 - x0, h: top - y0, ax: pa.v[0] - x0, ay: top - pa.v[3], bx: pb.v[0] - x0, by: top - pb.v[3]};
+};
 
   // protección del informe: lo protegido sigue protegido. {cif, distinta, bloqueado}: bloqueado = hay un PDF protegido y no hay forma de proteger la copia
   CMP.cifInforme = (A, B) => {

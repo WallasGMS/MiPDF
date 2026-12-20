@@ -155,6 +155,14 @@ function zip(arch) {
       for (const k of ks) { const o = base(k); if (cambia && k === 2) o.lineas[0] = 'Este es el contenido único de la sección 2 revisado.'; if (cambia && k === 3) o.lineas.push('Párrafo nuevo que solo existe en la segunda versión del documento.'); await paginaTexto(d, f, fb, k, o); } return d.save(); };
     guardar('v1.pdf', await mk([1, 2, 3, 4, 5, 6])); guardar('v2.pdf', await mk([1, 2, 3, 6, 4], true)); }
 
+  // cropA.pdf / cropB.pdf (T8): mismo contenido, pero la segunda tiene el CropBox desplazado 30 pt; superpuestos no deben dar diferencias
+  for (const [n, cx] of [['cropA.pdf', 0], ['cropB.pdf', 30]]) {
+    const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), p = d.addPage([600, 800]);
+    p.drawText('Contrato de ejemplo', { x: 80, y: 700, size: 22, font: f }); p.drawText('Este texto es igual en las dos versiones.', { x: 80, y: 660, size: 12, font: f });
+    p.drawRectangle({ x: 80, y: 500, width: 200, height: 100, borderColor: rgb(0, 0, 0), borderWidth: 2 });
+    p.setCropBox(cx, 0, 570, 800);
+    guardar(n, await d.save());
+  }
   // comp100a.pdf / comp100b.pdf (T8): 100 páginas con ~100 palabras cada una; en la segunda cambian 5 palabras sueltas, se borra la 40 y se añade una al final
   { const palabras = (i, extra) => Array.from({ length: 8 }, (_, l) => `Línea ${l + 1} de la página ${i}: ` + Array.from({ length: 10 }, (_, k) => 'palabra' + ((i * 7919 + l * 131 + k * 31) % 997)).join(' ') + (extra && l === 3 ? ' ' + extra : ''));
     const mk = async (ks, cambios) => { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica);

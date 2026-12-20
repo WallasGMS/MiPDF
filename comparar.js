@@ -49,8 +49,8 @@ async function compararDocs(elegidos) {
     for (const f of elegidos) {
       const D = {name: f.name || 'documento.pdf', actual: !!f.actual, data: null, doc: null, pags: [], n: 0, ocr: false};
       docs.push(D);
-      D.cif = f.cif || null; D.prot = !!f.cif;
-      if (D.actual) { D.data = f.data; D.clave = f.clave; D.doc = await pdfjsLib.getDocument({data: f.data.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, password: f.clave}).promise; }
+      D.cif = f.cif || null; D.prot = !!(f.cif || f.clave);
+      if (D.actual) { D.data = f.data; D.clave = f.clave; D.doc = await pdfjsLib.getDocument({data: f.data.slice(), isEvalSupported: false, password: f.clave}).promise; }
       else {
         let datos = f.data;
         if (esCifrado(datos)) {
@@ -60,7 +60,7 @@ async function compararDocs(elegidos) {
           datos = r.data; D.clave = r.clave; D.cif = r.cif || null;
         }
         D.data = datos;
-        try { D.doc = await pdfjsLib.getDocument({data: datos.slice(), isEvalSupported: false, standardFontDataUrl: FUENTES_STD, password: D.clave}).promise; }
+        try { D.doc = await pdfjsLib.getDocument({data: datos.slice(), isEvalSupported: false, password: D.clave}).promise; }
         catch { throw aviso('No se pudo leer «' + cmCorta(D.name, 40) + '». Parece dañado o no es un PDF válido.'); }
       }
       D.n = D.doc.numPages;
@@ -94,7 +94,7 @@ function cmPagina(vp, items) {
 }
 async function cmLeerDoc(D, i, ctl) {
   const p = await D.doc.getPage(i + 1), vp = p.getViewport({scale: 1}), tc = await p.getTextContent();
-  D.pags[i] = cmPagina(vp, tc.items); p.cleanup();
+  D.pags[i] = cmPagina(vp, tc.items); D.pags[i].v = p.view; D.pags[i].rot = p.rotate || 0; p.cleanup();
 }
 // Lee los dos documentos con la barra «Página X de N» (Cancelar o Esc paran y no queda nada abierto). Luego compara.
 async function cmAnalizar(c) {
@@ -119,19 +119,27 @@ function cmComparar(c) {
   const memo = new Map(), grande = nA * nB > 250000, banda = Math.max(40, Math.abs(nA - nB) + 40);
   const sim = (i, j) => { if (grande && Math.abs(i - j) > banda) return 0; const k = i * (nB + 1) + j; let s = memo.get(k); if (s === undefined) { s = CMP.parecido(bolsas[i], bolsas[nA + j], peso); memo.set(k, s); } return s; };
   const larga = (l, i) => bolsas[l === 'a' ? i : nA + i].n >= 10;
-  const al = CMP.alinear(nA, nB, sim, larga);
+  const cnt = P => P.reduce((s, p) => s + p.toks.filter(t => CMP.esPalabra(t.k)).length, 0), sinTexto = cnt(A.pags) < 3 || cnt(B.pags) < 3;
+  // un lado sin texto (escaneo): el parecido por palabras no sirve; con el mismo número de páginas se emparejan por posición
+  const sim2 = sinTexto && nA === nB ? (i, j) => i === j ? 1 : 0 : sim;
+  const al = CMP.alinear(nA, nB, sim2, larga);
   c.al = al; c.filas = CMP.filas(al, nA, nB); c.cambios = [];
   const ids = new Map(), id = k => { let v = ids.get(k); if (v === undefined) { v = ids.size; ids.set(k, v); } return v; };
   let palDel = 0, palIns = 0;
   // si un lado no tiene texto (escaneo) el emparejamiento por palabras no vale: no se anuncian páginas «movidas»
-  const cuenta = P => P.reduce((s, p) => s + p.toks.filter(t => CMP.esPalabra(t.k)).length, 0), sinTexto = cuenta(A.pags) < 3 || cuenta(B.pags) < 3;
   c.filas.forEach((f, fi) => {
     f.idx = fi; f.hunks = [];
     if (f.t === 'borrada') c.cambios.push({fila: fi, tipo: 'pag-borrada', texto: `Página ${f.a + 1} del anterior: borrada`, lado: 'a'});
     else if (f.t === 'nueva') c.cambios.push({fila: fi, tipo: 'pag-nueva', texto: `Página ${f.b + 1}: nueva`, lado: 'b'});
     else if (f.t === 'movida' && !sinTexto) c.cambios.push({fila: fi, tipo: 'pag-movida', texto: `La página ${f.a + 1} del anterior ahora es la ${f.b + 1} (movida)`, lado: 'b'});
     if (f.a === null || f.b === null) return;
-    const pa = A.pags[f.a], pb = B.pags[f.b], r = CMP.myers(pa.toks.map(t => id(t.k)), pb.toks.map(t => id(t.k)));
+    const pa = A.pags[f.a], pb = B.pags[f.b];
+    if (f.rees && pa.toks.length && pb.toks.length) {            // casi nada en común: un solo cambio con toda la página, no decenas de palabras sueltas
+      const h = {a0: 0, a1: pa.toks.length, b0: 0, b1: pb.toks.length, c: c.cambios.length};
+      palDel += pa.toks.filter(t => CMP.esPalabra(t.k)).length; palIns += pb.toks.filter(t => CMP.esPalabra(t.k)).length;
+      f.hunks.push(h); c.cambios.push({fila: fi, tipo: 'texto', hunk: h, lado: 'ab', ta: pa.toks, tb: pb.toks, texto: `Página ${f.b + 1}: reescrita por completo`}); return;
+    }
+    const r = CMP.myers(pa.toks.map(t => id(t.k)), pb.toks.map(t => id(t.k)));
     f.parcial = r.parcial;
     for (const h of CMP.hunks(r.delA, r.insB)) {
       const ta = pa.toks.slice(h.a0, h.a1), tb = pb.toks.slice(h.b0, h.b1);
@@ -284,6 +292,9 @@ function cmRectas(D, n, toks) {
   if (!toks.length) return [];
   const pg = D.pags[n]; try { return rectas(pg.t, toks[0].s, toks[toks.length - 1].e); } catch { return []; }
 }
+// Marco común de dos páginas en el modo superpuesto: cada una se coloca según su CropBox respecto a la otra (el mismo punto del papel cae en el mismo píxel).
+// Con páginas giradas o sin caja conocida se alinean por la esquina superior izquierda.
+const cmMarco = (pa, pb) => CMP.marco(pa, pb);
 function cmGeom(c) {                              // posición de cada fila y tamaños de página en esta anchura
   const main = c.dlg.querySelector('#cmp-main'), W = Math.max(280, main.clientWidth || 800);
   if (c.modo === 'texto') {
@@ -296,8 +307,8 @@ function cmGeom(c) {                              // posición de cada fila y ta
       const ha = f.t === 'movida-origen' ? 70 : pa && f.t !== 'nueva' ? c.ancho * pa.h / pa.w : 0, hb = pb ? c.ancho * pb.h / pb.w : 0;
       f.alto = Math.max(ha, hb, 70) + 34;
     } else {
-      const pw = Math.max(pa ? pa.w : 0, pb ? pb.w : 0) || 1, k = c.ancho / pw; f.k = k;
-      f.alto = Math.max(pa ? pa.h * k : 0, pb ? pb.h * k : 0, 70) + 40;
+      const m = cmMarco(pa, pb), k = c.ancho / (m.w || 1); f.k = k;
+      f.alto = Math.max(m.h * k, 70) + 40;
     }
     f.top = top; top += f.alto + 10;
   }
@@ -414,7 +425,7 @@ function cmPintarSup(main) {
     const est = cmEl('span', {class: 'cmp-est', text: ''}); cel.append(cmEl('div', {class: 'cmp-etq'}, cmEl('span', {text: tit}), est));
     if (f.t === 'movida-origen') { cel.append(cmEl('div', {class: 'cmp-hueco'}, cmEl('span', {text: `Se ve en su sitio nuevo (página ${f.haciaB + 1})`}))); sc.firstChild.append(cel); continue; }
     const caja = cmEl('div', {class: 'cmp-pag cmp-sup'}), base = cmEl('canvas', {class: 'vacio', role: 'img', 'aria-label': 'Página ' + tit}), dif = cmEl('canvas', {class: 'cmp-dif'});
-    const pw = Math.max(pa ? pa.w : 0, pb ? pb.w : 0), ph = Math.max(pa ? pa.h : 0, pb ? pb.h : 0);
+    const mc = cmMarco(pa, pb), pw = mc.w, ph = mc.h;
     for (const e of [base, dif]) { e.style.width = c.ancho + 'px'; e.style.height = ph * f.k + 'px'; }
     caja.style.width = c.ancho + 'px'; caja.style.height = ph * f.k + 'px'; dif.style.opacity = c.opac ?? 1; caja.append(base, dif); cel.append(caja);
     cel._pinta = () => cmEncola(gen, async () => {
@@ -422,7 +433,7 @@ function cmPintarSup(main) {
       const rA = pa ? await cmDibujaEscala(c.A, f.a, f.k, dpr, cA, gen) : true, rB = pb ? await cmDibujaEscala(c.B, f.b, f.k, dpr, cB, gen) : true;
       if (!rA || !rB || !C || gen !== C.gen) return;
       const W = Math.ceil(pw * f.k * dpr), H = Math.ceil(ph * f.k * dpr); base.width = dif.width = W; base.height = dif.height = H;
-      const r = cmSuperpone(cA, cB, W, H, base, dif); base.classList.remove('vacio');
+      const r = cmSuperpone(cA, cB, W, H, base, dif, [mc.ax * f.k * dpr, mc.ay * f.k * dpr], [mc.bx * f.k * dpr, mc.by * f.k * dpr]); base.classList.remove('vacio');
       est.textContent = !pa || !pb ? '' : r === 0 ? 'Sin diferencias visibles' : r < .0005 ? 'Diferencias mínimas' : `${(r * 100).toFixed(r < .01 ? 2 : 1)} % distinto`;
       est.className = 'cmp-est ' + (!pa || !pb ? '' : r === 0 ? 'igual' : 'dist'); cA.width = cB.width = 0;
     });
@@ -438,13 +449,13 @@ async function cmDibujaEscala(D, n, k, dpr, cv, gen) {      // una página a k p
   p.cleanup(); return true;
 }
 // dibuja en `base` la página nueva atenuada y en `dif` la diferencia (magenta = solo anterior, cian = solo nuevo). Devuelve la fracción de píxeles distintos.
-function cmSuperpone(cA, cB, W, H, base, dif) {
-  const gris = (cv, W, H) => {                                    // luminancia 0..255 a W×H (la página va arriba a la izquierda; fuera de ella, blanco)
+function cmSuperpone(cA, cB, W, H, base, dif, oA = [0, 0], oB = [0, 0]) {
+  const gris = (cv, W, H, [ox, oy]) => {                                    // luminancia 0..255 a W×H (la página va arriba a la izquierda; fuera de ella, blanco)
     const g = new Uint8Array(W * H).fill(255); if (!cv.width) return g;
-    const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const x = tmp.getContext('2d', {willReadFrequently: true}); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(cv, 0, 0, Math.min(W, Math.round(cv.width / (cv._s || 1))), Math.min(H, Math.round(cv.height / (cv._s || 1))));
+    const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const x = tmp.getContext('2d', {willReadFrequently: true}); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(cv, Math.round(ox), Math.round(oy), Math.round(cv.width / (cv._s || 1)), Math.round(cv.height / (cv._s || 1)));
     const d = x.getImageData(0, 0, W, H).data; for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; tmp.width = 0; return g;
   };
-  const a = gris(cA, W, H), b = gris(cB, W, H), bx = base.getContext('2d'), dx = dif.getContext('2d'), im = dx.createImageData(W, H), id = im.data, ib = bx.createImageData(W, H), db = ib.data; let distintos = 0;
+  const a = gris(cA, W, H, oA), b = gris(cB, W, H, oB), bx = base.getContext('2d'), dx = dif.getContext('2d'), im = dx.createImageData(W, H), id = im.data, ib = bx.createImageData(W, H), db = ib.data; let distintos = 0;
   for (let i = 0; i < a.length; i++) {
     const la = a[i], lb = b[i], o = i * 4;
     id[o] = lb; id[o + 1] = la; id[o + 2] = Math.max(la, lb); id[o + 3] = 255;           // R = lb, G = la, B = max: solo A oscuro → magenta, solo B oscuro → cian, los dos → negro
@@ -542,7 +553,7 @@ async function cmConstruirInforme(c, imgs) {
     const pagina = pgs[f.b], pg = c.B.pags[f.b], vp = pg.t.vp;
     if (f.t === 'nueva') { const rs = [{x: 0, y: 0, w: pg.w, h: Math.min(18, pg.h)}]; anota(pagina, vp, 'Highlight', rs, [.1, .65, .25], 'Página nueva: no estaba en el documento anterior.'); continue; }
     for (const h of f.hunks) {
-      const cb = c.cambios[h.c], antes = cb.ta.length ? cmCorta(c.A.pags[f.a].raw.slice(cb.ta[0].s, cb.ta[cb.ta.length - 1].e), 300) : '';
+      const cb = c.cambios[h.c], antes = cb.ta.length ? cmCorta(cmTramo(c.A.pags[f.a], cb.ta[0].s, cb.ta[cb.ta.length - 1].e), 300) : '';
       if (cb.tb.length) { anota(pagina, vp, 'Highlight', cmRectas(c.B, f.b, cb.tb), [.1, .65, .25], antes ? 'Antes decía: «' + antes + '»' : 'Añadido'); }
       else {                                                            // solo se borró algo: no hay nada que marcar en el nuevo; una nota en el sitio donde estaba
         const ant = cb.hunk.b0 > 0 ? pg.toks[cb.hunk.b0 - 1] : null, sig = pg.toks[cb.hunk.b0] || null, rr = ant ? cmRectas(c.B, f.b, [ant]) : sig ? cmRectas(c.B, f.b, [sig]) : [];
