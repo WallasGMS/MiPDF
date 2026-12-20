@@ -25,7 +25,7 @@ const BO_PAT = {                                    // el orden es la prioridad 
   dni: {re: /(?<![\p{L}\p{N}])(?:\d{8}|[XYZxyz]\d{7})[- ]?\p{L}(?![\p{L}\p{N}])/gu},
   fecha: {re: new RegExp(String.raw`(?<![\p{L}\p{N}/.\-])(?:${BO_D}[/.\-]${BO_M}[/.\-](?:\d{4}|\d{2})|\d{4}-${BO_M}-${BO_D}|${BO_D} de (?:${BO_MES})(?: de \d{4})?)(?![\p{L}\p{N}]|[/.\-]\d)`, 'giu')},
   importe: {re: new RegExp(String.raw`(?<![\p{L}\p{N}.,])(?:[€$£]\s?${BO_N}|${BO_N}\s?(?:[€$£]|EUR\b|USD\b|euros?\b|dólares\b))`, 'giu')},
-  telefono: {re: /(?<![\p{L}\p{N}.,+\-\/])(?:\+\d{1,3}[ .\-]?)?(?:\(\d{1,4}\)[ .\-]?)?(?:\d{2,4}(?:[ .\-]\d{2,4}){1,4}|[6-9]\d{8})(?![\p{L}\p{N}]|[.,\-\/]\d)/gu, ok: m => { const n = m.replace(/\D/g, '').length; return n >= 7 && n <= 15; }}
+  telefono: {re: /(?<![\p{L}\p{N}.,+\-\/])(?:\+\d{1,3}[ .\-]?)?(?:\(\d{1,4}\)[ .\-]?)?(?:\d{2,4}(?:[ .\-]\d{2,4}){1,4}|[6-9]\d{8})(?![\p{L}\p{N}]|[.,\-\/]\d)/gu, ok: m => { const n = m.replace(/\D/g, '').length; return n >= 7 && n <= 15 && !/^\d{4}-\d{1,2}-\d{1,2}$/.test(m) && !/^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}$/.test(m); }}
 };
 
 // texto de la página tal como lo cuenta rectas() (todas las cadenas seguidas) + un salto donde acaba una línea sin espacio, para que una frase partida en dos líneas se encuentre
@@ -45,7 +45,11 @@ function boTexto(t) {
   return {txt, t2o, nuevo};
 }
 function boBuscarPagina(t, terminos, pats, o) {
-  const {txt, t2o, nuevo} = boTexto(t), plano = txt.replace(/\n/g, ' '), ft = fold(plano, {tildes: true, caso: o.caso}), hits = [];
+  const {txt, t2o, nuevo} = boTexto(t);
+  return boCore(txt, terminos, pats, o).map(h => ({...h, s: t2o[h.s], e: nuevo[h.e - 1] ? t2o[h.e - 1] : t2o[h.e - 1] + 1}));
+}
+function boCore(txt, terminos, pats, o) {                // busca en un texto (con \n donde acaba un renglón); devuelve posiciones en ese texto
+  const plano = txt.replace(/\n/g, ' '), ft = fold(plano, {tildes: true, caso: o.caso}), hits = [];
   for (const q of terminos) {
     const fq = fold(q, {tildes: true, caso: o.caso});
     for (let at = ft.indexOf(fq); at >= 0; at = ft.indexOf(fq, at + 1)) {
@@ -67,9 +71,8 @@ function boBuscarPagina(t, terminos, pats, o) {
   const out = [];
   for (const h of hits) { const u = out[out.length - 1]; if (u && h.s < u.e) u.e = Math.max(u.e, h.e); else out.push({...h}); }   // dos coincidencias que se tocan son una
   return out.map(h => {
-    const o0 = t2o[h.s], o1 = nuevo[h.e - 1] ? t2o[h.e - 1] : t2o[h.e - 1] + 1;
     const a0 = Math.max(0, h.s - 34), b0 = Math.min(plano.length, h.e + 50);
-    return {s: o0, e: o1, kind: h.kind, hit: plano.slice(h.s, h.e).trim(), ctx: [(a0 > 0 ? '…' : '') + plano.slice(a0, h.s).replace(/\s+/g, ' '), plano.slice(h.s, h.e).trim(), plano.slice(h.e, b0).replace(/\s+/g, ' ') + (b0 < plano.length ? '…' : '')]};
+    return {s: h.s, e: h.e, kind: h.kind, hit: plano.slice(h.s, h.e).trim(), ctx: [(a0 > 0 ? '…' : '') + plano.slice(a0, h.s).replace(/\s+/g, ' '), plano.slice(h.s, h.e).trim(), plano.slice(h.e, b0).replace(/\s+/g, ' ') + (b0 < plano.length ? '…' : '')]};
   });
 }
 
@@ -96,6 +99,17 @@ async function boBuscar() {
         const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: rectas(t, h.s, h.e)}; if (!m.rects.length) continue;
         m.rects = boRects(n - 1, m); m.hecho = m.rects.every(r => boYaMarcado(n - 1, r)); m.on = !m.hecho; BO.res.push(m);
       }
+      try {                                                     // notas y campos de la página: también llevan texto que puede ser privado
+        for (const an of await (await doc.getPage(n)).getAnnotations()) {
+          const quien = an.subtype === 'Widget' ? 'un campo' : 'una nota';
+          for (const v of new Set([an.fieldValue, an.contents, an.contentsObj && an.contentsObj.str, an.alternativeText].flat())) {
+            if (typeof v !== 'string' || !v.trim()) continue;
+            for (const h of boCore(v, terminos, pats, o)) {
+              const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: [], nota: quien}; m.hecho = red.some(z => z.nota && z.i === n - 1 && z.t === h.hit); m.on = !m.hecho; BO.res.push(m);
+            }
+          }
+        }
+      } catch {}
       if (n % 8 === 0) await new Promise(r => setTimeout(r));
     }
   } catch { return; }
@@ -114,8 +128,8 @@ function boPintarLista() {
     cb.onchange = () => { m.on = cb.checked; boBoton(); };
     b.type = 'button'; b.className = 'obg'; b.dataset.k = k; if (k === BO.cur) b.setAttribute('aria-current', 'true');
     cx.className = 'cx'; cx.append(m.ctx[0], Object.assign(document.createElement('mark'), {textContent: m.ctx[1]}), m.ctx[2]);
-    b.append(Object.assign(document.createElement('span'), {className: 'pn', textContent: 'Pág. ' + (m.page + 1)}), cx);
-    b.setAttribute('aria-label', `Ir a la página ${m.page + 1}: ${m.ctx.join('')}`); b.title = m.hecho ? 'Ya está marcada. Pulsa para ir' : 'Ir a esta coincidencia';
+    b.append(Object.assign(document.createElement('span'), {className: 'pn', textContent: 'Pág. ' + (m.page + 1) + (m.nota ? ' · en ' + m.nota : '')}), cx);
+    b.setAttribute('aria-label', `Ir a la página ${m.page + 1}${m.nota ? ', en ' + m.nota : ''}: ${m.ctx.join('')}`); b.title = m.hecho ? 'Ya está marcada. Pulsa para ir' : 'Ir a esta coincidencia';
     b.onclick = () => boIr(k);
     li.append(cb, b); fr.appendChild(li);
   });
@@ -149,6 +163,7 @@ function boMarcar() {
   for (const m of BO.res) {
     if (!m.on || m.hecho) continue;
     const id = ++BO.id;
+    if (m.nota) { red.push({i: m.page, a: {x: 0, y: 0}, b: {x: 0, y: 0}, t: m.hit, id, nota: true}); z++; }   // sin zona visible: marca la página entera para que se convierta en imagen y la nota o el campo se quiten
     for (const r of m.rects) if (!boYaMarcado(m.page, r)) { red.push({i: m.page, a: {x: r.x, y: r.y}, b: {x: r.x + r.w, y: r.y + r.h}, t: m.hit, id}); z++; }
     m.hecho = true; n++;
   }

@@ -283,7 +283,8 @@ async function cargar(b, o = {}) {
   // que lo releve a medias puede dejarlo "modificado" ni conservar el deshacer del documento anterior.
   const antes = {bytes, name, savedBytes, undo, sel, last, sucio};
   bytes = b; if (o.nombre) name = o.nombre;
-  if (o.nuevo) { undo = []; undoMem = 0; sel = new Set(); last = -1; savedBytes = b; sucio = false; cifSucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
+  if (o.nuevo) { $('toast').classList.remove('show'); clearTimeout(toast.t);   // el «Deshacer» de un documento anterior (p. ej. una redacción) no debe poder tocar el nuevo
+    undo = []; undoMem = 0; sel = new Set(); last = -1; savedBytes = b; sucio = false; cifSucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
   const ancla = anclaPend || o.ancla || anclaActual(), my = ++seq;
   let doc;
   try { doc = await abrirPdfjs(b); }
@@ -1490,7 +1491,12 @@ enc.onkeydown = e => {                                   // teclado: flechas mue
   const d = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key]; if (!d || !encR) return;
   e.preventDefault(); e.stopPropagation(); const S = Sg.an.src, p = e.shiftKey ? 10 : 1, R = encR, cl = (v, m) => Math.min(m, Math.max(0, v));
   if (e.ctrlKey || e.altKey) { R.x1 = Math.max(R.x0 + 24, cl(R.x1 + d[0] * p, S.w)); R.y1 = Math.max(R.y0 + 24, cl(R.y1 + d[1] * p, S.h)); }
-  else { const dx = Math.min(S.w - R.x1, Math.max(-R.x0, d[0] * p)), dy = Math.min(S.h - R.y1, Math.max(-R.y0, d[1] * p)); R.x0 += dx; R.x1 += dx; R.y0 += dy; R.y1 += dy; }
+  else {
+    const llenoX = R.x0 <= 0 && R.x1 >= S.w, llenoY = R.y0 <= 0 && R.y1 >= S.h;   // con el cuadro del tamaño de la foto no hay a dónde moverlo: la flecha lo encoge desde el borde al que apunta
+    if (llenoX && d[0]) { if (d[0] > 0) R.x1 = Math.max(R.x0 + 24, R.x1 - p); else R.x0 = Math.min(R.x1 - 24, R.x0 + p); }
+    if (llenoY && d[1]) { if (d[1] > 0) R.y1 = Math.max(R.y0 + 24, R.y1 - p); else R.y0 = Math.min(R.y1 - 24, R.y0 + p); }
+    if (!(llenoX && d[0]) && !(llenoY && d[1])) { const dx = Math.min(S.w - R.x1, Math.max(-R.x0, d[0] * p)), dy = Math.min(S.h - R.y1, Math.max(-R.y0, d[1] * p)); R.x0 += dx; R.x1 += dx; R.y0 += dy; R.y1 += dy; }
+  }
   pintarEnc();
 };
 $('simgenc-btn').onclick = () => encuadrar(true);
@@ -3004,7 +3010,7 @@ function svgRed(it, k, op = 1) {
 }
 function pintarRed() {
   document.querySelectorAll('.ov .red').forEach(g => g.replaceChildren());
-  for (const it of red) { const ov = $('p' + it.i)?._ov; if (ov) ov.querySelector('.red').appendChild(svgRed(it, ov._k)); }
+  for (const it of red) { if (it.nota) continue; const ov = $('p' + it.i)?._ov; if (ov) ov.querySelector('.red').appendChild(svgRed(it, ov._k)); }
 }
 function marcarRed(ctx, e) {
   e.preventDefault();
@@ -3211,6 +3217,18 @@ async function textosOcultos(marcas, pgs) {
   }
   return out;
 }
+async function dondeEsta(fuga, pgs) {                 // «(página 3, en una nota)»: dónde estaba el texto que no se pudo quitar
+  if (fuga.crudo) return '';
+  const nom = a => a.subtype === 'Widget' ? 'un campo' : /^(Text|FreeText|Highlight|Underline|Squiggly|StrikeOut|Popup)$/.test(a.subtype) ? 'una nota' : 'una anotación (' + a.subtype + ')';
+  try {
+    for (const i of pgs) {
+      const p = await pdf.getPage(i + 1);
+      for (const a of await p.getAnnotations()) if ([a.fieldValue, a.contents, a.contentsObj && a.contentsObj.str, a.alternativeText].flat().some(v => typeof v === 'string' && v.includes(fuga.t))) return ` (página ${i + 1}, en ${nom(a)})`;
+      if ((await textoPagina(pdf, i + 1)).items.some(it => it.str.includes(fuga.t))) return ` (página ${i + 1}, en el texto de la página)`;
+    }
+  } catch {}
+  return '';
+}
 async function aplicarRed() {
   const pgs = [...new Set(red.map(m => m.i))].sort((a, b) => a - b);
   if (!pgs.length) return;
@@ -3300,7 +3318,7 @@ async function aplicarRed() {
       const pista = 'Prueba a aplanar el formulario, a borrar las notas o anotaciones que se refieren a esa página, o a tapar también las páginas que repiten ese contenido.';
       for (const [ref, o] of nd.context.enumerateIndirectObjects()) if (o instanceof PDFDict && String(o.get(N('Type'))) === '/Page' && !vivas.has(ref)) throw new Error('el archivo conservaría una copia de una página tapada (por un enlace, un campo o una anotación), así que no apliqué nada. ' + pista);
       const fuga = buscarFugas(nd, T.terminos, T.crudos);
-      if (fuga) throw new Error(`el texto ${fuga.crudo ? 'de una página tapada' : '«' + fuga.t.slice(0, 40) + '» de una página tapada'} seguiría dentro del archivo (en un formulario, una anotación, una capa o un recurso compartido). No apliqué nada. ${pista}`);
+      if (fuga) throw new Error(`el texto ${fuga.crudo ? 'de una página tapada' : '«' + fuga.t.slice(0, 40) + '» de una página tapada'}${await dondeEsta(fuga, pgs)} seguiría dentro del archivo (en un formulario, una anotación, una capa o un recurso compartido). No apliqué nada. ${pista}`);
       const out = await nd.save({updateFieldAppearances: false});
       const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false}).promise;   // comprobación: esas páginas ya no tienen texto
       try {

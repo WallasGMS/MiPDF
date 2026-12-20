@@ -100,39 +100,53 @@ function fiQuitarFondo(an, pos, tinta) {
   const {w, h, px, dn} = an, n = w * h, t = fiUmbral(an, pos), ancho = .12, a = new Uint8Array(n);
   const lo = (t - ancho / 2) * 255, hi = (t + ancho / 2) * 255, inv = 1 / (hi - lo);
   for (let i = 0; i < n; i++) { const v = (dn[i] - lo) * inv; a[i] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * v * (3 - 2 * v) * 255); }
-  // Histéresis: se etiquetan los trozos con la máscara baja (alfa >= 6) y se conserva todo trozo que contenga algún punto firme (alfa >= 200).
-  // Así un trazo fino y desigual no se rompe en pedazos que se tiran, y el grano o el borde de una sombra (que nunca llegan a firmes) sí se van.
-  const BAJO = 6, FIRME = 200;
-  const etq = new Int32Array(n), pila = new Int32Array(n), areas = [0], sumas = [0], picos = [0], firmes = [0], cajas = [null]; let id = 0;
+  // Dos etapas. 1) Se etiquetan solo los puntos FIRMES (alfa >= 200) y borde()/fuera() se aplican a esos trozos: los puntos débiles (grano, vetas, el halo de una sombra)
+  // no pueden unir la firma con el borde de la foto ni dos trozos entre sí. 2) Los trozos que se quedan crecen hacia los puntos débiles de alrededor, como mucho 3 px.
+  const FIRME = 200, BAJO = 6, CRECE = 3;
+  const etq = new Int32Array(n), pila = new Int32Array(n), areas = [0], picos = [0], cajas = [null]; let id = 0;
   for (let s = 0; s < n; s++) {
-    if (a[s] < BAJO || etq[s]) continue;
-    id++; let sp = 0, cnt = 0, suma = 0, pico = 0, fir = 0, bx0 = w, bx1 = 0, by0 = h, by1 = 0; pila[sp++] = s; etq[s] = id;
+    if (a[s] < FIRME || etq[s]) continue;
+    id++; let sp = 0, cnt = 0, pico = 0, bx0 = w, bx1 = 0, by0 = h, by1 = 0; pila[sp++] = s; etq[s] = id;
     while (sp) {
-      const p = pila[--sp]; cnt++; suma += a[p]; if (a[p] > pico) pico = a[p]; if (a[p] >= FIRME) fir++;
+      const p = pila[--sp]; cnt++; if (a[p] > pico) pico = a[p];
       const x = p % w, y = (p - x) / w;
       if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
-      if (x > 0 && a[p - 1] >= BAJO && !etq[p - 1]) { etq[p - 1] = id; pila[sp++] = p - 1; }
-      if (x < w - 1 && a[p + 1] >= BAJO && !etq[p + 1]) { etq[p + 1] = id; pila[sp++] = p + 1; }
-      if (y > 0 && a[p - w] >= BAJO && !etq[p - w]) { etq[p - w] = id; pila[sp++] = p - w; }
-      if (y < h - 1 && a[p + w] >= BAJO && !etq[p + w]) { etq[p + w] = id; pila[sp++] = p + w; }
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {                  // 8 vecinos: un trazo fino va en diagonal
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const q = Y * w + X; if (a[q] >= FIRME && !etq[q]) { etq[q] = id; pila[sp++] = q; }
+      }
     }
-    areas.push(cnt); sumas.push(suma); picos.push(pico); firmes.push(fir); cajas.push({bx0, bx1, by0, by1});
+    areas.push(cnt); picos.push(pico); cajas.push({bx0, bx1, by0, by1});
   }
-  let mayor = 0, kMayor = 0; for (let k = 1; k < areas.length; k++) if (firmes[k] && areas[k] > mayor) { mayor = areas[k]; kMayor = k; }       // (con bucle: un Math.max(...) con miles de trozos desborda la pila)
-  const mediaMayor = kMayor ? sumas[kMayor] / areas[kMayor] : 255, minimo = Math.max(8, Math.round(n * 6e-6), Math.round(mayor * .004));
-  // sin ningún punto firme: grano, sombra o borde. Con alguno: se queda salvo que sea una mota muy pequeña (los puntos de las íes y los acentos, compactos y firmes, se quedan)
-  const fuera = e => {
-    if (!firmes[e]) return true;
-    if (areas[e] >= Math.max(minimo, mayor * .02)) return false;
-    const c = cajas[e], compacto = c.bx1 - c.bx0 < 3 * Math.sqrt(areas[e]) + 2 && c.by1 - c.by0 < 3 * Math.sqrt(areas[e]) + 2;
-    return !(compacto && picos[e] >= 230 && sumas[e] / areas[e] >= mediaMayor * .8 && firmes[e] >= 5);   // al menos 5 puntos firmes: la mota de 2×2 px no cuenta, el punto de una i sí
-  };
   // el borde de la mesa o del papel: un trozo grande que toca el borde de la foto no es firma
   const borde = e => { const c = cajas[e]; return (c.bx0 === 0 || c.by0 === 0 || c.bx1 === w - 1 || c.by1 === h - 1) && (areas[e] > n * .005 || c.bx1 - c.bx0 + 1 > w * .35 || c.by1 - c.by0 + 1 > h * .35); };
-  let quedan = 0, quitaBorde = false;
-  for (let k = 1; k < areas.length; k++) if (!fuera(k)) { if (borde(k)) quitaBorde = true; else quedan++; }
-  const sinBorde = quitaBorde && quedan > 0;                    // si fuera lo único que hay, se deja (firma recortada justa)
-  for (let i = 0; i < n; i++) { const e = etq[i]; if (!e || fuera(e) || (sinBorde && borde(e))) a[i] = 0; }
+  let mayor = 0; for (let k = 1; k < areas.length; k++) if (!borde(k) && areas[k] > mayor) mayor = areas[k];       // (con bucle: un Math.max(...) con miles de trozos desborda la pila)
+  const sinBorde = mayor > 0;                                   // si fuera lo único que hay, se deja (firma recortada justa)
+  if (!sinBorde) for (let k = 1; k < areas.length; k++) if (areas[k] > mayor) mayor = areas[k];
+  const minimo = Math.max(8, Math.round(n * 6e-6), Math.round(mayor * .004)), grande = Math.max(minimo, mayor * .02, n * 2e-5);
+  const esGrande = k => { const c = cajas[k]; return areas[k] >= grande && Math.max(c.bx1 - c.bx0, c.by1 - c.by0) >= w * .03; };   // grande = mucha tinta Y largo: una mancha de grano en una esquina oscura no lo es
+  let gx0 = w, gy0 = h, gx1 = -1, gy1 = -1;                     // caja de los trozos grandes
+  for (let k = 1; k < areas.length; k++) if (esGrande(k) && !(sinBorde && borde(k))) { const c = cajas[k]; gx0 = Math.min(gx0, c.bx0); gy0 = Math.min(gy0, c.by0); gx1 = Math.max(gx1, c.bx1); gy1 = Math.max(gy1, c.by1); }
+  const gw = gx1 - gx0 + 1, gh = gy1 - gy0 + 1, cx0 = gx0 - .1 * gw, cx1 = gx1 + .1 * gw, cy0 = gy0 - .3 * gh, cy1 = gy1 + .3 * gh;
+  // un trozo pequeño (punto de una i, acento) solo se queda si cae dentro de esa caja ampliada (0,1 del ancho a los lados, 0,3 del alto arriba y abajo): el grano suelto, no
+  const queda = new Uint8Array(areas.length);
+  for (let k = 1; k < areas.length; k++) {
+    if (sinBorde && borde(k)) continue;
+    if (esGrande(k)) { queda[k] = 1; continue; }
+    if (areas[k] < minimo || picos[k] < 230) continue;
+    const c = cajas[k], bw = c.bx1 - c.bx0 + 1, bh = c.by1 - c.by0 + 1, mx = (c.bx0 + c.bx1) / 2, my = (c.by0 + c.by1) / 2;
+    if (mx < cx0 || mx > cx1 || my < cy0 || my > cy1) continue;
+    const compacto = Math.max(bw, bh) <= 2 * Math.min(bw, bh) + 2, corto = Math.max(bw, bh) <= w * .05;     // compacto = punto; corto = acento o trozo de un trazo fino
+    if (compacto || corto) queda[k] = 1;
+  }
+  const o = new Uint8Array(n), dep = new Uint8Array(n); let qh = 0, qt = 0;
+  for (let i = 0; i < n; i++) { const e = etq[i]; if (e && queda[e]) { o[i] = a[i]; dep[i] = 1; pila[qt++] = i; } }
+  while (qh < qt) {                                             // crecimiento hacia los puntos débiles: 3 px como mucho y sin pasar por trozos descartados
+    const p = pila[qh++]; if (dep[p] > CRECE) continue;
+    const x = p % w, y = (p - x) / w;
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) if (q >= 0 && !dep[q] && !etq[q] && a[q] >= BAJO) { dep[q] = dep[p] + 1; o[q] = a[q]; pila[qt++] = q; }
+  }
+  a.set(o);
   let x0 = w, y0 = h, x1 = -1, y1 = -1, sr = 0, sg = 0, sb = 0, c = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x; if (a[i] < 10) continue;
