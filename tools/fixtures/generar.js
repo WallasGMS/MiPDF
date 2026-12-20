@@ -192,6 +192,9 @@ function zip(arch) {
     for (let hechos = 0; hechos < 2 && (pos = b.lastIndexOf(Buffer.from([0x0a, 0x78, 0x9c]), pos - 1)) >= 0; hechos++) { b[pos + 1] = 0; b[pos + 2] = 0; }   // los dos últimos flujos son los nuevos
     guardar('danado-parcial.pdf', Buffer.concat([b.subarray(0, b.lastIndexOf('startxref')), Buffer.from('startxref\n99999999\n%%EOF\n')])); }
 
+  // enblanco.pdf: una hoja en blanco a propósito y otra con texto (unirlo no debe decir que está dañado)
+  { const d = await nuevo(); d.addPage([300, 300]); const p = d.addPage([300, 300]); p.drawText('hola', { x: 50, y: 150 }); guardar('enblanco.pdf', Buffer.from(await d.save())); }
+
   // cortado.pdf: texto.pdf linealizado (la estructura va al principio) y cortado al 60 %: una descarga a medias que sí se puede recuperar en parte
   { const r = await qpdf(['--linearize', '--object-streams=disable', '--', '/in.pdf', '/out.pdf'], { 'in.pdf': new Uint8Array(fs.readFileSync(path.join(out, 'texto.pdf'))) }, ['out.pdf']);
     if (r.out['out.pdf']) { const b = Buffer.from(r.out['out.pdf']); guardar('cortado.pdf', b.subarray(0, Math.floor(b.length * .6))); } else console.log('  cortado.pdf: no se pudo (' + r.log + ')'); }
@@ -262,6 +265,31 @@ for y in range(420):
         px[x, y] = (max(0, min(255, int(r * luz) + n)), max(0, min(255, int(g * luz) + n)), max(0, min(255, int(b * luz) + n)))
 foto = foto.filter(ImageFilter.GaussianBlur(0.8)).rotate(90, expand=True)
 ex2 = Image.Exif(); ex2[0x0112] = 6; foto.save(os.path.join(out, 'fotos', 'firma-foto.jpg'), exif=ex2, quality=88)
+
+# firma sobre papel con la mesa a la vista (borde oscuro en dos lados), y firma con bolígrafo fino y papel con mucho grano (muchas motas con el control a la izquierda)
+def trazo2(d, k, ancho, col):
+    pts = [((60 + u * 1000 + 40 * math.sin(u * 22)) * k, (200 + 90 * math.sin(u * 9 + .5) * (1 - u * .4) + 60 * math.cos(u * 31) * u) * k) for u in [t / 400.0 for t in range(401)]]
+    d.line(pts, fill=col, width=max(1, int(ancho * k)), joint='curve')
+def foto2(nombre, mesa, ancho, grano, col, sombra=0.22):
+    k = 2; W, H = 1300, 560
+    im = Image.new('RGB', (W * k, H * k), (60, 42, 30) if mesa else (236, 233, 224)); d = ImageDraw.Draw(im)
+    if mesa: d.rectangle((120 * k, 0, W * k, 470 * k), fill=(238, 235, 226))
+    else: d.rectangle((0, 0, W * k, H * k), fill=(236, 233, 224))
+    ox = 120 if mesa else 0
+    t2 = Image.new('RGBA', (1200 * k, 420 * k), (0, 0, 0, 0)); trazo2(ImageDraw.Draw(t2), k, ancho, col + (255,)); im.paste(t2, ((ox + 20) * k, 30 * k), t2)
+    im = im.resize((W, H), Image.LANCZOS); px = im.load(); random.seed(11)
+    for y in range(H):
+        for x in range(W):
+            r, g, b = px[x, y]
+            luz = 0.70 + 0.30 * (x / float(W)) - (sombra if (x > 400 and x < 640 and y > 300 and y < 420) else 0)
+            n = random.randint(-grano, grano)
+            px[x, y] = (max(0, min(255, int(r * luz) + n)), max(0, min(255, int(g * luz) + n)), max(0, min(255, int(b * luz) + n)))
+    im = im.filter(ImageFilter.GaussianBlur(0.9)).rotate(90, expand=True)
+    ex2 = Image.Exif(); ex2[0x0112] = 6; im.save(os.path.join(out, 'fotos', nombre), exif=ex2, quality=88)
+ref = Image.new('RGB', (2400, 840), (255, 255, 255)); rt = Image.new('RGBA', (2400, 840), (0, 0, 0, 0)); trazo2(ImageDraw.Draw(rt), 2, 9, (20, 40, 150, 255)); ref.paste(rt, (0, 0), rt)
+ref.resize((1200, 420), Image.LANCZOS).save(os.path.join(out, 'fotos', 'firma-ref.png'))   # lo mismo que firma-mesa, sin mesa ni sombras: referencia para medir
+foto2('firma-mesa.jpg', True, 9, 7, (20, 40, 150))
+foto2('firma-fina.jpg', False, 2.2, 22, (70, 80, 120), 0.07)
 try: Image.new('RGB', (800, 600), (30, 160, 90)).save(os.path.join(out, 'fotos', 'imagen.webp'))
 except Exception as e: print('webp no disponible', e)
 `;

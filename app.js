@@ -1399,8 +1399,8 @@ function cambiaTipo(t) {
   pintarMias(); pintarPad(); modoFirma(T.modos.includes(Sg.modo) ? Sg.modo : T.modos[0]);
 }
 function abrirFirma(tipo) {
-  Sg.trazos = []; Sg.an = null; Sg.res = null; $('ssave').checked = true; $('serr').textContent = '';
-  $('simgctl').hidden = true; $('simgn').textContent = ''; $('simgayuda').hidden = false;
+  Sg.trazos = []; Sg.an = null; Sg.res = null; encR = null; $('ssave').checked = true; $('serr').textContent = '';
+  $('simgctl').hidden = true; $('simgenc').hidden = true; $('simgprev').hidden = false; $('simgenc-ok').hidden = true; $('simgenc-btn').hidden = false; $('simgn').textContent = ''; $('simgayuda').hidden = false;
   $('sfmt').innerHTML = FECHAS.map(([n], k) => `<option value="${k}">${esc(n)}</option>`).join(''); const h = new Date(); $('sdia').value = `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`;
   swatches($('sink'), tinta, c => { cfg.ann.firmar.color = c; saveCfg(); pintarPad(); pintarEscrita(); pintarFecha(); });
   Sg.modo = 'd'; cambiaTipo(SG_TIPOS[tipo] ? tipo : 'firma');
@@ -1431,10 +1431,12 @@ let imgRaf = 0;
 function pintarImg() {
   cancelAnimationFrame(imgRaf);
   imgRaf = requestAnimationFrame(() => {
-    if (!Sg.an || Sg.modo !== 'i') return;
+    if (!Sg.an || Sg.modo !== 'i' || !$('simgenc').hidden) return;
     $('sthrv').textContent = $('sthr').value + ' %';
-    const r = Sg.res = fiQuitarFondo(Sg.an, +$('sthr').value, tintaImg()), x = iprev.getContext('2d');
-    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, iprev.width, iprev.height);
+    const x = iprev.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, iprev.width, iprev.height);
+    let r;
+    try { r = Sg.res = fiQuitarFondo(Sg.an, +$('sthr').value, tintaImg()); }
+    catch (e) { Sg.res = null; $('serr').textContent = 'No pude quitar el fondo con ese ajuste: mueve el control o encuadra mejor el papel.'; return; }
     if (!r) { $('serr').textContent = 'No encuentro tinta con ese ajuste: mueve el control hacia la izquierda.'; return; }
     $('serr').textContent = '';
     const t = document.createElement('canvas'); t.width = r.w; t.height = r.h; t.getContext('2d').putImageData(new ImageData(r.rgba, r.w, r.h), 0, 0);
@@ -1442,6 +1444,51 @@ function pintarImg() {
     x.drawImage(t, (iprev.width - r.w * k) / 2, (iprev.height - r.h * k) / 2, r.w * k, r.h * k); t.width = t.height = 0;
   });
 }
+// Encuadrar: se ve la foto entera con un cuadro; al pulsar «Listo» se vuelve a analizar solo lo de dentro
+const enc = $('simgenc'); let encR = null, encK = 1, encO = [0, 0];
+enc.width = iprev.width; enc.height = iprev.height;
+function pintarEnc() {
+  const S = Sg.an.src, x = enc.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, enc.width, enc.height);
+  encK = Math.min((enc.width - 24) / S.w, (enc.height - 24) / S.h); encO = [(enc.width - S.w * encK) / 2, (enc.height - S.h * encK) / 2];
+  const t = document.createElement('canvas'); t.width = S.w; t.height = S.h; t.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(S.px), S.w, S.h), 0, 0);
+  x.drawImage(t, encO[0], encO[1], S.w * encK, S.h * encK); t.width = t.height = 0;
+  const X0 = encO[0] + encR.x0 * encK, Y0 = encO[1] + encR.y0 * encK, X1 = encO[0] + encR.x1 * encK, Y1 = encO[1] + encR.y1 * encK;
+  x.fillStyle = '#000a'; x.fillRect(0, 0, enc.width, Y0); x.fillRect(0, Y1, enc.width, enc.height - Y1); x.fillRect(0, Y0, X0, Y1 - Y0); x.fillRect(X1, Y0, enc.width - X1, Y1 - Y0);
+  x.strokeStyle = '#fff'; x.lineWidth = 2; x.setLineDash([6, 4]); x.strokeRect(X0, Y0, X1 - X0, Y1 - Y0); x.setLineDash([]);
+  x.fillStyle = '#2F6FEB'; x.strokeStyle = '#fff'; for (const [cx, cy] of [[X0, Y0], [X1, Y0], [X0, Y1], [X1, Y1]]) { x.beginPath(); x.rect(cx - 7, cy - 7, 14, 14); x.fill(); x.stroke(); }
+}
+function encuadrar(si) {
+  if (!Sg.an) return;
+  $('simgenc').hidden = !si; $('simgprev').hidden = si; $('simgenc-ok').hidden = !si; $('simgenc-btn').hidden = si; $('simgenc-t').hidden = false;
+  if (si) { const S = Sg.an.src; encR = encR || {x0: 0, y0: 0, x1: S.w, y1: S.h}; pintarEnc(); enc.focus(); } else pintarImg();
+}
+enc.onpointerdown = e => {
+  if (!encR) return; e.preventDefault(); capt(enc, e.pointerId);
+  const S = Sg.an.src, b = enc.getBoundingClientRect(), f = enc.width / b.width, pt = ev => [((ev.clientX - b.left) * f - encO[0]) / encK, ((ev.clientY - b.top) * f - encO[1]) / encK];
+  const [px, py] = pt(e), tol = 16 * f / encK, R = {...encR}, cerca = (a, c) => Math.abs(a - c) < tol;
+  const ex = cerca(px, R.x0) ? 'x0' : cerca(px, R.x1) ? 'x1' : null, ey = cerca(py, R.y0) ? 'y0' : cerca(py, R.y1) ? 'y1' : null;
+  const dentro = px > R.x0 && px < R.x1 && py > R.y0 && py < R.y1, modo = ex || ey ? 'borde' : dentro ? 'mover' : 'nuevo', cl = (v, m) => Math.min(m, Math.max(0, v));
+  const mv = ev => {
+    const [qx, qy] = pt(ev);
+    if (modo === 'borde') { if (ex) encR[ex] = cl(qx, S.w); if (ey) encR[ey] = cl(qy, S.h); }
+    else if (modo === 'mover') { const dx = Math.min(S.w - R.x1, Math.max(-R.x0, qx - px)), dy = Math.min(S.h - R.y1, Math.max(-R.y0, qy - py)); encR = {x0: R.x0 + dx, x1: R.x1 + dx, y0: R.y0 + dy, y1: R.y1 + dy}; }
+    else encR = {x0: cl(px, S.w), y0: cl(py, S.h), x1: cl(qx, S.w), y1: cl(qy, S.h)};
+    pintarEnc();
+  };
+  const fin = () => {
+    enc.removeEventListener('pointermove', mv); enc.removeEventListener('pointerup', fin); enc.removeEventListener('pointercancel', fin);
+    if (encR.x0 > encR.x1) [encR.x0, encR.x1] = [encR.x1, encR.x0]; if (encR.y0 > encR.y1) [encR.y0, encR.y1] = [encR.y1, encR.y0]; pintarEnc();
+  };
+  enc.addEventListener('pointermove', mv); enc.addEventListener('pointerup', fin); enc.addEventListener('pointercancel', fin);
+};
+enc.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('simgenc-ok').click(); } };
+$('simgenc-btn').onclick = () => encuadrar(true);
+$('simgenc-ok').onclick = () => {
+  try {
+    const an = fiEncuadrar(Sg.an, encR); Sg.an = an; $('sthr').value = 50;
+    $('serr').textContent = ''; encuadrar(false);
+  } catch (e) { $('serr').textContent = e.message || 'No pude encuadrar ese trozo.'; }
+};
 $('simgbtn').onclick = async () => {
   try {
     await firmaImgCargar();
@@ -1449,8 +1496,8 @@ $('simgbtn').onclick = async () => {
     if (!r.files || !r.files.length) { $('serr').textContent = (r.errors && r.errors[0] || 'No se pudo usar esa imagen') + '.'; return; }
     $('serr').textContent = ''; $('simgn').textContent = 'Leyendo…';
     const f = r.files[0], an = await fiLeer(f.data);
-    Sg.an = an; $('simgn').textContent = f.name; $('simgn').title = f.name; $('simgayuda').hidden = true; $('simgctl').hidden = false;
-    $('sthr').value = Math.round((an.auto - .03) / .42 * 100);
+    Sg.an = an; encR = null; $('simgn').textContent = f.name; $('simgn').title = f.name; $('simgayuda').hidden = true; $('simgctl').hidden = false; encuadrar(false);
+    $('sthr').value = 50;
     pintarImg();
   } catch (e) { $('simgn').textContent = ''; $('serr').textContent = e.message || 'No se pudo leer esa imagen.'; }
 };

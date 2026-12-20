@@ -265,6 +265,13 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - Corregido un fallo antiguo: `recortar()` (recortar páginas) pisaba al `recortar()` de las firmas dibujadas/escritas, que dejaron de funcionar; la de firmas es ahora `recortarFirma`.
 - Pruebas: foto de móvil con sombra y EXIF 6 → misma firma que el escaneo limpio (IoU 0,91, 0 píxeles de tinta lejos de la firma); un solo color con alfa; PNG con 5 900–9 500 px de borde suave; sobre blanco y sobre fondo oscuro a 200 % no hay píxeles más claros que la tinta; en 10 páginas `qpdf --check` 0, SMask presente, un Ctrl+Z; iniciales en 30 páginas 1,8 s, un Ctrl+Z, rango inválido avisa y no aplica; arrastrar y redimensionar la caja; texto Times negrita cursiva 30 pt centrado (qpdf 0, BaseFont `Times-BoldItalic`); Noto con griego/cirílico se ve bien.
 
+**Hecho (T6, ronda 5)**
+- Borde de mesa/papel: tras etiquetar los trozos se descartan los que tocan el borde de la foto y son grandes (área > 0,5 % o lado > 35 %), los desvaídos (media de alfa < 62 % de la del trazo principal o sin ningún punto firme) y todo lo que no llegó a alfa 20; el color de la tinta se mide solo con lo que queda. Si lo único que hay toca el borde (firma recortada justa) se deja. Medido: firma-mesa.jpg IoU 0,92 frente a la referencia, recorte 1018×230; tras «Encuadrar» 0,96.
+- «Encuadrar» (cuadro arrastrable sobre la foto, «Listo» reanaliza solo el papel).
+- Sin `Math.max(...array)` con miles de elementos; `pintarImg` atrapa errores y lo dice en pantalla. Control reparto uniforme: umbral = automático × 2^((pos−50)/25), empieza en 50, mínimo 10.
+- Fila «Color de la tinta» oculta en la pestaña Imagen; la caja de colocar ya no tiñe la firma.
+- unir.js: una hoja sin /Contents o con flujos vacíos no cuenta como dañada. comprimir.js: «le faltaba el final» solo si el original no tenía %%EOF en el último KB; si pdf.js lee más páginas del original que las reparadas, el aviso lo dice. imagenes.js: «Ajustar» da al menos 144 pt de lado corto; al añadir a un PDF abierto el tamaño por defecto es «Como la página actual».
+
 **Límites conocidos (T6)**
 - Edge/Acrobat no se pudieron comprobar (solo pdf.js y Chromium del propio Electron).
 - Una firma muy clara (lápiz, bolígrafo amarillo) necesita subir el deslizador a mano; el ajuste automático parte de Otsu.

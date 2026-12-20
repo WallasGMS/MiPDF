@@ -350,7 +350,10 @@ function repararDialogo(f, auto) {
     }
     const ocr = $('rp-ocr') && $('rp-ocr').checked;
     await repAbrir(data, repNombre(nombre), ocr);
-    toast(repInforme(inf) + (via === 'img' ? ' Las páginas son imágenes: no se puede seleccionar el texto.' : ''));
+    toast(repInforme(inf) + (inf.mas ? ` Se podrían recuperar ${inf.mas} ${inf.mas === 1 ? 'página más' : 'páginas más'} dibujándolas como imágenes: vuelve a repararlo y elige «Reconstruir como imágenes».` : '') + (via === 'img' ? ' Las páginas son imágenes: no se puede seleccionar el texto.' : ''));
+  };
+  const masPorImagen = async inf => {                   // ¿pdf.js lee más páginas del original que las que quedaron tras reparar la estructura? Se avisa
+    try { const i2 = await repAnalizar(f.data), mas = i2.abre ? (i2.total - i2.malas.length) - (inf.total - inf.malas.length) : 0; if (mas > 0) inf.mas = mas; } catch { /* sin aviso */ }
   };
   const porImagenes = async inf2 => {
     const r = await repRasterizar(f.data), inf = {total: r.total, malas: [...new Set([...r.malas, ...((inf2 && inf2.malas) || [])])].sort((a, b) => a - b)};
@@ -364,7 +367,7 @@ function repararDialogo(f, auto) {
     const q = await api.qpdfRepair({data: f.data});                                   // paso 1: qpdf reconstruye la tabla de referencias
     if (q && q.data) {
       const inf = await repAnalizar(q.data);
-      if (inf.abre && inf.total > inf.malas.length) { await finaliza(q.data, inf, 'qpdf'); return; }
+      if (inf.abre && inf.total > inf.malas.length) { await masPorImagen(inf); await finaliza(q.data, inf, 'qpdf'); return; }
     }
     for (const cortar of [false, true]) {                                            // paso 1b: pdf-lib lee los objetos uno tras otro sin fiarse de la xref; si no puede, se corta tras el último «endobj» (descarga a medias, basura al final)
       try {
@@ -372,7 +375,7 @@ function repararDialogo(f, auto) {
         if (cortar) { const k = new TextDecoder('latin1').decode(datos).lastIndexOf('endobj'); if (k < 0) break; datos = new Uint8Array([...datos.subarray(0, k + 6), ...new TextEncoder().encode('\n%%EOF\n')]); const t = new TextDecoder('latin1').decode(datos), m = /\/Pages\s+(\d+)\s+(\d+)\s+R/.exec(t); if (m && !new RegExp('(^|[\\r\\n])' + m[1] + '\\s+' + m[2] + '\\s+obj').test(t)) datos = new Uint8Array([...datos.subarray(0, datos.length - 7), ...new TextEncoder().encode(`\n${m[1]} ${m[2]} obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n%%EOF\n`)]); }
         const d = await leerPdf(datos, {throwOnInvalidObject: false}); repPodar(d);
         const out = await (await leerPdf(await d.save({updateFieldAppearances: false, addDefaultPage: false}), {throwOnInvalidObject: false})).save({updateFieldAppearances: false}), inf = await repAnalizar(out);   // se guarda y se vuelve a leer: así el árbol rehecho es de verdad un árbol de páginas
-        if (inf.abre && inf.total > inf.malas.length) { inf.cortado = cortar; await finaliza(out, inf, 'pdflib'); return; }
+        if (inf.abre && inf.total > inf.malas.length) { inf.cortado = cortar && !/%%EOF/.test(new TextDecoder('latin1').decode(f.data.subarray(Math.max(0, f.data.length - 1024)))); await masPorImagen(inf); await finaliza(out, inf, 'pdflib'); return; }
       } catch { /* se prueba lo siguiente */ }
     }
     // paso 2: ni qpdf ni pdf.js bastan con la estructura

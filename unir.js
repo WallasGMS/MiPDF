@@ -17,7 +17,7 @@ async function uPrepara(f) {
     }
     e.doc = await leerPdf(datos); e.data = datos; e.n = e.doc.getPageCount();
     if (!e.n) throw aviso('No tiene páginas.');
-    e.malas = await uMalas(datos);
+    e.malas = await uMalas(datos, e.doc);
   } catch (x) { e.doc = e.data = null; e.error = x.userMsg ? x.message : 'Parece dañado o no es un PDF válido.'; }
   return e;
 }
@@ -31,17 +31,25 @@ async function uMiniatura(e) {                         // primera página, peque
     e.miniCv = cv;
   } catch { /* sin miniatura */ } finally { d && d.destroy().catch(() => {}); }
 }
+// ¿La página no tiene contenido a propósito (sin /Contents o con flujos de 0 bytes)? Entonces es una hoja en blanco de verdad, no una dañada
+function uVacia(doc, i) {
+  try {
+    const nodo = doc.getPage(i).node, c = nodo.Contents(); if (!c) return true;
+    const partes = c.asArray ? c.asArray().map(r => nodo.context.lookup(r)) : [c];
+    return partes.every(p => !p || (p.getContents ? p.getContents().length === 0 : false));
+  } catch { return false; }
+}
 // Páginas que pdf.js no puede leer (flujos corruptos, sin contenido): se unen en blanco para que el resultado no arrastre datos dañados
-async function uMalas(data) {
+async function uMalas(data, doc) {
   let d; try { d = await pdfjsLib.getDocument({data: data.slice(), isEvalSupported: false, stopAtErrors: false}).promise; } catch { return []; }
   const malas = [];
   try {
     for (let n = 1; n <= d.numPages; n++) {
-      try { const p = await d.getPage(n), ol = await p.getOperatorList(); if (!ol.fnArray.length) malas.push(n); p.cleanup(); } catch { malas.push(n); }
+      try { const p = await d.getPage(n), ol = await p.getOperatorList(); if (!ol.fnArray.length && !uVacia(doc, n - 1)) malas.push(n); p.cleanup(); } catch { malas.push(n); }
       if (n % 8 === 0) await new Promise(r => setTimeout(r));
     }
   } finally { d.destroy().catch(() => {}); }
-  return malas.length === d.numPages ? [] : malas;      // si TODAS parecen vacías (p. ej. páginas en blanco) no se toca nada
+  return malas.length === d.numPages ? [] : malas;      // si TODAS parecen dañadas es más probable que sea otro problema (p. ej. una fuente rara): no se toca nada
 }
 const uSinPdf = n => n.replace(/\.pdf$/i, '');
 

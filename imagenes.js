@@ -100,10 +100,14 @@ async function imPagina(d, it, o) {
   let dw = e.orient >= 5 ? e.h : e.w, dh = e.orient >= 5 ? e.w : e.h;
   if (rot === 90 || rot === 270) [dw, dh] = [dh, dw];
   const m = o.m || 0; let pw, ph, s;
-  if (o.tam === 'fit') { s = Math.min(.75, 1200 / Math.max(dw, dh)); pw = dw * s + 2 * m; ph = dh * s + 2 * m; }     // 96 ppp, con tope: el PDF admite páginas de hasta 14 400 pt
+  if (o.tam === 'fit') {
+    s = Math.min(.75, 1200 / Math.max(dw, dh));
+    if (Math.min(dw, dh) * s + 2 * m < 144) s = (144 - 2 * m) / Math.min(dw, dh);          // un icono de 32 px no debe dar una página de 24 pt: mínimo ~2 pulgadas de lado corto
+    s = Math.min(s, (14000 - 2 * m) / Math.max(dw, dh)); pw = dw * s + 2 * m; ph = dh * s + 2 * m;
+  }     // 96 ppp, con tope: el PDF admite páginas de hasta 14 400 pt
   else {
-    [pw, ph] = IM_TAM[o.tam];
-    if ((o.ori === 'h') || (o.ori === 'auto' && dw > dh)) [pw, ph] = [ph, pw];
+    [pw, ph] = o.tam === 'actual' ? o.pag : IM_TAM[o.tam];
+    if (o.tam !== 'actual' && ((o.ori === 'h') || (o.ori === 'auto' && dw > dh))) [pw, ph] = [ph, pw];
     s = Math.min((pw - 2 * m) / dw, (ph - 2 * m) / dh);
   }
   const W = dw * s, H = dh * s, x = (pw - W) / 2, y = (ph - H) / 2, pag = d.addPage([pw, ph]);
@@ -128,6 +132,7 @@ const imFijar = () => {                                   // mientras haya un di
 // ---------- 1. JPG, PNG, WEBP, BMP y GIF a PDF ----------
 async function imgsAPdf(anadir) {
   if (anadir && !pdf) return;
+  let imPagActual = null; if (anadir && typeof pdf !== 'undefined' && pdf) { try { const vp = (await pdf.getPage(curPage + 1)).getViewport({scale: 1}); imPagActual = [vp.width, vp.height]; } catch { imPagActual = null; } }
   const imgs = [], avisos = []; let foco = 0, cerrado = false, cola = [], activos = 0, mTocado = false;
   const traer = async () => {
     const r = await api.openFiles({filtro: 'imagen', multi: true}); if (!r) return false;
@@ -205,14 +210,15 @@ async function imgsAPdf(anadir) {
         <button type="button" class="btn" id="im-mas">${icono('plus')}Añadir más</button></div>
       <ul id="im-grid" class="igrid" role="listbox" aria-labelledby="im-l" aria-orientation="horizontal"></ul>
       <p class="note" id="im-av" role="status" aria-live="polite"></p></div>
-      <div class="two"><label class="fld"><span>Tamaño de página</span><select id="im-t"><option value="fit">Ajustar a la imagen</option><option value="a4">A4</option><option value="carta">Carta</option><option value="oficio">Oficio</option></select></label>
+      <div class="two"><label class="fld"><span>Tamaño de página</span><select id="im-t">${anadir && imPagActual ? '<option value="actual">Como la página actual</option>' : ''}<option value="fit">Ajustar a la imagen</option><option value="a4">A4</option><option value="carta">Carta</option><option value="oficio">Oficio</option></select></label>
       <label class="fld"><span>Orientación</span><select id="im-o"><option value="auto">Automática</option><option value="v">Vertical</option><option value="h">Horizontal</option></select></label></div>
       <div class="two"><label class="fld"><span>Margen</span><select id="im-m"><option value="0">Ninguno</option><option value="10">Pequeño (10 mm)</option><option value="25">Grande (25 mm)</option></select></label>
       ${anadir ? '<div></div>' : '<label class="fld"><span>Resultado</span><select id="im-s"><option value="uno">Un PDF con todas</option><option value="cada">Un PDF por imagen</option></select></label>'}</div>`);
     const ul = $('im-grid');
-    $('im-t').onchange = () => { const fit = $('im-t').value === 'fit'; $('im-o').disabled = fit; if (!mTocado) $('im-m').value = fit ? '0' : '10'; };
+    if (anadir && imPagActual) { $('im-t').value = 'actual'; $('im-m').value = '10'; }
+    $('im-t').onchange = () => { const fit = $('im-t').value === 'fit' || $('im-t').value === 'actual'; $('im-o').disabled = fit; if (!mTocado) $('im-m').value = $('im-t').value === 'fit' ? '0' : '10'; };
     $('im-m').onchange = () => { mTocado = true; };
-    $('im-o').disabled = true;
+    $('im-o').disabled = true; 
     $('im-ant').onclick = () => { if (foco > 0) mover(foco, foco - 1); };
     $('im-sig').onclick = () => { if (foco < imgs.length - 1) mover(foco, foco + 1); };
     $('im-gir').onclick = () => gira(90);
@@ -234,7 +240,7 @@ async function imgsAPdf(anadir) {
     pinta(false); setTimeout(() => { const l = $('im-grid'); if (l && l.children[0] && DT.open) l.children[0].focus(); }, 0);       // dialogo() enfoca el primer campo justo después de montar el cuerpo
   }, ok: async () => {
     if (!imgs.length) return 'Elige al menos una imagen.';
-    const o = {tam: $('im-t').value, ori: $('im-o').value, m: IM_MARGEN[$('im-m').value] || 0}, n = imgs.length, cada = !anadir && $('im-s').value === 'cada' && n > 1;
+    const o = {tam: $('im-t').value, ori: $('im-o').value, m: IM_MARGEN[$('im-m').value] || 0, pag: imPagActual}, n = imgs.length, cada = !anadir && $('im-s').value === 'cada' && n > 1;
     const items = imgs.map(i => ({name: i.name, data: i.data, rot: i.rot}));
     if (anadir) {
       const dc = pdf, bc = bytes;

@@ -113,7 +113,7 @@ body[data-tool=texto] .ov{cursor:text}
 .pop .ptxt{margin:0;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .pb{display:flex;gap:6px;justify-content:flex-end}
 .pb .btn{height:32px}
-.caja{position:absolute;z-index:6;outline:2px dashed #2F6FEB;outline-offset:0;cursor:move;touch-action:none;background:#2F6FEB14}
+.caja{position:absolute;z-index:6;outline:2px dashed #2F6FEB;outline-offset:0;cursor:move;touch-action:none}
 .caja:focus-visible{outline:2px solid #2F6FEB;box-shadow:0 0 0 4px #2F6FEB55}
 .caja img{display:block;width:100%;height:100%;pointer-events:none;user-select:none;object-fit:fill}
 .asa{position:absolute;width:12px;height:12px;background:#fff;border:2px solid #2F6FEB;border-radius:3px}
@@ -273,7 +273,7 @@ kbd{font:600 11.5px var(--mono);padding:2px 7px;border-radius:5px;background:var
 #pane-i .rad{display:inline-flex;margin-right:10px}
 #pane-i input[type=range]{flex:1;min-width:120px}
 #simgn{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#simgprev,#sfprev{display:block;width:100%;aspect-ratio:460/150;border:1px solid var(--line);border-radius:10px}
+#simgprev,#sfprev,#simgenc{display:block;width:100%;aspect-ratio:460/150;border:1px solid var(--line);border-radius:10px}
 #sfprev{background:#fff}
 .sdamero{background:conic-gradient(#c9ced6 25%,#f1f3f6 0 50%,#c9ced6 0 75%,#f1f3f6 0) 0 0/16px 16px}
 .sdamero.blanco{background:#fff}
@@ -287,6 +287,7 @@ kbd{font:600 11.5px var(--mono);padding:2px 7px;border-radius:5px;background:var
 #sfonts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .ff{padding:2px 12px;font-size:20px;line-height:1.5;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
 .ff[aria-checked=true]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink);background:var(--mark);color:#18202C}
+.srow[hidden]{display:none}
 .srow{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:8px 22px}
 #serr{margin:0;padding:0 22px;min-height:20px;color:var(--danger);font-size:12.5px}
 [data-theme=dark] #serr{color:#FF8A80}
@@ -576,3 +577,7 @@ body.gridv #rail,body.gridv #opts{display:none}
 .cmp-ant figure{margin:0;flex:1 1 220px;min-width:0}
 .cmp-ant canvas{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:#fff}
 .cmp-ant figcaption{font-size:12.5px;color:var(--muted);margin-top:3px}
+
+#simgenc{touch-action:none;background:#1b1f27;cursor:crosshair}
+#simgenc[hidden]{display:none}
+#simgenc-t{max-width:56%}

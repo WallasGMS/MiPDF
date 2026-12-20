@@ -23,6 +23,15 @@ async function fiLeer(bytes) {
   const px = cx.getImageData(0, 0, w, h).data; cv.width = cv.height = 0;
   return fiAnalizar(px, w, h);
 }
+// Vuelve a analizar solo un rectángulo de la foto (r = {x0, y0, x1, y1} en píxeles de an.src): «Encuadra solo el papel»
+function fiEncuadrar(an, r) {
+  const S = an.src, x0 = Math.max(0, Math.floor(r.x0)), y0 = Math.max(0, Math.floor(r.y0)), x1 = Math.min(S.w, Math.ceil(r.x1)), y1 = Math.min(S.h, Math.ceil(r.y1)), w = x1 - x0, h = y1 - y0;
+  if (w < 24 || h < 24) throw new Error('El cuadro es demasiado pequeño.');
+  if (w === S.w && h === S.h) return fiAnalizar(S.px, S.w, S.h);
+  const px = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) px.set(S.px.subarray(((y + y0) * S.w + x0) * 4, ((y + y0) * S.w + x0 + w) * 4), y * w * 4);
+  const out = fiAnalizar(px, w, h); out.src = S; return out;
+}
 
 function fiAnalizar(px, w, h) {
   const n = w * h, lum = new Float32Array(n);
@@ -71,34 +80,45 @@ function fiAnalizar(px, w, h) {
     let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
     let wB = 0, sB = 0, mejor = -1, umbral = 60;
     for (let t = 10; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = tot - wB; if (!wF) break; sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > mejor) { mejor = v; umbral = t; } }
-    auto = Math.min(.3, Math.max(.06, umbral / 255 * .55));
+    auto = Math.min(.3, Math.max(.06, umbral / 255 * .72));
   }
-  return {w, h, px, dn, auto};
+  return {w, h, px, dn, auto, src: {px, w, h}};
 }
+
+// Umbral para la posición del control (0..100): el 50 es el automático y cada 25 puntos lo duplica o lo divide por dos (reparto uniforme)
+const fiUmbral = (an, pos) => Math.min(.85, Math.max(.02, an.auto * 2 ** ((pos - 50) / 25)));
 
 // pos = 0..100 (cuánto fondo quitar). Devuelve {rgba, w, h} recortado a la tinta, o null si no queda nada.
 function fiQuitarFondo(an, pos, tinta) {
-  const {w, h, px, dn} = an, n = w * h, t = .03 + pos / 100 * .42, ancho = .12, a = new Uint8Array(n);
+  const {w, h, px, dn} = an, n = w * h, t = fiUmbral(an, pos), ancho = .12, a = new Uint8Array(n);
   const lo = (t - ancho / 2) * 255, hi = (t + ancho / 2) * 255, inv = 1 / (hi - lo);
   for (let i = 0; i < n; i++) { const v = (dn[i] - lo) * inv; a[i] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * v * (3 - 2 * v) * 255); }
   // motas: se quitan los trozos pequeños (con su halo): menos de unos 25 px o de un 0,4 % del trozo más grande (el punto de una i se queda)
-  const etq = new Int32Array(n), pila = new Int32Array(n), areas = [0], sumas = [0]; let id = 0;
+  const etq = new Int32Array(n), pila = new Int32Array(n), areas = [0], sumas = [0], picos = [0], cajas = [null]; let id = 0;
   for (let s = 0; s < n; s++) {
     if (a[s] < 20 || etq[s]) continue;
-    id++; let sp = 0, cnt = 0, suma = 0; pila[sp++] = s; etq[s] = id;
+    id++; let sp = 0, cnt = 0, suma = 0, pico = 0, bx0 = w, bx1 = 0, by0 = h, by1 = 0; pila[sp++] = s; etq[s] = id;
     while (sp) {
-      const p = pila[--sp]; cnt++; suma += a[p];
+      const p = pila[--sp]; cnt++; suma += a[p]; if (a[p] > pico) pico = a[p];
       const x = p % w, y = (p - x) / w;
+      if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
       if (x > 0 && a[p - 1] >= 20 && !etq[p - 1]) { etq[p - 1] = id; pila[sp++] = p - 1; }
       if (x < w - 1 && a[p + 1] >= 20 && !etq[p + 1]) { etq[p + 1] = id; pila[sp++] = p + 1; }
       if (y > 0 && a[p - w] >= 20 && !etq[p - w]) { etq[p - w] = id; pila[sp++] = p - w; }
       if (y < h - 1 && a[p + w] >= 20 && !etq[p + w]) { etq[p + w] = id; pila[sp++] = p + w; }
     }
-    areas.push(cnt); sumas.push(suma);
+    areas.push(cnt); sumas.push(suma); picos.push(pico); cajas.push({bx0, bx1, by0, by1});
   }
-  const mayor = Math.max(0, ...areas), minimo = Math.max(14, Math.round(n * 2e-5), Math.round(mayor * .004));
-  const fuera = e => areas[e] < minimo || (areas[e] < mayor * .03 && sumas[e] / areas[e] < 150);       // diminutos, o pequeños y desvaídos (el borde de una sombra)
-  for (let i = 0; i < n; i++) if ((etq[i] && fuera(etq[i])) || a[i] < 12) a[i] = 0;
+  let mayor = 0, kMayor = 0; for (let k = 1; k < areas.length; k++) if (areas[k] > mayor) { mayor = areas[k]; kMayor = k; }       // (con bucle: con miles de componentes un Math.max(...) desborda la pila)
+  const minimo = Math.max(14, Math.round(n * 2e-5), Math.round(mayor * .004));
+  const mediaMayor = kMayor ? sumas[kMayor] / areas[kMayor] : 255;
+  const fuera = e => areas[e] < minimo || (areas[e] < mayor * .03 && sumas[e] / areas[e] < 150) || sumas[e] / areas[e] < mediaMayor * .62 || picos[e] < 200;       // diminutos, desvaídos (borde de una sombra, grano) o mucho más claros que el trazo principal
+  // el borde de la mesa o del papel: un trozo grande que toca el borde de la foto no es firma
+  const borde = e => { const c = cajas[e]; return (c.bx0 === 0 || c.by0 === 0 || c.bx1 === w - 1 || c.by1 === h - 1) && (areas[e] > n * .005 || c.bx1 - c.bx0 + 1 > w * .35 || c.by1 - c.by0 + 1 > h * .35); };
+  let quedan = 0, quitaBorde = false;
+  for (let k = 1; k < areas.length; k++) if (!fuera(k)) { if (borde(k)) quitaBorde = true; else quedan++; }
+  const sinBorde = quitaBorde && quedan > 0;                    // si fuera lo único que hay, se deja (firma recortada justa)
+  for (let i = 0; i < n; i++) { const e = etq[i]; if (!e || fuera(e) || (sinBorde && borde(e))) a[i] = 0; }                      // (lo que no llegó a 20 no es de ningún trozo: se va)
   let x0 = w, y0 = h, x1 = -1, y1 = -1, sr = 0, sg = 0, sb = 0, c = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x; if (a[i] < 10) continue;
