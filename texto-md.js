@@ -20,6 +20,15 @@
       if (u && Math.abs(x.y - u.y) <= Math.max(1.5, Math.min(x.s, u.sz) * .4)) { u.f.push(x); u.sz = Math.max(u.sz, x.s); u.y = (u.y * (u.f.length - 1) + x.y) / u.f.length; }
       else out.push({y: x.y, sz: x.s, f: [x]});
     }
+    // superíndices y subíndices (marca de nota al pie): una «línea» de letra mucho menor, pegada a otra línea, se une a ella
+    for (let i = 0; i < out.length; i++) {
+      const l = out[i], nb = [out[i + 1], out[i - 1]].filter(Boolean);
+      for (const v of nb) {
+        if (l.f.every(x => x.s <= v.sz * .75) && Math.abs(l.y - v.y) <= v.sz * .9 && v.f.some(x => l.f[0].x0 >= x.x0 - 1 && l.f[0].x0 <= x.x1 + x.s * .6 && x.s > l.f[0].s)) {
+          v.f.push(...l.f); v.y = v.y; out.splice(i, 1); i--; break;
+        }
+      }
+    }
     for (const l of out) {
       l.f.sort((a, b) => a.x0 - b.x0);
       let pes = 0, tam = 0, b = 0, it = 0;
@@ -248,6 +257,7 @@
     }
     return out;
   }
+  MDX.destino = r => String(r).replace(/[ ()<>\[\]\\"']/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));   // sin espacios ni paréntesis: vale en cualquier lector de Markdown
   const esc = (t, tabla) => { t = t.replace(/\\/g, '\\\\').replace(/([*_`\[\]<>])/g, '\\$1'); return tabla ? t.replace(/\|/g, '\\|') : t; };
   function inline(frags, md, titulo) {
     const rs = unir(frags, md);
@@ -294,7 +304,7 @@
         if (b.tipo === 'h') out.push('#'.repeat(Math.min(6, b.nivel)) + ' ' + textoBloque(b, true));
         else if (b.tipo === 'p') { let t = textoBloque(b, true); if (/^(#{1,6}\s|>|\+\s|-\s|\d{1,3}[.)]\s)/.test(t)) t = '\\' + t; if (t) out.push(t); }
         else if (b.tipo === 'tabla') out.push(tablaMd(b));
-        else if (b.tipo === 'img') out.push(`![${opts.altImagen || 'Imagen'}](${b.archivo ? opts.carpetaImg ? opts.carpetaImg + '/' + b.archivo : b.archivo : ''})`.replace('()', '(imagen-no-guardada)'));
+        else if (b.tipo === 'img') out.push(`![${opts.altImagen || 'Imagen'}](${b.archivo ? MDX.destino(opts.carpetaImg ? opts.carpetaImg + '/' + b.archivo : b.archivo) : ''})`.replace('()', '(imagen-no-guardada)'));
       }
     });
     return out.filter(Boolean).join('\n\n') + '\n';
@@ -309,11 +319,18 @@
   MDX.aTexto = (an, opts = {}) => {
     const out = [];
     an.forEach((p, k) => {
-      if (opts.separarPaginas && k > 0) out.push('\f'.replace('\f', '----------'));
-      let seguido = false;
+      if (opts.separarPaginas && k > 0) out.push('----------');
+      let bases = null, lista = null;
       for (const b of p.bloques) {
-        if (b.tipo === 'li') { const m = b.mtipo === 'b' ? '-' : b.mtipo === 'n' ? b.marca + '.' : b.marca + ')'; const l = m + ' ' + textoBloque(b, false); if (seguido) out[out.length - 1] += '\n' + l; else out.push(l); seguido = true; continue; }
-        seguido = false;
+        if (b.tipo === 'li') {
+          if (!bases) bases = [];
+          const nivel = (() => { while (bases.length && b.x0 < bases[bases.length - 1] - 2) bases.pop(); if (!bases.length || b.x0 > bases[bases.length - 1] + 6) bases.push(b.x0); return bases.length - 1; })();
+          const m = b.mtipo === 'b' ? '-' : b.mtipo === 'n' ? b.marca + '.' : b.marca + ')';
+          const l = '    '.repeat(nivel) + m + ' ' + textoBloque(b, false);
+          if (lista === b.mtipo) out[out.length - 1] += '\n' + l; else out.push(l);       // otra clase de lista: línea en blanco entre las dos
+          lista = b.mtipo; continue;
+        }
+        lista = null; bases = null;
         if (b.tipo === 'h' || b.tipo === 'p') { const t = textoBloque(b, false); if (t) out.push(t); }
         else if (b.tipo === 'tabla') out.push(b.filas.map(f => f.join('\t')).join('\n'));
       }

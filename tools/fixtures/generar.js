@@ -220,6 +220,10 @@ function zip(arch) {
     d.setTitle('Prueba de Markdown');
     guardar('md.pdf', await d.save()); }
 
+  // ancha.pdf / alta.pdf (T9): páginas extremas (14400 x 100 pt y 100 x 14400 pt) para el tamaño de diapositiva de PowerPoint (1–56 pulgadas por lado)
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), p = d.addPage([14400, 100]); p.drawText('Pagina muy ancha: un cartel de 200 pulgadas', { x: 200, y: 40, size: 24, font: f }); guardar('ancha.pdf', await d.save()); }
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), p = d.addPage([100, 14400]); p.drawText('Muy alta', { x: 10, y: 14000, size: 14, font: f }); guardar('alta.pdf', await d.save()); }
+
   // tabla.pdf: con líneas, sin líneas y con celdas combinadas
   { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold), p = d.addPage(A4);
     const datos = [['Producto', 'Unidades', 'Precio', 'Total'], ['Lápiz', '10', '1,20', '12,00'], ['Cuaderno', '5', '3,50', '17,50'], ['Goma', '8', '0,75', '6,00']];

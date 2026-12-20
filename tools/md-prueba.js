@@ -31,6 +31,16 @@ const md = (pags, o) => MDX.aMarkdown(MDX.analizar(pags, o), {carpetaImg: 'image
     const enl = MDX.analizar([{...pag([F('ver la web aquí', 56, 100)]), enlaces: [{x0: 56, x1: 130, y0: 90, y1: 104, url: 'https://x.org/a(b)'}]}]);
     ok(MDX.aMarkdown(enl).includes('[ver la web aquí](https://x.org/a(b%29)'), 'enlace: ' + MDX.aMarkdown(enl));
   }
+  {   // nota al pie: el superíndice se une a su línea; destinos de imagen sin espacios; .txt con sangría
+    const sup = md([pag([F('Texto con nota', 56, 100), F('1', 56 + 14 * 5.5, 96, 6), F('y sigue aquí.', 56 + 14 * 5.5 + 5, 100)])]);
+    ok(/^Texto con nota1 y sigue aquí\.$/m.test(sup) || /^Texto con nota ?1 ?y sigue aquí\.$/m.test(sup), 'superíndice en su línea: ' + JSON.stringify(sup));
+    igual(MDX.destino('imagenes/pagina-1-imagen-1 (2).png'), 'imagenes/pagina-1-imagen-1%20%282%29.png', 'destino sin espacios ni paréntesis');
+    const im = MDX.aMarkdown(MDX.analizar([{...pag([F('Hola', 56, 100)]), imgs: [{x0: 56, y0: 200, x1: 100, y1: 240, archivo: 'a (2).png'}]}]), {carpetaImg: 'imagenes'});
+    ok(im.includes('![Imagen](imagenes/a%20%282%29.png)'), 'imagen con « (2)»: ' + im);
+    const L = (t, x, y, m) => [F(m, x - 12, y), F(t, x, y)];
+    const t2 = MDX.aTexto(MDX.analizar([pag([...L('uno', 80, 100, '•'), ...L('anidado', 110, 116, '•'), ...L('dos', 80, 132, '•'), ...L('tres', 80, 190, '1.')])]));
+    ok(t2.includes('- uno\n    - anidado\n- dos\n\n1. tres'), '.txt: sangría y línea en blanco entre listas: ' + JSON.stringify(t2));
+  }
   {   // tablas: con líneas, números a la derecha y celda combinada
     const fr = [], segs = []; let id = 0;
     const cel = (t, x0, x1, y, der) => fr.push({id: id++, t, x0: der ? x1 - t.length * 5.5 : x0, x1: der ? x1 : x0 + t.length * 5.5, y, s: 10});

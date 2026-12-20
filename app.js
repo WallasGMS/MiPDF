@@ -2069,9 +2069,11 @@ $('jsclear').onclick = () => editar(d => quitarTodoJS(d), 'JavaScript quitado de
 // ok() devuelve undefined/true = cerrar, un texto = mostrar ese error, {info} = mostrar un aviso, false = seguir abierto sin mensaje.
 const DT = $('dtool');
 let dtOk = null, dtBusy = false, prevTok = 0;
+let dtOpener = null;                                  // lo que tenía el foco al abrir el diálogo: al cerrarlo con Esc o Cancelar vuelve a él
 let dtAbort = null;                                   // función que interrumpe una acción larga (imprimir); null = no se puede cancelar mientras trabaja
 function dialogo({titulo, verbo, cuerpo, ok, peligro, ancho, cancelar}) {
   dtAbort = cancelar || null;
+  if (!DT.open) { const a = document.activeElement; dtOpener = a && a !== document.body && !DT.contains(a) ? a : dtOpener; }
   $('ttit').textContent = titulo; $('tok').textContent = verbo; $('tok').classList.toggle('bad', !!peligro);
   DT.style.width = ancho ? ancho + 'px' : '';
   const b = $('tbody'); b.innerHTML = ''; b.className = ''; $('terr').textContent = ''; $('terr').className = '';
@@ -2088,7 +2090,11 @@ $('tform').onsubmit = async e => {
 };
 $('tcancel').onclick = () => { if (dtBusy) dtAbort && dtAbort(); else DT.close(); };
 DT.addEventListener('cancel', e => { if (dtBusy) { e.preventDefault(); dtAbort && dtAbort(); } });
-DT.addEventListener('close', () => { if (DT.open) return; dtOk = null; prevTok++; $('tbody').innerHTML = ''; });   // si ya se abrió otro diálogo, este aviso es del anterior
+DT.addEventListener('close', () => {
+  if (DT.open) return; dtOk = null; prevTok++; $('tbody').innerHTML = '';
+  const o = dtOpener; dtOpener = null;
+  if (o && o.isConnected && !o.closest('[hidden]') && (!document.activeElement || document.activeElement === document.body)) setTimeout(() => { if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) try { o.focus({preventScroll: true}); } catch {} });
+});   // si ya se abrió otro diálogo, este aviso es del anterior
 
 // ---- tarea (T0): barra «Página X de N» con Cancelar para los trabajos largos ----
 // tarea({titulo, total, paso(i, ctl), cancelar, unidad}) llama a paso(0..total-1) de uno en uno; la barra sale si tarda más de 250 ms.

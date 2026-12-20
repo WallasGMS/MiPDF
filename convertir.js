@@ -5,7 +5,15 @@
 
 const CV_PPP = 200;                                         // resolución de la imagen de cada diapositiva
 const cvEnc = new TextEncoder();
-const cvPermiso = () => cif && cif.info && cif.info.copiar === false ? 'Este PDF no permite copiar su contenido, así que no se puede convertir.' : '';
+const CV_NO_COPIAR = 'Este PDF no permite copiar su contenido, así que no se puede convertir.';
+// ¿El PDF prohíbe copiar? Con qpdf lo dice cif.info; sin qpdf (soloLectura o abierto con contraseña) se pregunta a pdf.js (bit «copiar» del cifrado).
+async function cvPermiso() {
+  if (cif && cif.info) return cif.info.copiar === false ? CV_NO_COPIAR : '';
+  if (soloLectura || claveLect !== undefined) { try { const pm = await pdf.getPermissions(); if (pm && !pm.includes(pdfjsLib.PermissionFlag.COPY)) return CV_NO_COPIAR; } catch {} }
+  return '';
+}
+const cvProtegido = () => !!(cif || soloLectura || claveLect !== undefined);
+const cvAvisoProt = ext => cvProtegido() ? ` El .${ext} no lleva contraseña ni restricciones, aunque el PDF las tenga.` : '';
 const cvF = (z, n, d, o = {}) => z.file(n, d, {createFolders: false, ...o});
 const cvPausa = () => new Promise(r => setTimeout(r));
 
@@ -34,9 +42,9 @@ async function cvGuardar(items, muestra) {
 }
 
 // ---------- 1. PDF a Markdown / texto ----------
-function convertirTextoDialogo() {
+async function convertirTextoDialogo() {
   if (!pdf) return;
-  const mp = cvPermiso(); if (mp) return toast(mp);
+  const mp = await cvPermiso(); if (mp) return toast(mp);
   const n = pdf.numPages; let doc0 = pdf, bytes0 = bytes, abortar = false, resultado = null; extFijar();
   const cuerpo = box => {
     campos(box, `<div id="cv-opt">${extHtmlPaginas(n, 'cv')}
@@ -72,15 +80,15 @@ function convertirTextoDialogo() {
         const vacia = async () => { if (!lote.length) return null; const r = await api.saveGenLote(lote); lote = []; tam = 0; if (r.error) return r.error; nombres.push(...r.nombres); return null; };
         for (const im of R.imagenes) { lote.push({tipo: 'imagen', pagina: im.pag, n: im.n, ext: im.ext, data: im.data, sub: 'imagenes'}); tam += im.data.length; if (tam > 24e6 || lote.length >= 40) { const e = await vacia(); if (e) return e; } }
         const e = await vacia(); if (e) return e;
-        nombres.forEach((nm, k) => { const im = R.imagenes[k]; if (nm !== im.nombre) texto = texto.split('(imagenes/' + im.nombre + ')').join('(imagenes/' + nm + ')'); });
+        nombres.forEach((nm, k) => { const im = R.imagenes[k]; if (nm !== im.nombre) texto = texto.split('(' + MDX.destino('imagenes/' + im.nombre) + ')').join('(' + MDX.destino('imagenes/' + nm) + ')'); });
         const r = await api.saveGenLote([{sufijo: 'texto', ext: 'md', data: cvEnc.encode(texto)}]); if (r.error) return r.error;
-        toast(`Guardado «${r.name}» y ${nombres.length === 1 ? '1 imagen' : nombres.length + ' imágenes'}.`);
+        toast(`Guardado «${r.name}» y ${nombres.length === 1 ? '1 imagen' : nombres.length + ' imágenes'}.` + cvAvisoProt('md'));
       } finally { api.saveGenFin().catch(() => {}); }
       return;
     }
     const r = await cvGuardar([{sufijo: 'texto', ext: md ? 'md' : 'txt', data: cvEnc.encode(texto)}], {sufijo: 'texto', ext: md ? 'md' : 'txt'});
     if (r.error) return r.error; if (!r.n) return false;
-    toast(`Guardado «${r.name}»`);
+    toast(`Guardado «${r.name}».` + cvAvisoProt(md ? 'md' : 'txt'));
   };
   const convertir = async () => {
     abortar = false;
@@ -199,6 +207,46 @@ function cvPatron(w, h, fondos, notas, titulo) {
   cvF(z, 'ppt/notesMasters/_rels/notesMaster1.xml.rels', cvRels([['rId1', 'theme', '../theme/theme2.xml']]));
   return z;
 }
+// Tamaño de la diapositiva en EMU: PowerPoint admite de 1 a 56 pulgadas (72–4032 pt) por lado. Una página más alargada que 56:1 usa una diapositiva 56:1 y se encaja centrada.
+function cvTamanoDiapo(w, h) {
+  const MIN = 72, MAX = 4032;
+  if (w / h > MAX / MIN) return [cvEmu(MAX), cvEmu(MIN)];
+  if (h / w > MAX / MIN) return [cvEmu(MIN), cvEmu(MAX)];
+  let k = 1; const may = Math.max(w, h), men = Math.min(w, h);
+  if (may > MAX) k = MAX / may; if (men * k < MIN) k = MIN / men;
+  return [cvEmu(Math.min(MAX, Math.max(MIN, w * k))), cvEmu(Math.min(MAX, Math.max(MIN, h * k)))];
+}
+// Comprobación interna del .pptx antes de guardarlo (equivale a tools/ooxml-check.js): zip con CRC, tipos de contenido, relaciones, XML bien formado, tamaño y diapositivas. '' = correcto.
+async function cvValida(datos, nDiapos) {
+  let z; try { z = await JSZip.loadAsync(datos, {checkCRC32: true}); } catch (e) { return 'zip ilegible'; }
+  const nombres = Object.keys(z.files).filter(n => !z.files[n].dir), txt = {};
+  if (nombres[0] !== '[Content_Types].xml') return 'falta [Content_Types].xml al principio';
+  const dp = new DOMParser();
+  for (const n of nombres) if (/\.(xml|rels)$/.test(n)) { txt[n] = await z.file(n).async('string'); if (dp.parseFromString(txt[n], 'application/xml').querySelector('parsererror')) return 'XML mal formado en ' + n; }
+  const ct = txt['[Content_Types].xml'], defs = new Set([...ct.matchAll(/<Default\s+Extension="([^"]+)"/g)].map(m => m[1].toLowerCase())), ovr = new Set([...ct.matchAll(/<Override\s+PartName="([^"]+)"/g)].map(m => m[1]));
+  for (const n of nombres) { if (n === '[Content_Types].xml') continue; const ext = n.endsWith('.rels') ? 'rels' : n.slice(n.lastIndexOf('.') + 1).toLowerCase(); if (!ovr.has('/' + n) && !defs.has(ext)) return 'sin tipo de contenido: ' + n; }
+  for (const o of ovr) if (!nombres.includes(o.slice(1))) return 'tipo de una parte que no existe: ' + o;
+  const resuelve = (dueno, t) => { if (t.startsWith('/')) return t.slice(1); const p = dueno.split('/').slice(0, -1); for (const x of t.split('/')) { if (x === '..') p.pop(); else if (x && x !== '.') p.push(x); } return p.join('/'); };
+  const ids = {};
+  for (const n of nombres.filter(x => x.endsWith('.rels'))) {
+    const dueno = n === '_rels/.rels' ? '' : n.replace(/_rels\/([^/]+)\.rels$/, '$1').replace(/^([^/]+)$/, '$1'), base = n === '_rels/.rels' ? 'x' : n.replace(/_rels\/([^/]+)\.rels$/, '$1');
+    const vistos = new Set(); ids[base] = {};
+    for (const m of txt[n].matchAll(/<Relationship\s+([^>]*?)\/?>/g)) {
+      const a = Object.fromEntries([...m[1].matchAll(/([A-Za-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
+      if (vistos.has(a.Id)) return 'Id repetido en ' + n; vistos.add(a.Id);
+      if (a.TargetMode === 'External') continue;
+      const dest = resuelve(base, a.Target); if (!nombres.includes(dest)) return n + ' apunta a algo que no existe: ' + a.Target;
+      ids[base][a.Id] = dest;
+    }
+    void dueno;
+  }
+  for (const n of nombres.filter(x => /^ppt\/.*\.xml$/.test(x))) for (const m of txt[n].matchAll(/r:(?:id|embed)="([^"]+)"/g)) if (!(ids[n] && ids[n][m[1]])) return n + ' usa una relación que no existe';
+  const pres = txt['ppt/presentation.xml'] || '', sz = /<p:sldSz\s+cx="(\d+)"\s+cy="(\d+)"/.exec(pres);
+  if (!sz || +sz[1] < 914400 || +sz[2] < 914400 || +sz[1] > 51206400 || +sz[2] > 51206400) return 'tamaño de diapositiva fuera de 1–56 pulgadas';
+  if ([...pres.matchAll(/<p:sldId\s/g)].length !== nDiapos) return 'número de diapositivas distinto';
+  for (const n of nombres.filter(x => /^ppt\/slides\/slide\d+\.xml$/.test(x))) { const f = [...txt[n].matchAll(/<p:cNvPr\s+id="(\d+)"/g)].map(m => m[1]); if (new Set(f).size !== f.length) return 'ids de forma repetidos en ' + n; }
+  return '';
+}
 async function cvEscribePptx(w, h, diapos, titulo) {
   // diapos[i] = {fondo: {data, ext}, cajas, notas}
   const z = cvPatron(w, h, diapos.map(d => d.fondo), diapos.map(d => d.notas), titulo);
@@ -246,9 +294,9 @@ async function cvLienzoJpeg(cv, calidad = .9) {
   for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
   return u;
 }
-function convertirPptxDialogo() {
+async function convertirPptxDialogo() {
   if (!pdf) return;
-  const mp = cvPermiso(); if (mp) return toast(mp);
+  const mp = await cvPermiso(); if (mp) return toast(mp);
   const n = pdf.numPages; let doc0 = pdf, bytes0 = bytes, abortar = false; extFijar();
   dialogo({titulo: 'PDF a PowerPoint', verbo: 'Crear presentación', ancho: 540, cancelar: () => { abortar = true; },
     cuerpo: box => {
@@ -278,8 +326,7 @@ function convertirPptxDialogo() {
           try {
             const vp0 = pg.getViewport({scale: 1});
             if (q === 0) {
-              let k0 = Math.min(1, 4000 / Math.max(vp0.width, vp0.height)); if (vp0.width * k0 < 72) k0 = 72 / vp0.width;      // PowerPoint admite de 1 a 56 pulgadas
-              W = cvEmu(vp0.width * k0); H = cvEmu(vp0.height * k0);
+              [W, H] = cvTamanoDiapo(vp0.width, vp0.height);
             }
             // todas las diapositivas miden como la primera página; una página de otro tamaño se encaja centrada
             const SW = W / 12700, SH = H / 12700, k = Math.min(SW / vp0.width, SH / vp0.height), ox = (SW - vp0.width * k) / 2, oy = (SH - vp0.height * k) / 2;
@@ -306,10 +353,11 @@ function convertirPptxDialogo() {
         if (r.cancelado || abortar) return false;
       } finally { cv.width = cv.height = 0; if (dd) dd.destroy().catch(() => {}); }
       const datos = await cvEscribePptx(W, H, diapos, (typeof name === 'string' ? name : 'documento').replace(/\.pdf$/i, ''));
+      const mal = await cvValida(datos, diapos.length); if (mal) throw aviso('No se guardó: la presentación no pasó la comprobación interna (' + mal + ').');
       if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió mientras tanto. Vuelve a empezar.';
       const g = await cvGuardar([{sufijo: 'convertido', ext: 'pptx', data: datos}], {sufijo: 'convertido', ext: 'pptx'});
       if (g.error) return g.error; if (!g.n) return false;
-      toast(`Presentación guardada «${g.name}» (${diapos.length === 1 ? '1 diapositiva' : diapos.length + ' diapositivas'}, ${fmtBytes(datos.length)})`);
+      toast(`Presentación guardada «${g.name}» (${diapos.length === 1 ? '1 diapositiva' : diapos.length + ' diapositivas'}, ${fmtBytes(datos.length)}).` + cvAvisoProt('pptx'));
     }});
 }
 const cargarScriptUnaVez = async (src, listo) => { if (!listo()) await cargarScript(src); };
