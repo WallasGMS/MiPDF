@@ -61,8 +61,11 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - «Recortar páginas» → «Detectar márgenes» en `texto.pdf`: ~3 mm de holgura alrededor del contenido; con `mixto.pdf` y todas las páginas, probar «la unión» y «cada página la suya».
 
 ## T7: buscar qué ocultar
-- Ocultar (O) → «Buscar qué ocultar…» (también en Ctrl+K). Con `buscar-ocultar.pdf`: escribe `Juan Pérez`, `Calle Mayor 12`, `ACME-77`, `Lucía Gómez` (una por línea) y marca «Palabra completa»: salen 25 coincidencias en las 10 páginas (8/6/6/5) y ninguna de «Juan Pérezoso», «Juanita Pérez», «Calle Mayor 123/12B», «ACME-770». Sin «Palabra completa» salen 29; con «Distinguir mayúsculas», 23. Pulsar una coincidencia lleva a ella y la resalta.
+- Ocultar (O) → «Buscar qué ocultar…» (también en Ctrl+K). Con `buscar-ocultar.pdf`: escribe `Juan Pérez`, `Calle Mayor 12`, `ACME-77`, `Lucía Gómez` (una por línea) y marca «Palabra completa»: salen 27 coincidencias: 25 en las 10 páginas (8/6/6/5) y 2 en la nota de la pág. 2 («Pág. 2 · en una nota») y ninguna de «Juan Pérezoso», «Juanita Pérez», «Calle Mayor 123/12B», «ACME-770». Sin «Palabra completa» salen 29; con «Distinguir mayúsculas», 23. Pulsar una coincidencia lleva a ella y la resalta.
 - «Marcar todas» → «Poner en rojo las marcadas»: salen zonas rojas justo sobre cada palabra (tildes y colas dentro). Volver a pulsarlo no duplica. «Aplicar redacción»: la casilla de los datos del archivo sale marcada (el título dice «Juan Pérez»). Aplicar: ninguna búsqueda se encuentra después con Ctrl+F; Ctrl+Z lo deja como estaba.
 - Repetirlo con «Volver a hacer buscable el resto de la página (OCR)» (tarda unos segundos por página; Cancelar para): Ctrl+F encuentra «domicilio» o «Comercial asignada» y no «Juan Pérez».
 - `patrones.pdf` con las 7 casillas de datos: 15 resultados (2 correos, 3 teléfonos, 2 DNI/NIE, 1 IBAN, 1 tarjeta, 3 fechas, 3 importes) y ni el pedido 20240315001, ni v1.2.3, ni 32/13/2024, ni el IBAN ni la tarjeta con el control mal.
 
+
+## Firma desde foto: banco de pruebas
+- `node tools/firma-suite.js` (tarda ~2 min; `FIRMA_SEMILLA=n` cambia el grano, `FIRMA_VOLCAR=carpeta` guarda cada resultado como .pgm): genera 7 casos (mesa, mesa2, limpia, clara, gris, fina, acentos) y debe terminar con «7 de 7 casos pasan». Hay que pasarlo entero antes de tocar `firmaimg.js`.
