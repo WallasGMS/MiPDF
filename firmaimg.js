@@ -82,43 +82,56 @@ function fiAnalizar(px, w, h) {
     for (let t = 10; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = tot - wB; if (!wF) break; sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > mejor) { mejor = v; umbral = t; } }
     auto = Math.min(.3, Math.max(.06, umbral / 255 * .72));
   }
+  // Ruido de la foto (grano): mediana y desviación robusta (MAD) de TODAS las oscuridades. El umbral automático nunca baja de mediana + 3,2 σ: por debajo, el grano se confundiría con tinta
+  { const todo = new Float64Array(256); for (let i = 0; i < n; i++) todo[dn[i]]++;
+    const cuantil = q => { let s = 0; for (let v = 0; v < 256; v++) { s += todo[v]; if (s >= q * n) return v; } return 255; };
+    const med = cuantil(.5), dev = new Float64Array(256); for (let v = 0; v < 256; v++) dev[Math.abs(v - med)] += todo[v];
+    let s = 0, mad = 0; for (let v = 0; v < 256; v++) { s += dev[v]; if (s >= n * .5) { mad = v; break; } }
+    const piso = Math.min(.45, (med + 3.2 * 1.4826 * mad) / 255); if (piso > auto) auto = piso; }
   return {w, h, px, dn, auto, src: {px, w, h}};
 }
 
 // Umbral para la posición del control (0..100): el 50 es el automático y cada 25 puntos lo duplica o lo divide por dos (reparto uniforme)
-const fiUmbral = (an, pos) => Math.min(.85, Math.max(.02, an.auto * 2 ** ((pos - 50) / 25)));
+const fiUmbral = (an, pos) => Math.min(.85, Math.max(.02, an.auto * 2 ** ((pos - 50) / 40)));
 
 // pos = 0..100 (cuánto fondo quitar). Devuelve {rgba, w, h} recortado a la tinta, o null si no queda nada.
 function fiQuitarFondo(an, pos, tinta) {
   const {w, h, px, dn} = an, n = w * h, t = fiUmbral(an, pos), ancho = .12, a = new Uint8Array(n);
   const lo = (t - ancho / 2) * 255, hi = (t + ancho / 2) * 255, inv = 1 / (hi - lo);
   for (let i = 0; i < n; i++) { const v = (dn[i] - lo) * inv; a[i] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * v * (3 - 2 * v) * 255); }
-  // motas: se quitan los trozos pequeños (con su halo): menos de unos 25 px o de un 0,4 % del trozo más grande (el punto de una i se queda)
-  const etq = new Int32Array(n), pila = new Int32Array(n), areas = [0], sumas = [0], picos = [0], cajas = [null]; let id = 0;
+  // Histéresis: se etiquetan los trozos con la máscara baja (alfa >= 6) y se conserva todo trozo que contenga algún punto firme (alfa >= 200).
+  // Así un trazo fino y desigual no se rompe en pedazos que se tiran, y el grano o el borde de una sombra (que nunca llegan a firmes) sí se van.
+  const BAJO = 6, FIRME = 200;
+  const etq = new Int32Array(n), pila = new Int32Array(n), areas = [0], sumas = [0], picos = [0], firmes = [0], cajas = [null]; let id = 0;
   for (let s = 0; s < n; s++) {
-    if (a[s] < 20 || etq[s]) continue;
-    id++; let sp = 0, cnt = 0, suma = 0, pico = 0, bx0 = w, bx1 = 0, by0 = h, by1 = 0; pila[sp++] = s; etq[s] = id;
+    if (a[s] < BAJO || etq[s]) continue;
+    id++; let sp = 0, cnt = 0, suma = 0, pico = 0, fir = 0, bx0 = w, bx1 = 0, by0 = h, by1 = 0; pila[sp++] = s; etq[s] = id;
     while (sp) {
-      const p = pila[--sp]; cnt++; suma += a[p]; if (a[p] > pico) pico = a[p];
+      const p = pila[--sp]; cnt++; suma += a[p]; if (a[p] > pico) pico = a[p]; if (a[p] >= FIRME) fir++;
       const x = p % w, y = (p - x) / w;
       if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
-      if (x > 0 && a[p - 1] >= 20 && !etq[p - 1]) { etq[p - 1] = id; pila[sp++] = p - 1; }
-      if (x < w - 1 && a[p + 1] >= 20 && !etq[p + 1]) { etq[p + 1] = id; pila[sp++] = p + 1; }
-      if (y > 0 && a[p - w] >= 20 && !etq[p - w]) { etq[p - w] = id; pila[sp++] = p - w; }
-      if (y < h - 1 && a[p + w] >= 20 && !etq[p + w]) { etq[p + w] = id; pila[sp++] = p + w; }
+      if (x > 0 && a[p - 1] >= BAJO && !etq[p - 1]) { etq[p - 1] = id; pila[sp++] = p - 1; }
+      if (x < w - 1 && a[p + 1] >= BAJO && !etq[p + 1]) { etq[p + 1] = id; pila[sp++] = p + 1; }
+      if (y > 0 && a[p - w] >= BAJO && !etq[p - w]) { etq[p - w] = id; pila[sp++] = p - w; }
+      if (y < h - 1 && a[p + w] >= BAJO && !etq[p + w]) { etq[p + w] = id; pila[sp++] = p + w; }
     }
-    areas.push(cnt); sumas.push(suma); picos.push(pico); cajas.push({bx0, bx1, by0, by1});
+    areas.push(cnt); sumas.push(suma); picos.push(pico); firmes.push(fir); cajas.push({bx0, bx1, by0, by1});
   }
-  let mayor = 0, kMayor = 0; for (let k = 1; k < areas.length; k++) if (areas[k] > mayor) { mayor = areas[k]; kMayor = k; }       // (con bucle: con miles de componentes un Math.max(...) desborda la pila)
-  const minimo = Math.max(14, Math.round(n * 2e-5), Math.round(mayor * .004));
-  const mediaMayor = kMayor ? sumas[kMayor] / areas[kMayor] : 255;
-  const fuera = e => areas[e] < minimo || (areas[e] < mayor * .03 && sumas[e] / areas[e] < 150) || sumas[e] / areas[e] < mediaMayor * .62 || picos[e] < 200;       // diminutos, desvaídos (borde de una sombra, grano) o mucho más claros que el trazo principal
+  let mayor = 0, kMayor = 0; for (let k = 1; k < areas.length; k++) if (firmes[k] && areas[k] > mayor) { mayor = areas[k]; kMayor = k; }       // (con bucle: un Math.max(...) con miles de trozos desborda la pila)
+  const mediaMayor = kMayor ? sumas[kMayor] / areas[kMayor] : 255, minimo = Math.max(8, Math.round(n * 6e-6), Math.round(mayor * .004));
+  // sin ningún punto firme: grano, sombra o borde. Con alguno: se queda salvo que sea una mota muy pequeña (los puntos de las íes y los acentos, compactos y firmes, se quedan)
+  const fuera = e => {
+    if (!firmes[e]) return true;
+    if (areas[e] >= Math.max(minimo, mayor * .02)) return false;
+    const c = cajas[e], compacto = c.bx1 - c.bx0 < 3 * Math.sqrt(areas[e]) + 2 && c.by1 - c.by0 < 3 * Math.sqrt(areas[e]) + 2;
+    return !(compacto && picos[e] >= 230 && sumas[e] / areas[e] >= mediaMayor * .8 && areas[e] >= 4);
+  };
   // el borde de la mesa o del papel: un trozo grande que toca el borde de la foto no es firma
   const borde = e => { const c = cajas[e]; return (c.bx0 === 0 || c.by0 === 0 || c.bx1 === w - 1 || c.by1 === h - 1) && (areas[e] > n * .005 || c.bx1 - c.bx0 + 1 > w * .35 || c.by1 - c.by0 + 1 > h * .35); };
   let quedan = 0, quitaBorde = false;
   for (let k = 1; k < areas.length; k++) if (!fuera(k)) { if (borde(k)) quitaBorde = true; else quedan++; }
   const sinBorde = quitaBorde && quedan > 0;                    // si fuera lo único que hay, se deja (firma recortada justa)
-  for (let i = 0; i < n; i++) { const e = etq[i]; if (!e || fuera(e) || (sinBorde && borde(e))) a[i] = 0; }                      // (lo que no llegó a 20 no es de ningún trozo: se va)
+  for (let i = 0; i < n; i++) { const e = etq[i]; if (!e || fuera(e) || (sinBorde && borde(e))) a[i] = 0; }
   let x0 = w, y0 = h, x1 = -1, y1 = -1, sr = 0, sg = 0, sb = 0, c = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x; if (a[i] < 10) continue;

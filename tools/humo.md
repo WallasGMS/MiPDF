@@ -50,7 +50,7 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - «Poner mis iniciales», «Poner mi nombre», «Poner la fecha» (probar los tres formatos).
 - Herramienta Texto: cambiar fuente, tamaño, negrita, cursiva y alineación; escribir «Ωmega жук» (usa Noto y avisa si la fuente elegida no sirve); cerrar y reabrir la app: se recuerdan.
 - Firma con la mesa a la vista: `fotos/firma-mesa.jpg` (papel con borde de mesa oscuro en dos lados, sombra y EXIF 6): el borde de la mesa no entra como tinta y el recorte es justo (comparar con `fotos/firma-ref.png`, mismo trazo sin mesa). «Encuadrar» deja arrastrar las esquinas sobre la foto y «Listo» vuelve a analizar solo el papel.
-- `fotos/firma-fina.jpg` (bolígrafo fino, papel con mucho grano): mover el control de 10 a 100 de golpe y despacio no debe dar error ni dejar la vista previa vieja; la posición 50 es el ajuste automático.
+- `fotos/firma-fina.jpg` (trazo de 3 px en una foto de 4000 px con mucho grano y sombra; referencia limpia en `fotos/firma-fina-ref.png`): en la posición 50 sale la firma entera y sin motas (recorte ~1090×240); mover el control de 20 a 100 de golpe y despacio no debe dar error ni dejar la vista previa vieja; la posición 50 es el ajuste automático.
 - `enblanco.pdf`: unirlo con otro no dice «dañadas» (la hoja en blanco es a propósito). `danado-parcial.pdf` sí.
 - «Añadir imágenes como páginas»: por defecto «Como la página actual». Una imagen minúscula en «Ajustar a la imagen» da una página de al menos 144 pt de lado.
 

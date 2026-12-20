@@ -222,7 +222,7 @@ function zip(arch) {
   // imágenes con Pillow: escaneado.pdf (5 páginas JPEG a 300 ppp) y fotos/
   const PIL = `
 import sys, os
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
 out = sys.argv[1]
 def fuente(n):
     for f in ('arial.ttf', 'DejaVuSans.ttf'):
@@ -289,7 +289,21 @@ def foto2(nombre, mesa, ancho, grano, col, sombra=0.22):
 ref = Image.new('RGB', (2400, 840), (255, 255, 255)); rt = Image.new('RGBA', (2400, 840), (0, 0, 0, 0)); trazo2(ImageDraw.Draw(rt), 2, 9, (20, 40, 150, 255)); ref.paste(rt, (0, 0), rt)
 ref.resize((1200, 420), Image.LANCZOS).save(os.path.join(out, 'fotos', 'firma-ref.png'))   # lo mismo que firma-mesa, sin mesa ni sombras: referencia para medir
 foto2('firma-mesa.jpg', True, 9, 7, (20, 40, 150))
-foto2('firma-fina.jpg', False, 2.2, 22, (70, 80, 120), 0.07)
+# bolígrafo fino de verdad: trazo de 3 px en una foto de 4000 px de ancho con mucho grano y sombra suave (como un móvil con poca luz)
+def foto3(nombre):
+    W, H = 4000, 1720; k = W / 1300.0
+    im = Image.new('RGB', (W, H), (236, 233, 224)); t2 = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    pts = [((60 + u * 1000 + 40 * math.sin(u * 22)) * k, (200 + 90 * math.sin(u * 9 + .5) * (1 - u * .4) + 60 * math.cos(u * 31) * u) * k) for u in [t / 600.0 for t in range(601)]]
+    ImageDraw.Draw(t2).line(pts, fill=(60, 70, 120, 255), width=3, joint='curve'); im.paste(t2, (60, 60), t2)
+    grad = Image.linear_gradient('L').rotate(90).resize((W, H)); grad = grad.point(lambda v: 170 + v // 3).convert('RGB')
+    im = ImageChops.multiply(im, grad); im = ImageChops.multiply(im, Image.new('RGB', (W, H), (255, 255, 255)))
+    ru = Image.effect_noise((W, H), 28).convert('RGB'); im = ImageChops.add(im, ru, scale=1.0, offset=-128)
+    im = im.filter(ImageFilter.GaussianBlur(1.1)).rotate(90, expand=True)
+    ex2 = Image.Exif(); ex2[0x0112] = 6; im.save(os.path.join(out, 'fotos', nombre), exif=ex2, quality=85)
+foto3('firma-fina.jpg')
+ref3 = Image.new('RGB', (4000, 1720), (255, 255, 255)); t3 = Image.new('RGBA', (4000, 1720), (0, 0, 0, 0))
+k3 = 4000 / 1300.0; ImageDraw.Draw(t3).line([((60 + u * 1000 + 40 * math.sin(u * 22)) * k3, (200 + 90 * math.sin(u * 9 + .5) * (1 - u * .4) + 60 * math.cos(u * 31) * u) * k3) for u in [t / 600.0 for t in range(601)]], fill=(60, 70, 120, 255), width=3, joint='curve'); ref3.paste(t3, (60, 60), t3)
+ref3.save(os.path.join(out, 'fotos', 'firma-fina-ref.png'))
 try: Image.new('RGB', (800, 600), (30, 160, 90)).save(os.path.join(out, 'fotos', 'imagen.webp'))
 except Exception as e: print('webp no disponible', e)
 `;
