@@ -3124,17 +3124,17 @@ function buscarFugas(nd, terminos, crudos) {            // primer término (o te
   for (const [ref, o] of nd.context.enumerateIndirectObjects()) {
     if (ref === info) continue;
     if (o instanceof PDFStream) {
-      const r0 = ver(o.dict); if (r0) return {t: r0};
+      const r0 = ver(o.dict); if (r0) return {t: r0, ref};
       // solo streams que pueden llevar texto visible: Forms (incluye las apariencias de anotaciones) y patrones de mosaico. No el contenido de las
       // páginas (es lo que se conserva), ni fuentes, ICC, XMP ni imágenes (sus tablas llevan licencias y nombres que coinciden por azar).
       if (String(o.dict.get(N('Subtype'))) !== '/Form' && !o.dict.has(N('PatternType'))) continue;
       const s = textoStream(o) ?? '', up = s.toUpperCase();
       const r = terminos.find(t => s.includes(t) || up.includes(h8(t)) || up.includes(h16(t)));
-      if (r) return {t: r};
+      if (r) return {t: r, ref};
       const ops = new Set(); operandos(s, ops);          // también literales con escapes () y hex, ya decodificados
       const b = crudos.find(t => ops.has(t) || s.includes(t) || up.includes(h8(t)));
-      if (b) return {t: b, crudo: true};
-    } else { const r = ver(o); if (r) return {t: r}; }
+      if (b) return {t: b, crudo: true, ref};
+    } else { const r = ver(o); if (r) return {t: r, ref}; }
   }
   return null;
 }
@@ -3217,15 +3217,28 @@ async function textosOcultos(marcas, pgs) {
   }
   return out;
 }
-async function dondeEsta(fuga, pgs) {                 // «(página 3, en una nota)»: dónde estaba el texto que no se pudo quitar
-  if (fuga.crudo) return '';
-  const nom = a => a.subtype === 'Widget' ? 'un campo' : /^(Text|FreeText|Highlight|Underline|Squiggly|StrikeOut|Popup)$/.test(a.subtype) ? 'una nota' : 'una anotación (' + a.subtype + ')';
-  try {
-    for (const i of pgs) {
-      const p = await pdf.getPage(i + 1);
-      for (const a of await p.getAnnotations()) if ([a.fieldValue, a.contents, a.contentsObj && a.contentsObj.str, a.alternativeText].flat().some(v => typeof v === 'string' && v.includes(fuga.t))) return ` (página ${i + 1}, en ${nom(a)})`;
-      if ((await textoPagina(pdf, i + 1)).items.some(it => it.str.includes(fuga.t))) return ` (página ${i + 1}, en el texto de la página)`;
+function dondeEsta(fuga, nd) {                        // «(página 6, en un sello)»: la página y el objeto del archivo NUEVO por donde llega hasta lo que se encontró (nunca una página tapada: esas son solo imagen)
+  const alcanza = (ini, meta) => {                     // ¿se llega a meta desde ini sin subir a la página ni al padre?
+    const vistos = new Set(), pila = [ini];
+    while (pila.length) {
+      const o = pila.pop();
+      if (o instanceof PDFRef) { if (o === meta || String(o) === String(meta)) return true; if (vistos.has(o)) continue; vistos.add(o); pila.push(nd.context.lookup(o)); }
+      else if (o instanceof PDFDict) { for (const [k, v] of o.entries()) if (!['Parent', 'P', 'Prev', 'Next', 'Dest'].includes(k.decodeText())) pila.push(v); }
+      else if (o instanceof PDFArray) pila.push(...o.asArray());
+      else if (o instanceof PDFStream) pila.push(o.dict);
     }
+    return false;
+  };
+  const nom = s => ({Widget: 'un campo', Stamp: 'un sello', FreeText: 'un texto libre', Text: 'una nota', Link: 'un enlace', Highlight: 'un resaltado', Popup: 'una nota emergente'})[s] || 'una anotación' + (s ? ' (' + s + ')' : '');
+  try {
+    const pgs = nd.getPages();
+    for (let i = 0; i < pgs.length; i++) {
+      const nodo = pgs[i].node, an = nodo.lookupMaybe(N('Annots'), PDFArray);
+      if (an) for (let k = 0; k < an.size(); k++) { if (alcanza(an.get(k), fuga.ref)) { const d = an.lookupMaybe(k, PDFDict); return `la página ${i + 1}, en ${nom(d && d.has(N('Subtype')) ? String(d.get(N('Subtype'))).slice(1) : '')}`; } }
+      const c = nodo.get(N('Contents')); if (c && alcanza(c, fuga.ref)) return `la página ${i + 1}, en el contenido de la página`;
+      const r = nodo.get(N('Resources')); if (r && alcanza(r, fuga.ref)) return `la página ${i + 1}, en un recurso de la página (una imagen, un formulario o una capa)`;
+    }
+    const campos = nd.catalog.get(N('AcroForm')); if (campos && alcanza(campos, fuga.ref)) return 'un campo de formulario';
   } catch {}
   return '';
 }
@@ -3318,7 +3331,7 @@ async function aplicarRed() {
       const pista = 'Prueba a aplanar el formulario, a borrar las notas o anotaciones que se refieren a esa página, o a tapar también las páginas que repiten ese contenido.';
       for (const [ref, o] of nd.context.enumerateIndirectObjects()) if (o instanceof PDFDict && String(o.get(N('Type'))) === '/Page' && !vivas.has(ref)) throw new Error('el archivo conservaría una copia de una página tapada (por un enlace, un campo o una anotación), así que no apliqué nada. ' + pista);
       const fuga = buscarFugas(nd, T.terminos, T.crudos);
-      if (fuga) throw new Error(`el texto ${fuga.crudo ? 'de una página tapada' : '«' + fuga.t.slice(0, 40) + '» de una página tapada'}${await dondeEsta(fuga, pgs)} seguiría dentro del archivo (en un formulario, una anotación, una capa o un recurso compartido). No apliqué nada. ${pista}`);
+      if (fuga) throw new Error(`el texto ${fuga.crudo ? 'de una página tapada' : '«' + fuga.t.slice(0, 40) + '» de una página tapada'} seguiría dentro del archivo${dondeEsta(fuga, nd) ? ', en ' + dondeEsta(fuga, nd) : ' (en un formulario, una anotación, una capa o un recurso compartido)'}. No apliqué nada. ${pista}`);
       const out = await nd.save({updateFieldAppearances: false});
       const chk = await pdfjsLib.getDocument({data: out.slice(), isEvalSupported: false}).promise;   // comprobación: esas páginas ya no tienen texto
       try {
