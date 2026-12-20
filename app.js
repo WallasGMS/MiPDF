@@ -1382,6 +1382,7 @@ function modoFirma(m) {
   $('stinta-fila').hidden = m === 'i';
   if (m === 'e') { pintarEscrita(); $('stext').focus(); }
   if (m === 'f') pintarFecha();
+  $('suse').disabled = m === 'i' && !Sg.res;                  // sin firma recortada no hay nada que usar
   if (m === 'i') pintarImg();
 }
 function cambiaTipo(t) {
@@ -1404,7 +1405,7 @@ function cambiaTipo(t) {
   pintarMias(); pintarPad(); modoFirma(T.modos.includes(Sg.modo) ? Sg.modo : T.modos[0]);
 }
 function abrirFirma(tipo) {
-  Sg.trazos = []; Sg.an = null; Sg.res = null; encR = null; $('ssave').checked = true; $('serr').textContent = '';
+  $('suse').disabled = false; Sg.trazos = []; Sg.an = null; Sg.res = null; encR = null; $('ssave').checked = true; $('serr').textContent = '';
   $('simgctl').hidden = true; $('simgenc').hidden = true; $('simgprev').hidden = false; $('simgenc-ok').hidden = true; $('simgenc-btn').hidden = false; $('simgn').textContent = ''; $('simgayuda').hidden = false;
   $('sfmt').innerHTML = FECHAS.map(([n], k) => `<option value="${k}">${esc(n)}</option>`).join(''); const h = new Date(); $('sdia').value = `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`;
   swatches($('sink'), tinta, c => { cfg.ann.firmar.color = c; saveCfg(); pintarPad(); pintarEscrita(); pintarFecha(); });
@@ -1441,8 +1442,9 @@ function pintarImg() {
     const x = iprev.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, iprev.width, iprev.height);
     let r;
     try { r = Sg.res = fiQuitarFondo(Sg.an, +$('sthr').value, tintaImg()); }
-    catch (e) { Sg.res = null; $('serr').textContent = 'No pude quitar el fondo con ese ajuste: mueve el control o encuadra mejor el papel.'; return; }
-    if (!r) { $('serr').textContent = 'No encuentro tinta con ese ajuste: mueve el control hacia la izquierda.'; return; }
+    catch (e) { Sg.res = null; $('suse').disabled = true; $('serr').textContent = 'No pude quitar el fondo con ese ajuste: mueve el control o encuadra mejor el papel.'; return; }
+    $('suse').disabled = !r;
+    if (!r) { $('serr').textContent = 'No encuentro tinta con este ajuste. Prueba con el control más a la izquierda o con otra foto.'; return; }
     $('serr').textContent = '';
     const t = document.createElement('canvas'); t.width = r.w; t.height = r.h; t.getContext('2d').putImageData(new ImageData(r.rgba, r.w, r.h), 0, 0);
     const k = Math.min((iprev.width - 40) / r.w, (iprev.height - 30) / r.h, 3); x.imageSmoothingQuality = 'high';
