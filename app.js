@@ -21,6 +21,8 @@ function cargarPL() {
 
 // ---------- iconos ----------
 const ICONS = {
+  mdfile:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 17v-4l2 2 2-2v4"/>',
+  pptx:'<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
   compare:'<rect x="3" y="4" width="10" height="16" rx="1.5"/><rect x="11" y="4" width="10" height="16" rx="1.5"/>',
   code:'<path d="m8 8-5 4 5 4M16 8l5 4-5 4M14 4l-4 16"/>',
   save:'<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3M8 21v-7h8v7"/>',
@@ -3397,6 +3399,9 @@ function limpiarHuerfanos(d) {                        // pdf-lib guarda también
   for (const [ref] of [...cx.enumerateIndirectObjects()]) if (!vivo.has(ref)) cx.delete(ref);
 }
 let cmpP = null;
+const convertirCargar = () => cvP ||= extraerCargar().then(() => cargarScript('tablas.js')).then(() => cargarScript('texto-md.js')).then(() => cargarScript('convertir.js')).catch(e => { cvP = null; throw e; });
+let cvP = null;
+const convertirCmd = nombre => hacer(async () => { if (!pdf) return; await convertirCargar(); if (!await aplicarTodo()) return; globalThis[nombre](); });
 const comprimirCargar = () => cmpP ||= extraerCargar().then(() => cargarScript('comprimir.js')).catch(e => { cmpP = null; throw e; });
 const comprimir = hacer(async () => { if (!pdf) return; await comprimirCargar(); comprimirDialogo(); });
 async function reparar() {                             // elige un archivo (puede no abrirse) y lo repara; no hace falta tener un documento abierto
@@ -3455,6 +3460,8 @@ const CMD = [
   {g: 'Modificar el documento', ic: 'bolt', t: 'Reparar PDF…', d: 'Intenta recuperar un PDF dañado que no se abre bien.', f: () => repararCmd(), libre: true, kw: 'dañado roto corrupto recuperar arreglar'},
   {g: 'Texto', ic: 'scan', t: 'Reconocer texto (OCR)', d: 'Hace buscable y seleccionable el texto de un PDF escaneado, sin salir de tu computadora.', f: () => ocrAbrir(), edita: true, kw: 'ocr escaneado escaner reconocer texto imagen buscar copiar'},
   {g: 'Texto', ic: 'notext', t: 'Quitar texto', d: 'Borra solo las letras de las páginas y deja imágenes, sellos, logotipos y dibujos.', f: () => extraerHerr('quitarTextoDialogo')(), edita: true, kw: 'borrar eliminar texto letras limpiar sin texto marca de agua'},
+  {g: 'Convertir', ic: 'mdfile', t: 'PDF a Markdown o texto', d: 'Saca el texto con títulos, listas, tablas y enlaces en un archivo .md o .txt, o cópialo. Sin IA.', f: convertirCmd('convertirTextoDialogo'), kw: 'markdown md texto txt convertir exportar extraer tablas titulos pdf a texto'},
+  {g: 'Convertir', ic: 'pptx', t: 'PDF a PowerPoint', d: 'Crea una presentación .pptx con una diapositiva por página: idéntica (imagen) o con texto editable (beta).', f: convertirCmd('convertirPptxDialogo'), kw: 'powerpoint pptx presentacion diapositivas convertir exportar'},
   {g: 'Imágenes', ic: 'images', t: 'Extraer imágenes', d: 'Saca las fotos, logotipos y sellos que son imágenes dentro del PDF.', f: () => extraerHerr('imagenesDialogo')(), kw: 'extraer imagenes fotos logo sello guardar jpg png'},
   {g: 'Imágenes', ic: 'crop', t: 'Recortar zona como imagen', d: 'Guarda un logotipo, sello o dibujo como PNG transparente, sin texto.', f: () => extraerHerr('zonaDialogo')(), kw: 'recortar zona logo sello marca de agua dibujo vectorial png transparente captura'},
   {g: 'Imágenes', ic: 'download', t: 'Exportar páginas sin texto', d: 'Guarda páginas como PNG sin letras y con fondo transparente.', f: () => extraerHerr('paginaSinTextoDialogo')(), kw: 'png sin texto transparente fondo'},

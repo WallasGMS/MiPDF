@@ -365,7 +365,11 @@ ipcMain.handle('save-gen-lote', (_e, items) => {
   if (!s) return { error: 'La operación ya terminó. Vuelve a intentarlo.' };
   if (!Array.isArray(items) || !items.length || items.length > s.restan) return { error: 'Uno de los archivos no es válido.' };
   const lista = [];
-  for (const f of items) { const n = nombreGen(f); if (!n) return { error: 'Uno de los archivos no es válido.' }; s.bytes += f.data.length; lista.push([n, f.data]); }
+  for (const f of items) {
+    const n = nombreGen(f); if (!n) return { error: 'Uno de los archivos no es válido.' };
+    if (f.sub !== undefined && (f.sub !== 'imagenes' || f.tipo !== 'imagen' || s.uno)) return { error: 'Uno de los archivos no es válido.' };   // solo las imágenes de «PDF a Markdown» van a la subcarpeta imagenes
+    s.bytes += f.data.length; lista.push([n, f.data, f.sub === 'imagenes']);
+  }
   if (s.bytes > MAX_GEN) return { error: 'Es demasiado grande para guardarlo de una vez. Elige menos imágenes.' };
   try {
     const nombres = [];
@@ -373,7 +377,10 @@ ipcMain.handle('save-gen-lote', (_e, items) => {
       const ext = path.extname(lista[0][0]), cand = s.uno.replace(/\.[^.\\/]*$/, '') + ext, d = path.dirname(cand);
       const destino = cand !== s.uno && fs.existsSync(cand) ? path.join(d, libre(d, path.basename(cand))) : cand;   // si se cambió la extensión, no se pisa un archivo que ya estaba
       escribirSeguro(destino, lista[0][1]); nombres.push(path.basename(destino));
-    } else for (const [n, d] of lista) nombres.push(escribirNuevo(s.dir, n, d));
+    } else for (const [n, d, sub] of lista) {
+      let dir = s.dir; if (sub) { dir = path.join(s.dir, 'imagenes'); fs.mkdirSync(dir, { recursive: true }); }
+      nombres.push(escribirNuevo(dir, n, d));
+    }
     s.restan -= items.length;
     return { n: nombres.length, nombres, name: nombres[0] };
   } catch (e) { return { error: 'No se pudo guardar: ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'no tienes permiso para escribir ahí.' : e.code === 'ENOSPC' ? 'no hay espacio en el disco.' : 'revisa la carpeta elegida.') }; }

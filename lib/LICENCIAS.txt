@@ -7,6 +7,7 @@ Componentes de terceros incluidos en Mi PDF
   Son subconjuntos del original: latín, latín extendido, griego, cirílico, puntuación y moneda (pyftsubset de fonttools; sin renombrar glifos).
 - pdf.js 3.11.174 (lib/pdf.min.js, lib/pdf.worker.min.js). Licencia Apache 2.0.
 - pdf-lib 1.17.1 (lib/pdf-lib.min.js). Licencia MIT.
+- JSZip 3.10.1 (lib/jszip.min.js, 95 KB; incluye pako, MIT). Licencia doble MIT o GPLv3: se usa bajo MIT (lib/LICENSE-jszip.txt). Escribe el .pptx (PDF a PowerPoint).
 - OCR (Mi PDF 1.4): todo se ejecuta en local, sin red. Texto completo de la licencia Apache 2.0 en lib/ocr/LICENSE-Apache-2.0.txt
   y de la licencia BSD de 2 cláusulas de Leptonica en lib/ocr/LICENSE-Leptonica-BSD2.txt.
   * tesseract.js 7.0.0 (node_modules/tesseract.js, solo la parte para Node). Licencia Apache 2.0. https://github.com/naptha/tesseract.js
