@@ -17,6 +17,7 @@ const cmEsperar = () => new Promise(r => setTimeout(r));
 async function compararAbrir(libre) {
   if (C) return;
   if (!libre && !pdf) return toast('Abre un PDF para compararlo con otro.');
+  const actual = true, nombre0 = name, datos0 = bytes, cif0 = cif, clave0 = claveLect;       // el documento abierto se fija ahora, antes de cualquier espera
   let elegidos;
   if (libre) {
     const r = await api.openFiles({filtro: 'pdf', multi: true}); if (!r) return;
@@ -32,25 +33,31 @@ async function compararAbrir(libre) {
   } else {
     const r = await api.openFiles({filtro: 'pdf', multi: false}); if (!r) return;
     if (!r.files.length) return toast(r.errors[0] || 'No se pudo leer ese archivo.');
-    elegidos = [{actual: true, name, data: bytes}, r.files[0]];
+    elegidos = [{actual, name: nombre0, data: datos0, cif: cif0, clave: clave0}, r.files[0]];
   }
   await compararDocs(elegidos);
 }
 // elegidos = [{actual?, name, data}, {name, data}]: abre los dos, los lee y muestra la vista (también lo usan las pruebas)
+// Mientras se lee o se muestra la comparación, abrir otro PDF se deja en cola (ocrEspera) y lo protegido no puede acabar en otro documento
+const cmFijar = () => { ocrAbierto = true; };
+const cmSoltar = () => { ocrAbierto = false; const f = ocrCola; ocrCola = null; if (f) setTimeout(f, 0); };
 async function compararDocs(elegidos) {
   if (C) return;
+  C = {cargando: true}; cmFijar();                  // antes de cualquier await: no pueden empezar dos comparaciones ni cambiar el documento por debajo
   const docs = [];
   try {
     for (const f of elegidos) {
       const D = {name: f.name || 'documento.pdf', actual: !!f.actual, data: null, doc: null, pags: [], n: 0, ocr: false};
       docs.push(D);
-      if (D.actual) { D.data = bytes; D.doc = await abrirPdfjs(bytes); }
+      D.cif = f.cif || null; D.prot = !!f.cif;
+      if (D.actual) { D.data = f.data; D.clave = f.clave; D.doc = await pdfjsLib.getDocument({data: f.data.slice(), isEvalSupported: false, password: f.clave}).promise; }
       else {
         let datos = f.data;
         if (esCifrado(datos)) {
+          D.prot = true;
           const r = await descifrar({name: D.name, data: datos});
           if (!r) throw aviso('Sin la contraseña no se puede comparar «' + cmCorta(D.name, 40) + '».');
-          datos = r.data; D.clave = r.clave;
+          datos = r.data; D.clave = r.clave; D.cif = r.cif || null;
         }
         D.data = datos;
         try { D.doc = await pdfjsLib.getDocument({data: datos.slice(), isEvalSupported: false, password: D.clave}).promise; }
@@ -65,7 +72,7 @@ async function compararDocs(elegidos) {
     if (!r) { cmDestruir(); return; }
   } catch (e) {
     for (const D of docs) { try { D.doc && D.doc.destroy(); } catch {} }
-    C = null; toast(e.userMsg || e.completo ? e.message : 'No se pudo comparar: ' + e.message); return;
+    C = null; cmSoltar(); toast(e.userMsg || e.completo ? e.message : 'No se pudo comparar: ' + e.message); return;
   }
   cmAbrirVista();
 }
@@ -225,12 +232,12 @@ function cmAbrirVista() {
 }
 function cmCerrado() {
   if (!C) return;
-  const c = C; C = null; clearTimeout(c.rt); c.gen++; c.ro && c.ro.disconnect(); c.obs && c.obs.forEach(o => o.disconnect());
+  const c = C; C = null; cmSoltar(); clearTimeout(c.rt); c.gen++; c.ro && c.ro.disconnect(); c.obs && c.obs.forEach(o => o.disconnect());
   for (const t of c.tareas) { try { t.cancel(); } catch {} }
   c.dlg.remove();
   for (const D of [c.A, c.B]) { try { D.doc.destroy(); } catch {} D.pags = []; }
 }
-function cmDestruir() { const c = C; C = null; if (!c) return; for (const D of [c.A, c.B]) { try { D.doc.destroy(); } catch {} } }
+function cmDestruir() { const c = C; C = null; cmSoltar(); if (!c) return; for (const D of [c.A, c.B]) { try { D.doc.destroy(); } catch {} } }
 function cmAvisar(t) { if (C && C.dlg) { const l = C.dlg.querySelector('#cmp-live'); l.textContent = ''; setTimeout(() => { l.textContent = t; }, 30); } }
 function cmModo(m) { if (C.modo === m) return; C.modo = m; cmPintar(); }
 function cmPintarBotones() {
@@ -474,6 +481,7 @@ function cmMarcar(mover, soloMarcas) {
 // ---------- informe ----------
 // los bytes del informe (con barra de progreso y Cancelar); null si se cancela
 async function cmInformeBytes(c) {
+  if (CMP.cifInforme(c.A, c.B).bloqueado) throw aviso('No se puede crear el informe: uno de los PDF tiene restricciones que Mi PDF no pudo quitar y la copia no se podría proteger igual.');
   await cargarPL();
   const bor = c.filas.filter(f => f.t === 'borrada').slice(0, 30), imgs = []; let salida = null;
   const r = await tarea({titulo: 'Creando el informe', total: bor.length + 1, unidad: 'Paso', paso: async i => {
@@ -495,7 +503,8 @@ async function cmInforme() {
   c.ocupado = true; const btn = c.dlg.querySelector('#cmp-inf'); btn.disabled = true;
   try {
     let data = await cmInformeBytes(c); if (!data) return cmAvisar('Informe cancelado. No se guardó nada.');
-    if ((c.A.actual || c.B.actual) && typeof conProteccion === 'function') data = await conProteccion(data);
+    const pc = CMP.cifInforme(c.A, c.B);                       // lo protegido sigue protegido: el informe lleva la protección del nuevo y, si no la tiene, la del anterior
+    if (pc.cif) { data = await conProteccion(data, pc.cif); if (pc.distinta) toast('Los dos PDF tenían contraseña distinta: el informe usa la del nuevo.'); }
     const nombre = 'Comparación - ' + c.B.name.replace(/\.pdf$/i, '') + '.pdf', res = await api.save(data, nombre);
     if (!res) return cmAvisar('No se guardó el informe.');
     if (typeof res === 'object' && res.error) throw aviso(res.error);

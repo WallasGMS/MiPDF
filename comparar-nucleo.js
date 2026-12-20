@@ -143,5 +143,11 @@
     return filas;
   };
 
+  // protección del informe: lo protegido sigue protegido. {cif, distinta, bloqueado}: bloqueado = hay un PDF protegido y no hay forma de proteger la copia
+  CMP.cifInforme = (A, B) => {
+    const cif = B.cif || A.cif || null;
+    return {cif, distinta: !!(A.cif && B.cif && A.cif.abrir !== B.cif.abrir), bloqueado: !!((A.prot || B.prot) && !cif)};
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = CMP; else G.CMP = CMP;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -769,9 +769,9 @@ async function subdoc(doc, idx, titulo, srcBytes = bytes) {
 }
 const base = () => name.replace(/\.pdf$/i, '');
 // Las copias que salen de un PDF protegido (extraer, dividir) llevan la misma protección: si no, serían una forma de saltársela.
-async function conProteccion(data) {
-  if (!cif || cif.mantener === false) return data;
-  const e = await api.qpdfEncrypt({data, abrir: cif.abrir, owner: cif.owner || crypto.randomUUID(), info: cif.info, linearize: !!cif.lineal});
+async function conProteccion(data, c = cif) {
+  if (!c || c.mantener === false) return data;
+  const e = await api.qpdfEncrypt({data, abrir: c.abrir, owner: c.owner || crypto.randomUUID(), info: c.info, linearize: !!c.lineal});
   if (!e || !e.data) throw aviso(e && e.error || 'No se pudo proteger la copia. Quita la protección del documento («Quitar la protección») si quieres guardarla sin contraseña.');
   return new Uint8Array(e.data);
 }

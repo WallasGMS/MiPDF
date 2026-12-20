@@ -50,4 +50,13 @@ function alinea(A, B) { const x = bolsas([...A, ...B]), nA = A.length, sim = (i,
   const t0 = Date.now(), al = alinea(A, B); let nd = 0; for (const p of al.pares) { const a = CMP.tokenizar(A[p.a]).map(t => t.k), b = CMP.tokenizar(B[p.b]).map(t => t.k), ids = new Map(), id = k => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1), r = CMP.myers(a.map(id), b.map(id)); nd += CMP.hunks(r.delA, r.insB).length; }
   const ms = Date.now() - t0; ok(al.pares.length === 300 && nd === 15, `300 páginas: ${al.pares.length} pares, ${nd} cambios`); ok(ms < 3000, `300 páginas en ${ms} ms`); console.log(`300 páginas alineadas y comparadas en ${ms} ms`); }
 
+// 6) protección del informe (C2): el contenido de un PDF protegido nunca sale sin protección
+{ const ca = {abrir: 'a'}, cb = {abrir: 'b'};
+  ok(CMP.cifInforme({cif: ca, prot: true}, {}).cif === ca, 'solo el anterior protegido: el informe lleva su protección');
+  ok(CMP.cifInforme({}, {cif: cb, prot: true}).cif === cb, 'solo el nuevo');
+  const dos = CMP.cifInforme({cif: ca, prot: true}, {cif: cb, prot: true}); ok(dos.cif === cb && dos.distinta, 'los dos con contraseña distinta: la del nuevo y se avisa');
+  ok(!CMP.cifInforme({cif: ca, prot: true}, {cif: ca, prot: true}).distinta, 'misma contraseña: sin aviso');
+  ok(CMP.cifInforme({prot: true}, {}).bloqueado && CMP.cifInforme({}, {prot: true}).bloqueado, 'protegido que no se pudo descifrar y sin forma de proteger: se bloquea');
+  const libre = CMP.cifInforme({}, {}); ok(!libre.cif && !libre.bloqueado, 'sin protección: informe normal'); }
+
 console.log(`${n} comprobaciones correctas`);
