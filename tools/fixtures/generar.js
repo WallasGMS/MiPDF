@@ -171,6 +171,55 @@ function zip(arch) {
     guardar('comp100a.pdf', await mk(todas));
     guardar('comp100b.pdf', await mk([...todas.filter(k => k !== 40), 101], { 10: 'CAMBIO10', 25: 'CAMBIO25', 50: 'CAMBIO50', 75: 'CAMBIO75', 90: 'CAMBIO90' })); }
 
+  // md.pdf (T9): título, subtítulos, negrita/cursiva, listas, enlace, texto en dos columnas, tabla con líneas y sin líneas, imagen, encabezado y pie repetidos,
+  // guion de fin de línea y un párrafo que sigue en la página siguiente
+  { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold), fi = await d.embedFont(StandardFonts.HelveticaOblique);
+    const W = A4[0], H = A4[1], TOTAL = 3;
+    const marco = (p, k) => { p.drawText('Informe anual 2026 - Confidencial', { x: 56, y: H - 30, size: 9, font: f, color: rgb(.4, .4, .4) }); p.drawText(`Página ${k} de ${TOTAL}`, { x: W / 2 - 30, y: 28, size: 9, font: f, color: rgb(.4, .4, .4) }); };
+    const lin = (p, x, y, partes, size = 11) => { let cx = x; for (const [t, ft] of partes) { p.drawText(t, { x: cx, y, size, font: ft }); cx += ft.widthOfTextAtSize(t, size); } return cx; };
+    // PNG de 120 x 80 hecho a mano
+    const png = (() => { const w = 120, h = 80, raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) { raw[y * (w * 3 + 1)] = 0; for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = x * 2; raw[o + 1] = y * 3; raw[o + 2] = 160; } }
+      const ch = (t, dat) => { const b = Buffer.alloc(12 + dat.length); b.writeUInt32BE(dat.length, 0); b.write(t, 4); dat.copy(b, 8); b.writeUInt32BE(crc32(Buffer.concat([Buffer.from(t), dat])), 8 + dat.length); return b; };
+      const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+      return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', ihdr), ch('IDAT', zlib.deflateSync(raw)), ch('IEND', Buffer.alloc(0))]); })();
+    // página 1
+    let p = d.addPage(A4); marco(p, 1);
+    p.drawText('Informe de pruebas', { x: 56, y: H - 90, size: 24, font: fb });
+    p.drawText('Introducción', { x: 56, y: H - 130, size: 16, font: fb });
+    const par1 = ['Este documento sirve para probar la conversión a Markdown. El texto de un pá-', 'rrafo continúa en la línea siguiente y las palabras partidas se vuelven a unir.', 'Una tercera línea cierra el primer párrafo de la página.'];
+    par1.forEach((l, k) => p.drawText(l, { x: 56, y: H - 158 - k * 15, size: 11, font: f }));
+    const y2 = H - 158 - 3 * 15 - 12;
+    lin(p, 56, y2, [['Esto es ', f], ['negrita', fb], [' y esto es ', f], ['cursiva', fi], ['.', f]]);
+    const y3 = y2 - 28; const xe = lin(p, 56, y3, [['Visita ', f]]); p.drawText('mipdf.example', { x: xe, y: y3, size: 11, font: f, color: rgb(0, 0, .8) });
+    const wl = f.widthOfTextAtSize('mipdf.example', 11);
+    p.node.addAnnot(d.context.register(d.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [xe, y3 - 3, xe + wl, y3 + 11], Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of('https://mipdf.example/ayuda') } })));
+    p.drawText('Apartado con lista', { x: 56, y: y3 - 40, size: 16, font: fb });
+    let yl = y3 - 68;
+    for (const [m, t] of [['•', 'Primer elemento con viñeta'], ['•', 'Segundo elemento con viñeta'], ['-', 'Tercero con guion'], ['1.', 'Primer paso numerado'], ['2.', 'Segundo paso numerado'], ['a)', 'Opción con letra'], ['b)', 'Otra opción con letra']]) {
+      p.drawText(m, { x: 62, y: yl, size: 11, font: f }); p.drawText(t, { x: 80, y: yl, size: 11, font: f }); yl -= 16;
+    }
+    // página 2: dos columnas + tabla con líneas
+    p = d.addPage(A4); marco(p, 2);
+    p.drawText('Dos columnas', { x: 56, y: H - 80, size: 16, font: fb });
+    const izq = ['La columna izquierda empieza aquí y', 'sigue durante varias líneas seguidas', 'sin mezclarse con la columna de la', 'derecha, aunque estén a la misma', 'altura en la página.', 'Termina con esta línea de cierre.'];
+    const der = ['La columna derecha cuenta otra cosa', 'distinta: debe leerse después de la', 'izquierda completa y no línea a', 'línea mezclada con ella.', 'Aquí acaba el texto de la columna', 'derecha de la prueba.'];
+    izq.forEach((l, k) => p.drawText(l, { x: 56, y: H - 110 - k * 15, size: 11, font: f })); der.forEach((l, k) => p.drawText(l, { x: 320, y: H - 110 - k * 15, size: 11, font: f }));
+    p.drawText('Tabla con líneas', { x: 56, y: H - 250, size: 16, font: fb });
+    const datos = [['Producto', 'Unidades', 'Precio'], ['Lápiz', '10', '1,20'], ['Cuaderno', '5', '3,50'], ['Goma', '8', '0,75']], x0 = 56, yt = H - 270;
+    datos.forEach((fi2, r) => { fi2.forEach((c, j) => p.drawText(c, { x: x0 + 6 + j * 120, y: yt - 15 - r * 22, size: 11, font: r ? f : fb })); p.drawLine({ start: { x: x0, y: yt - r * 22 }, end: { x: x0 + 360, y: yt - r * 22 }, thickness: .7 }); });
+    p.drawLine({ start: { x: x0, y: yt - 88 }, end: { x: x0 + 360, y: yt - 88 }, thickness: .7 }); for (let j = 0; j <= 3; j++) p.drawLine({ start: { x: x0 + j * 120, y: yt }, end: { x: x0 + j * 120, y: yt - 88 }, thickness: .7 });
+    p.drawText('Un párrafo que empieza al final de esta página y sigue en la', { x: 56, y: 120, size: 11, font: f });
+    // página 3: sigue el párrafo, tabla sin líneas e imagen
+    p = d.addPage(A4); marco(p, 3);
+    p.drawText('siguiente, sin punto final en medio, para comprobar que se une.', { x: 56, y: H - 80, size: 11, font: f });
+    p.drawText('Tabla sin líneas', { x: 56, y: H - 130, size: 16, font: fb });
+    [['Mes', 'Ventas', 'Gastos'], ['Enero', '1.200', '800'], ['Febrero', '1.450', '910'], ['Marzo', '1.100', '700']].forEach((fi2, r) => fi2.forEach((c, j) => p.drawText(c, { x: 56 + j * 110, y: H - 160 - r * 18, size: 11, font: r ? f : fb })));
+    p.drawText('Imagen', { x: 56, y: H - 250, size: 16, font: fb });
+    p.drawImage(await d.embedPng(png), { x: 56, y: H - 390, width: 180, height: 120 });
+    p.drawText('Pie de la imagen.', { x: 56, y: H - 410, size: 11, font: f });
+    d.setTitle('Prueba de Markdown');
+    guardar('md.pdf', await d.save()); }
+
   // tabla.pdf: con líneas, sin líneas y con celdas combinadas
   { const d = await nuevo(), f = await d.embedFont(StandardFonts.Helvetica), fb = await d.embedFont(StandardFonts.HelveticaBold), p = d.addPage(A4);
     const datos = [['Producto', 'Unidades', 'Precio', 'Total'], ['Lápiz', '10', '1,20', '12,00'], ['Cuaderno', '5', '3,50', '17,50'], ['Goma', '8', '0,75', '6,00']];
