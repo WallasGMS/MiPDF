@@ -87,7 +87,8 @@ function fiAnalizar(px, w, h) {
     const cuantil = q => { let s = 0; for (let v = 0; v < 256; v++) { s += todo[v]; if (s >= q * n) return v; } return 255; };
     const med = cuantil(.5), dev = new Float64Array(256); for (let v = 0; v < 256; v++) dev[Math.abs(v - med)] += todo[v];
     let s = 0, mad = 0; for (let v = 0; v < 256; v++) { s += dev[v]; if (s >= n * .5) { mad = v; break; } }
-    const piso = Math.min(.45, (med + 3.2 * 1.4826 * mad) / 255); if (piso > auto) auto = piso; }
+    const piso = Math.min(.45, (med + 3.2 * 1.4826 * mad) / 255);
+    if (piso > auto) auto = piso; }
   return {w, h, px, dn, auto, src: {px, w, h}};
 }
 
@@ -124,7 +125,7 @@ function fiQuitarFondo(an, pos, tinta) {
     if (!firmes[e]) return true;
     if (areas[e] >= Math.max(minimo, mayor * .02)) return false;
     const c = cajas[e], compacto = c.bx1 - c.bx0 < 3 * Math.sqrt(areas[e]) + 2 && c.by1 - c.by0 < 3 * Math.sqrt(areas[e]) + 2;
-    return !(compacto && picos[e] >= 230 && sumas[e] / areas[e] >= mediaMayor * .8 && areas[e] >= 4);
+    return !(compacto && picos[e] >= 230 && sumas[e] / areas[e] >= mediaMayor * .8 && firmes[e] >= 5);   // al menos 5 puntos firmes: la mota de 2×2 px no cuenta, el punto de una i sí
   };
   // el borde de la mesa o del papel: un trozo grande que toca el borde de la foto no es firma
   const borde = e => { const c = cajas[e]; return (c.bx0 === 0 || c.by0 === 0 || c.bx1 === w - 1 || c.by1 === h - 1) && (areas[e] > n * .005 || c.bx1 - c.bx0 + 1 > w * .35 || c.by1 - c.by0 + 1 > h * .35); };
