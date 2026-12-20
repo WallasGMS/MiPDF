@@ -307,6 +307,18 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
   - Quitar texto con «Conservar marcas» conserva la marca nueva.
   - Detectar márgenes en `texto.pdf` deja 3 mm ± 1 mm alrededor del texto.
 
+**Hecho (T5)**
+- `marcas.js` (perezoso, `marcasCargar`): marca de agua, números de página y «Quitar marcas de agua de Mi PDF»; en app.js solo quedan los cargadores y el botón «Detectar márgenes» de Recortar.
+- **Marca de agua**: pestañas Texto/Imagen; fuente Helvetica/Times/Courier/Noto (negrita y cursiva; cursiva de Noto inclinada), tamaño, color, opacidad, ángulo 0/45/−45/90/otro; imagen PNG/JPG con escala en % del ancho y opacidad; posición 9 + margen, o mosaico con separación (retícula girada con el ángulo, tope de 4000 repeticiones); capa encima/debajo (aviso si hay escaneos y va debajo); rango opcional además de elegidas/actual/todas. Se dibuja en un Form XObject por página con `/PieceInfo /ADBE_CompoundType /Private /Watermark` y `/Artifact <</Type/Pagination/Subtype/Watermark>> BDC … EMC`. Los flujos añadidos llevan `/MiPDFMarca <id>` (el mismo en inicio y fin) para poder quitarlos.
+- **Números**: plantillas «1», «Página 1», «Página 1 de N», «1 / N»; estilos 1,2,3 / i,ii / I,II / a,b / A,B; fuente/negrita/cursiva/tamaño/color/opacidad; 6 posiciones; páginas enfrentadas (las pares se espejan); márgenes horizontal y vertical; «No numerar las primeras N»; «Empezar a contar en». El número sale de la posición de la página en el documento y `{total}` es el último número usado. `/Artifact <</Type/Pagination/Subtype/Header|Footer>>`.
+- **Recortar**: «Detectar márgenes» (50 ppp, luminosidad < 250, +3 mm); en varias páginas «la unión» o «cada página la suya».
+- Pruebas: marca en 10 páginas (qpdf 0, un Ctrl+Z, bytes idénticos); BDC/PieceInfo presentes; capa debajo = primer flujo; mosaico a 45° con las 9 zonas cubiertas en A4 y en una página girada; las 9 posiciones en las 4 páginas de `girado.pdf` (0°, 90°, 270°, 180°); marca de imagen PNG con alfa; texto Unicode con Noto; Times con griego cae a Noto; «Quitar texto → Conservar marcas» conserva la marca nueva; «Quitar marcas» deja los números; salto, romanos, letras, enfrentadas, margen 40 mm exactos; Detectar márgenes en `texto.pdf` deja 3 mm con diferencias ≤ 0,4 mm; «cada página la suya» da una caja por página.
+
+**Límites conocidos (T5)**
+- «Quitar marcas de agua de Mi PDF» solo quita las que hizo Mi PDF (las de otros programas se conservan; «Quitar texto → Conservar marcas» sí las respeta).
+- Los números de página no se quitan con ese comando (son artefactos de paginación, no marcas de agua).
+- La cursiva de Noto Sans es una inclinación de 12°.
+
 #### T6 · Firmar y editar v2
 - **Firma**: pestañas Dibujar | Escribir | **Imagen** (PNG/JPG; «Quitar el fondo blanco» con umbral ajustable y vista previa sobre damero). Tipos: Firma / **Iniciales** / Nombre / Fecha (formatos dd/mm/aaaa, «18 de diciembre de 2026»). «Colocar en todas las páginas / en estas páginas» (misma posición relativa).
 - **Texto** (herramienta T): fuente (Helvetica, Times, Courier, Noto), tamaño 6–96, negrita, cursiva, color y alineación; se recuerdan entre usos.

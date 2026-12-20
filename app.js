@@ -2177,6 +2177,7 @@ function recortar() {
   if (!pdf) return;
   let getIdx = () => [], k = 1, W = 1, H = 1;       // k = píxeles de la vista previa por punto
   const M = {t: 0, b: 0, l: 0, r: 0};                 // márgenes en pt, de la vista
+  let porPag = null;                                  // márgenes detectados página por página (modo «cada página la suya»); null = vale M para todas
   const ids = ['t', 'b', 'l', 'r'], inp = x => $('cr-' + x);
   const ponCaja = (forzar) => {
     const el = $('cr-box'); if (!el) return;
@@ -2188,6 +2189,8 @@ function recortar() {
     const izq = campos(box, `<p>Arrastra sobre la página para elegir lo que se queda, o escribe los márgenes que quieres quitar.</p>
       <div class="two"><label class="fld"><span>Arriba (mm)</span><input type="number" id="cr-t" min="0" step="any"></label><label class="fld"><span>Abajo (mm)</span><input type="number" id="cr-b" min="0" step="any"></label></div>
       <div class="two"><label class="fld"><span>Izquierda (mm)</span><input type="number" id="cr-l" min="0" step="any"></label><label class="fld"><span>Derecha (mm)</span><input type="number" id="cr-r" min="0" step="any"></label></div>
+      <div class="srow" style="padding:0"><button class="btn" id="cr-auto" type="button"><i data-i="scan"></i>Detectar márgenes</button><span class="note" id="cr-autoc" aria-live="polite"></span></div>
+      <label class="fld" id="cr-modof"${pdf.numPages > 1 ? '' : ' hidden'}><span>Al detectar en varias páginas</span><select id="cr-modo"><option value="union">La misma caja para todas (la unión)</option><option value="cada">Cada página la suya</option></select></label>
       <label class="rad"><input type="checkbox" id="cr-q"> Quitar el recorte (volver al tamaño original)</label>
       <p class="note">El contenido recortado no se borra: solo deja de verse. Los márgenes se aplican igual a cada página elegida.</p>`);
     getIdx = ambito(izq, {actual: true});
@@ -2200,12 +2203,23 @@ function recortar() {
       await p.render({canvasContext: c.getContext('2d'), viewport: p.getViewport({scale: k * devicePixelRatio}), background: '#fff'}).promise; p.cleanup();
       $('cr-cap').textContent = `Página ${curPage + 1}`; ponCaja(true);
     })().catch(() => {});
-    for (const x of ids) inp(x).oninput = () => { const v = Math.max(0, pt(+inp(x).value || 0)); M[x] = v; ponCaja(); };
+    for (const x of ids) inp(x).oninput = () => { const v = Math.max(0, pt(+inp(x).value || 0)); M[x] = v; porPag = null; ponCaja(); };
+    $('cr-auto').onclick = async () => {                // mide la tinta de cada página a 50 ppp (marcas.js) y deja 3 mm de holgura
+      const b = $('cr-auto'), idx = getIdx(), cap = $('cr-autoc'); b.disabled = true;
+      try {
+        await marcasCargar(); const res = new Map();
+        for (let k = 0; k < idx.length; k++) { cap.textContent = idx.length > 1 ? `Midiendo ${k + 1} de ${idx.length}…` : 'Midiendo…'; const m = await mkDetectarMargenes(idx[k], 3); if (m) res.set(idx[k], m); await new Promise(r => setTimeout(r)); }
+        if (!res.size) { cap.textContent = 'Las páginas están en blanco: no hay nada que detectar.'; return; }
+        const l = [...res.values()], uni = {t: Math.min(...l.map(m => m.t)), b: Math.min(...l.map(m => m.b)), l: Math.min(...l.map(m => m.l)), r: Math.min(...l.map(m => m.r))};
+        Object.assign(M, uni); porPag = idx.length > 1 && $('cr-modo').value === 'cada' ? res : null; $('cr-q').checked = false; ponCaja(true);
+        cap.textContent = res.size < idx.length ? `Listo (${idx.length - res.size} en blanco, sin cambios).` : 'Listo. Puedes ajustar los márgenes a mano.';
+      } catch (e) { cap.textContent = 'No se pudo medir: ' + (e.message || e); } finally { b.disabled = false; }
+    };
     $('cr-p').onpointerdown = e => {                  // arrastrar = el rectángulo que se queda
       if (e.button) return; e.preventDefault();
       const r = $('cr-c').getBoundingClientRect(), pos = ev => ({x: Math.min(W, Math.max(0, (ev.clientX - r.left) / k)), y: Math.min(H, Math.max(0, (ev.clientY - r.top) / k))}), a = pos(e);
       $('cr-p').setPointerCapture(e.pointerId);
-      const mover = ev => { const q = pos(ev); M.l = Math.min(a.x, q.x); M.r = W - Math.max(a.x, q.x); M.t = Math.min(a.y, q.y); M.b = H - Math.max(a.y, q.y); ponCaja(); };
+      const mover = ev => { const q = pos(ev); porPag = null; M.l = Math.min(a.x, q.x); M.r = W - Math.max(a.x, q.x); M.t = Math.min(a.y, q.y); M.b = H - Math.max(a.y, q.y); ponCaja(); };
       const fin = () => { $('cr-p').removeEventListener('pointermove', mover); $('cr-p').removeEventListener('pointerup', fin); $('cr-p').removeEventListener('pointercancel', fin); };
       $('cr-p').addEventListener('pointermove', mover); $('cr-p').addEventListener('pointerup', fin); $('cr-p').addEventListener('pointercancel', fin);
     };
@@ -2215,7 +2229,7 @@ function recortar() {
     if (!quitar && (M.l + M.r > W - 10 || M.t + M.b > H - 10)) return 'Con esos márgenes no quedaría página. Reduce alguno.';
     return enDoc(d => {
       let mal = 0;
-      for (const i of idx) if (!recortarPagina(d.getPage(i), quitar ? null : M)) mal++;
+      for (const i of idx) if (!recortarPagina(d.getPage(i), quitar ? null : (porPag && porPag.get(i)) || M)) mal++;
       if (mal === idx.length) throw aviso('Con esos márgenes no queda nada de la página. Reduce alguno.');
     }, quitar ? 'Recorte quitado' : idx.length === 1 ? 'Página recortada' : `${idx.length} páginas recortadas`);
   }});
@@ -2256,58 +2270,11 @@ function ajustarAPapel() {
   }, ok: () => enDoc(async d => { const idx = getIdx(), t = $('aj-t').value; for (const i of idx) ajustarPagina(d, d.getPage(i), t); }, 'Páginas ajustadas')});
 }
 
-// --- 1. marca de agua ---
-function marcaAgua() {
-  let col = '#667085', refresca = () => {}, getIdx = () => [];
-  const dibujar = async (d, idx) => {
-    const t = $('w-t').value.trim(), size = num('w-s', 8, 400, 72), ang = num('w-a', -90, 90, 45), op = num('w-o', 5, 100, 30) / 100;
-    if (!t) throw aviso('Escribe el texto de la marca de agua.');
-    const font = await fuenteTexto(d, t, true);
-    for (const i of idx) { const pg = d.getPage(i), g = geom(pg); textoEn(pg, font, t, size, g.W / 2, g.H / 2, ang, {color: rgbHex(col), opacity: op}); }
-  };
-  dialogo({titulo: 'Marca de agua', verbo: 'Añadir marca de agua', ancho: 700, cuerpo: box => {
-    box.classList.add('cols');
-    const f = campos(box, `<label class="fld"><span>Texto</span><input type="text" id="w-t" maxlength="60" autocomplete="off" spellcheck="false"></label>
-      <div class="two"><label class="fld"><span>Tamaño (pt)</span><input type="number" id="w-s" min="8" max="400"></label>
-      <label class="fld"><span>Ángulo (°)</span><input type="number" id="w-a" min="-90" max="90" step="5"></label></div>
-      <label class="fld"><span>Opacidad: <output id="w-ov"></output></span><input type="range" id="w-o" min="5" max="100" step="5"></label>
-      <div class="fld"><span id="w-cl">Color</span><div class="og" id="w-c" role="group" aria-labelledby="w-cl"></div></div>`);
-    $('w-t').value = 'BORRADOR'; $('w-s').value = 72; $('w-a').value = 45; $('w-o').value = 30; $('w-ov').textContent = '30 %';
-    const pintaCol = () => swatches($('w-c'), () => col, c => { col = c; refresca(); pintaCol(); });
-    pintaCol();
-    getIdx = ambito(f, {actual: true, cambio: () => refresca()});
-    refresca = previa(box, () => getIdx(), dibujar);
-    f.addEventListener('input', e => { if (e.target.id === 'w-o') $('w-ov').textContent = e.target.value + ' %'; refresca(); });
-  }, ok: () => enDoc(d => dibujar(d, getIdx()), 'Marca de agua añadida')});
-}
-
-// --- 2. números de página / encabezado y pie ---
-function numeros() {
-  let refresca = () => {}, getIdx = () => [];
-  const POS = [['top-left', 'Arriba a la izquierda'], ['top-center', 'Arriba al centro'], ['top-right', 'Arriba a la derecha'], ['bottom-left', 'Abajo a la izquierda'], ['bottom-center', 'Abajo al centro'], ['bottom-right', 'Abajo a la derecha']];
-  const dibujar = async (d, idx) => {
-    const fmt = $('n-f').value, size = num('n-s', 6, 72, 10), m = pt(num('n-m', 0, 100, 12)), ini = Math.round(num('n-i', -9999, 99999, 1)), total = pdf.numPages;
-    if (!fmt.trim()) throw aviso('Escribe el texto. Por ejemplo: Página {n} de {total}');
-    const texto = k => fmt.replaceAll('{n}', ini + k).replaceAll('{total}', total), font = await fuenteTexto(d, texto(0)), [v, h] = $('tbody').querySelector('[name=pos]:checked').value.split('-');
-    idx.forEach((i, k) => {
-      const pg = d.getPage(i), g = geom(pg), t = texto(k), tw = font.widthOfTextAtSize(t, size), th = font.heightAtSize(size, {descender: false});
-      const cu = h === 'left' ? m + tw / 2 : h === 'right' ? g.W - m - tw / 2 : g.W / 2, cv = v === 'top' ? g.H - m - th / 2 : m + th / 2;
-      textoEn(pg, font, t, size, cu, cv, 0, {color: rgb(.2, .2, .2)});
-    });
-  };
-  dialogo({titulo: 'Números de página y pie', verbo: 'Añadir números de página', ancho: 700, cuerpo: box => {
-    box.classList.add('cols');
-    const f = campos(box, `<label class="fld"><span>Texto</span><input type="text" id="n-f" autocomplete="off" spellcheck="false"><small>{n} es el número de página y {total} el total.</small></label>
-      <fieldset class="fs"><legend>Posición</legend><div class="posg">${POS.map(([v, t]) => `<label class="pos ${v}"><input type="radio" name="pos" value="${v}" class="sr" aria-label="${t}"${v === 'bottom-center' ? ' checked' : ''}><span title="${t}"></span></label>`).join('')}</div></fieldset>
-      <div class="three"><label class="fld"><span>Tamaño (pt)</span><input type="number" id="n-s" min="6" max="72"></label>
-      <label class="fld"><span>Margen (mm)</span><input type="number" id="n-m" min="0" max="100"></label>
-      <label class="fld"><span>Empezar en</span><input type="number" id="n-i" min="-9999" max="99999"></label></div>`);
-    $('n-f').value = 'Página {n} de {total}'; $('n-s').value = 10; $('n-m').value = 12; $('n-i').value = 1;
-    getIdx = ambito(f, {actual: true, cambio: () => refresca()});
-    refresca = previa(box, () => getIdx(), dibujar);
-    f.addEventListener('input', () => refresca()); f.addEventListener('change', () => refresca());
-  }, ok: () => enDoc(d => dibujar(d, getIdx()), 'Números de página añadidos')});
-}
+// --- 1 y 2. marca de agua y números de página: viven en marcas.js (se carga al usarlos) ---
+let mkP = null;
+const marcasCargar = () => mkP ||= cargarPL().then(() => cargarScript('marcas.js')).catch(e => { mkP = null; throw e; });
+const marcasHerr = nombre => hacer(async () => { await marcasCargar(); const e = await globalThis[nombre](); if (typeof e === 'string') toast(e); });
+const marcaAgua = marcasHerr('marcaAguaUI'), numeros = marcasHerr('numerosUI'), quitarMarcasMarca = marcasHerr('quitarMarcasMiPdf');
 
 // --- 3. propiedades del documento ---
 function ponerInfo(d, k, v) { const info = d.getInfoDict(); if (v) info.set(N(k), PDFHexString.fromText(v)); else info.delete(N(k)); }
@@ -3357,7 +3324,8 @@ const CMD = [
   {g: 'Organizar', ic: 'reverse', t: 'Invertir el orden de las páginas', d: 'La última página pasa a ser la primera.', f: () => invertir(), edita: true, kw: 'reves ordenar al revez'},
   {g: 'Modificar el documento', ic: 'crop', t: 'Recortar páginas', d: 'Quita márgenes arrastrando un cuadro sobre la página.', f: () => recortar(), edita: true, kw: 'cortar margenes recorte cropbox'},
   {g: 'Modificar el documento', ic: 'expand', t: 'Ajustar a A4 o Carta', d: 'Cambia el tamaño del papel y reescala el contenido.', f: () => ajustarAPapel(), edita: true, kw: 'tamaño papel escalar letter'},
-  {g: 'Modificar el documento', ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto suave sobre las páginas, como «Borrador».', f: () => marcaAgua(), edita: true},
+  {g: 'Modificar el documento', ic: 'stamp', t: 'Marca de agua', d: 'Pon un texto o una imagen sobre las páginas, como «Borrador» o tu logotipo.', f: () => marcaAgua(), edita: true, kw: 'texto imagen sello borrador confidencial logo mosaico'},
+  {g: 'Modificar el documento', ic: 'stamp', t: 'Quitar marcas de agua de Mi PDF', d: 'Quita las marcas de agua que pusiste con Mi PDF.', f: () => quitarMarcasMarca(), edita: true, kw: 'borrar eliminar sello borrador'},
   {g: 'Modificar el documento', ic: 'hash', t: 'Números de página y pie', d: 'Numera las páginas o añade un encabezado.', f: () => numeros(), edita: true, kw: 'encabezado pie paginacion'},
   {g: 'Modificar el documento', ic: 'bolt', t: 'Comprimir PDF', d: 'Reduce el tamaño del archivo: baja la resolución de las imágenes y quita lo que sobra.', f: () => comprimir(), edita: true, kw: 'optimizar comprimir reducir tamaño peso linealizar'},
   {g: 'Modificar el documento', ic: 'bolt', t: 'Reparar PDF…', d: 'Intenta recuperar un PDF dañado que no se abre bien.', f: () => repararCmd(), libre: true, kw: 'dañado roto corrupto recuperar arreglar'},

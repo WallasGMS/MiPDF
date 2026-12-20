@@ -581,3 +581,10 @@ body.gridv #rail,body.gridv #opts{display:none}
 #simgenc{touch-action:none;background:#1b1f27;cursor:crosshair}
 #simgenc[hidden]{display:none}
 #simgenc-t{max-width:56%}
+
+.pos.p-t span::after{top:7px}
+.pos.p-m span::after{top:calc(50% - 2.5px)}
+.pos.p-b span::after{bottom:7px}
+.pos.p-l span::after{left:7px}
+.pos.p-c span::after{left:calc(50% - 8px)}
+.pos.p-r span::after{right:7px}

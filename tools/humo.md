@@ -54,3 +54,9 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - `enblanco.pdf`: unirlo con otro no dice «dañadas» (la hoja en blanco es a propósito). `danado-parcial.pdf` sí.
 - «Añadir imágenes como páginas»: por defecto «Como la página actual». Una imagen minúscula en «Ajustar a la imagen» da una página de al menos 144 pt de lado.
 
+## T5: marca de agua, números y recortar
+- Ctrl+K «Marca de agua»: texto «BORRADOR» a 45° con la vista previa; Mosaico (separación), «Debajo del contenido» en `texto.pdf` (el texto queda por encima), pestaña Imagen con `fotos/alfa.png`. En `girado.pdf` probar las 9 posiciones. En `escaneado.pdf` con «Debajo»: avisa de que la imagen tapa la marca.
+- «Quitar texto» con «Conservar marcas de agua» deja la marca nueva. «Quitar marcas de agua de Mi PDF» la quita y deja los números.
+- «Números de página y pie»: plantilla «Página 1 de N», «No numerar las primeras 1», estilo i, ii, páginas enfrentadas; Ctrl+Z lo deja como estaba.
+- «Recortar páginas» → «Detectar márgenes» en `texto.pdf`: ~3 mm de holgura alrededor del contenido; con `mixto.pdf` y todas las páginas, probar «la unión» y «cada página la suya».
+
