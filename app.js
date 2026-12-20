@@ -1076,7 +1076,7 @@ $('o-al').onchange = () => { A().al = $('o-al').value; saveCfg(); };
 $('o-apply').onclick = aplicarPend; $('o-disc').onclick = descartarPend;
 let cpP = null;
 const compararCargar = () => cpP ||= cargarScript('comparar-nucleo.js').then(() => cargarScript('comparar.js')).catch(e => { cpP = null; throw e; });
-const compararCmd = libre => hacer(async () => { if (!libre && !pdf) return; await compararCargar(); await compararAbrir(libre); });
+const compararCmd = libre => hacer(async () => { if (!libre && !pdf) return; if (!libre && !(await aplicarTodo())) return; await compararCargar(); await compararAbrir(libre); });
 let boP = null;
 const boCargar = () => boP ||= cargarScript('buscar-ocultar.js').catch(e => { boP = null; throw e; });
 $('o-rbus').onclick = async () => { if (!pdf) return; try { await boCargar(); boAbrir(); } catch { toast('No se pudo abrir la búsqueda. Reinstala Mi PDF.'); } };
@@ -2097,7 +2097,7 @@ const DTA = $('dtarea');
 async function tarea({titulo, total, paso, cancelar, unidad = 'Página'}) {
   let parar = false, fin = false, hechos = 0, error = null;
   const alParar = () => { if (parar) return; parar = true; $('taest').textContent = 'Cancelando…'; try { cancelar && cancelar(); } catch {} };
-  $('tatit').textContent = titulo; $('tabar').value = 0; $('taest').textContent = ''; $('tacan').disabled = false;
+  $('tatit').textContent = titulo; $('tabar').value = 0; $('taest').textContent = total ? `${unidad} 1 de ${total}` : ''; $('tacan').disabled = false;
   DTA.oncancel = e => { e.preventDefault(); alParar(); }; $('tacan').onclick = alParar;
   const mostrar = setTimeout(() => { if (!fin && !DTA.open) { DTA.showModal(); $('tacan').focus(); } }, 250);
   let t0 = performance.now();
@@ -3782,7 +3782,7 @@ api.onOpenRequest(abrirRuta);
 // ---------- atajos ----------
 const ATAJOS = [
   ['Archivo', [['Abrir un PDF', 'Ctrl+O'], ['Guardar', 'Ctrl+S'], ['Guardar como…', 'Ctrl+Mayús+S'], ['Imprimir', 'Ctrl+P'], ['Deshacer', 'Ctrl+Z']]],
-  ['Comparar PDF', [['Abrir la comparación', 'Ctrl+K → «Comparar»'], ['Cambio siguiente', 'F7'], ['Cambio anterior', 'Mayús+F7'], ['Cerrar', 'Esc']]],
+  ['Comparar PDF', [['Abrir la comparación', 'Ctrl+Mayús+M'], ['Cambio siguiente', 'F7'], ['Cambio anterior', 'Mayús+F7'], ['Cerrar', 'Esc']]],
   ['Buscar', [['Buscar en el documento', 'Ctrl+F'], ['Siguiente coincidencia', 'Enter'], ['Coincidencia anterior', 'Mayús+Enter'], ['Cerrar la búsqueda', 'Esc'], ['Ver todos los resultados', 'Botón de la lista']]],
   ['Vista', [['Pantalla completa', 'F11 (salir: F11 o Esc)'], ['Papel oscuro, sepia, contraste', 'Botón del ojo, abajo'], ['Acercar / alejar', 'Ctrl+rueda'], ['Acercar', 'Ctrl++'], ['Alejar', 'Ctrl+-'], ['Página completa', 'Ctrl+0'], ['Tamaño real (100%)', 'Ctrl+1'], ['Ajustar al ancho', 'Ctrl+2']]],
   ['Páginas', [['Elegir varias', 'Ctrl o Mayús+clic'], ['Elegir todas', 'Ctrl+A'], ['Borrar las elegidas', 'Supr'], ['Menú de la página', 'Clic derecho'], ['Mover la página elegida', 'Alt+↑ / ↓'], ['Girar a la derecha / izquierda', 'Ctrl+R / Ctrl+Mayús+R'], ['Ir a una página', 'Escribe su número']]],
@@ -3813,6 +3813,7 @@ document.addEventListener('keydown', e => {
   if (c && k === 'f') { e.preventDefault(); abrirBusqueda(); return; }
   if (c && k === 's') { e.preventDefault(); guardar(e.shiftKey); return; }
   if (c && k === 'p') { e.preventDefault(); imprimir(); return; }
+  if (c && e.shiftKey && k === 'm' && pdf) { e.preventDefault(); compararCmd(false)(); return; }
   if (e.key === 'F3' && !$('find').hidden) { e.preventDefault(); paso(e.shiftKey ? -1 : 1); return; }
   if (c && k === 'k') { e.preventDefault(); $('herr').hidden ? abrirHerr() : cerrarHerr(); return; }
   if (c && k === 'd' && pdf) { e.preventDefault(); if (tool === 'formulario' && fSel && !typing) duplicarCampo(); else propiedades(); return; }

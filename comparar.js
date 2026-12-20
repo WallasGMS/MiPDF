@@ -90,7 +90,7 @@ function cmPagina(vp, items) {
     if (it.str.trim()) prev = {q, fin: p + it.width};
     if (it.hasEOL) { cortes.push(raw.length); prev = null; }
   }
-  return {t: {vp, items}, raw, toks: CMP.tokenizar(raw, cortes), w: vp.width, h: vp.height};
+  return {t: {vp, items}, raw, cortes: new Set(cortes), toks: CMP.tokenizar(raw, cortes), w: vp.width, h: vp.height};
 }
 async function cmLeerDoc(D, i, ctl) {
   const p = await D.doc.getPage(i + 1), vp = p.getViewport({scale: 1}), tc = await p.getTextContent();
@@ -107,6 +107,12 @@ async function cmAnalizar(c) {
 }
 
 // ---------- comparación ----------
+// texto de raw[a..b) con un espacio donde acaba una línea o hay un hueco (pdf.js no los lleva en el texto)
+function cmTramo(pg, a, b) {
+  let r = '';
+  for (let i = a; i < b; i++) { if (i > a && pg.cortes && pg.cortes.has(i) && !/\s/.test(pg.raw[i - 1]) && !/\s/.test(pg.raw[i])) r += ' '; r += pg.raw[i]; }
+  return r.replace(/\s+/g, ' ');
+}
 function cmComparar(c) {
   const t0 = performance.now(), {A, B} = c, nA = A.n, nB = B.n;
   const claves = [...A.pags, ...B.pags].map(p => p.toks.map(t => t.k)), peso = CMP.pesos(claves), bolsas = claves.map(l => CMP.bolsa(l, peso));
@@ -117,17 +123,19 @@ function cmComparar(c) {
   c.al = al; c.filas = CMP.filas(al, nA, nB); c.cambios = [];
   const ids = new Map(), id = k => { let v = ids.get(k); if (v === undefined) { v = ids.size; ids.set(k, v); } return v; };
   let palDel = 0, palIns = 0;
+  // si un lado no tiene texto (escaneo) el emparejamiento por palabras no vale: no se anuncian páginas «movidas»
+  const cuenta = P => P.reduce((s, p) => s + p.toks.filter(t => CMP.esPalabra(t.k)).length, 0), sinTexto = cuenta(A.pags) < 3 || cuenta(B.pags) < 3;
   c.filas.forEach((f, fi) => {
     f.idx = fi; f.hunks = [];
     if (f.t === 'borrada') c.cambios.push({fila: fi, tipo: 'pag-borrada', texto: `Página ${f.a + 1} del anterior: borrada`, lado: 'a'});
     else if (f.t === 'nueva') c.cambios.push({fila: fi, tipo: 'pag-nueva', texto: `Página ${f.b + 1}: nueva`, lado: 'b'});
-    else if (f.t === 'movida') c.cambios.push({fila: fi, tipo: 'pag-movida', texto: `La página ${f.a + 1} del anterior ahora es la ${f.b + 1} (movida)`, lado: 'b'});
+    else if (f.t === 'movida' && !sinTexto) c.cambios.push({fila: fi, tipo: 'pag-movida', texto: `La página ${f.a + 1} del anterior ahora es la ${f.b + 1} (movida)`, lado: 'b'});
     if (f.a === null || f.b === null) return;
     const pa = A.pags[f.a], pb = B.pags[f.b], r = CMP.myers(pa.toks.map(t => id(t.k)), pb.toks.map(t => id(t.k)));
     f.parcial = r.parcial;
     for (const h of CMP.hunks(r.delA, r.insB)) {
       const ta = pa.toks.slice(h.a0, h.a1), tb = pb.toks.slice(h.b0, h.b1);
-      const sa = ta.length ? cmCorta(pa.raw.slice(ta[0].s, ta[ta.length - 1].e)) : '', sb = tb.length ? cmCorta(pb.raw.slice(tb[0].s, tb[tb.length - 1].e)) : '';
+      const sa = ta.length ? cmCorta(cmTramo(pa, ta[0].s, ta[ta.length - 1].e)) : '', sb = tb.length ? cmCorta(cmTramo(pb, tb[0].s, tb[tb.length - 1].e)) : '';
       palDel += ta.filter(t => CMP.esPalabra(t.k)).length; palIns += tb.filter(t => CMP.esPalabra(t.k)).length;
       const cambio = {fila: fi, tipo: 'texto', hunk: h, lado: ta.length && tb.length ? 'ab' : ta.length ? 'a' : 'b', ta, tb,
         texto: `Página ${f.b + 1}: ` + (sa && sb ? `«${sa}» → «${sb}»` : sa ? `se borró «${sa}»` : `se añadió «${sb}»`)};
@@ -148,7 +156,8 @@ async function cmOcr(c) {
   for (const D of lista) D.pags0 = D.pags.slice();
   const total = lista.reduce((s, D) => s + D.n, 0); let hecho = 0; const cv = document.createElement('canvas');
   const idioma = typeof OCR_IDIOMAS !== 'undefined' && OCR_IDIOMAS.some(x => x[0] === cfg.ocrLang) ? cfg.ocrLang : 'spa';
-  const ini = await api.ocrInit(idioma); if (ini.error) return toast(ini.error);
+  c.ocupado = true;
+  const ini = await api.ocrInit(idioma); if (ini.error) { c.ocupado = false; return toast(ini.error); }
   let fallo = '';
   try {
     const r = await tarea({titulo: 'Reconociendo el texto', total, unidad: 'Página', cancelar: () => api.ocrCancel().catch(() => {}), paso: async () => {
@@ -320,7 +329,7 @@ function cmPintar() {
 function cmPintarAviso() {
   const c = C, av = c.dlg.querySelector('#cmp-aviso'); av.replaceChildren(); av.hidden = true;
   if (c.modo !== 'texto') return;
-  const sin = [c.sinTextoA && !c.A.ocr ? 'el anterior' : '', c.sinTextoB && !c.B.ocr ? 'el nuevo' : ''].filter(Boolean);
+  const sin = [c.sinTextoA && !c.A.ocr ? 'anterior' : '', c.sinTextoB && !c.B.ocr ? 'nuevo' : ''].filter(Boolean);
   if (!sin.length) return;
   av.hidden = false;
   av.append(cmEl('span', {text: (sin.length === 2 ? 'Los dos PDF no tienen texto' : 'El PDF ' + sin[0] + ' no tiene texto') + ' (parece un escaneo), así que no se pueden comparar las palabras. '}),
@@ -512,6 +521,8 @@ async function cmInforme() {
   } catch (e) { const m = e.userMsg || e.completo ? e.message : 'No se pudo crear el informe: ' + e.message; toast(m); cmAvisar(m); }
   finally { if (C === c) { c.ocupado = false; btn.disabled = false; } }
 }
+// Notas de las anotaciones: PDFHexString lleva Unicode completo, solo se quitan los caracteres de control. cmLimpia es para el texto dibujado en las portadas (fuente estándar)
+const cmNota = t => String(t).replace(/[\u0000-\u001F\u007F]+/g, ' ');
 const cmLimpia = t => [...String(t).replace(/→/g, '->')].map(ch => typeof SOPORTA !== 'undefined' && !SOPORTA.test(ch) ? '?' : ch).join('').replace(/[\r\n\t]+/g, ' ');
 async function cmConstruirInforme(c, imgs) {
   let d;
@@ -523,7 +534,7 @@ async function cmConstruirInforme(c, imgs) {
     const qs = quad(vp, rs); if (!qs.length) return;
     const xs = qs.flat().map(p => p[0]), ys = qs.flat().map(p => p[1]);
     const ref = cx.register(cx.obj({Type: 'Annot', Subtype: subt, Rect: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], QuadPoints: qs.flat(2), C: color, CA: subt === 'Highlight' ? .45 : 1, F: 4,
-      Contents: PDFHexString.fromText(cmLimpia(texto).slice(0, 500)), T: autor, M: PDFString.fromDate(ahora)}));
+      Contents: PDFHexString.fromText(cmNota(texto).slice(0, 500)), T: autor, M: PDFString.fromDate(ahora)}));
     pagina.node.addAnnot(ref);
   };
   for (const f of c.filas) {
@@ -536,7 +547,7 @@ async function cmConstruirInforme(c, imgs) {
       else {                                                            // solo se borró algo: no hay nada que marcar en el nuevo; una nota en el sitio donde estaba
         const ant = cb.hunk.b0 > 0 ? pg.toks[cb.hunk.b0 - 1] : null, sig = pg.toks[cb.hunk.b0] || null, rr = ant ? cmRectas(c.B, f.b, [ant]) : sig ? cmRectas(c.B, f.b, [sig]) : [];
         const r0 = rr[0] || {x: 10, y: 10, w: 10, h: 10}, [x, y] = vp.convertToPdfPoint(ant ? r0.x + r0.w : r0.x, r0.y);
-        const ref = cx.register(cx.obj({Type: 'Annot', Subtype: 'Text', Rect: [x, y - 16, x + 16, y], Contents: PDFHexString.fromText(cmLimpia('Se borró: «' + antes + '»').slice(0, 500)), Name: 'Comment', C: [.85, .15, .15], T: autor, M: PDFString.fromDate(ahora), F: 4, Open: false}));
+        const ref = cx.register(cx.obj({Type: 'Annot', Subtype: 'Text', Rect: [x, y - 16, x + 16, y], Contents: PDFHexString.fromText(cmNota('Se borró: «' + antes + '»').slice(0, 500)), Name: 'Comment', C: [.85, .15, .15], T: autor, M: PDFString.fromDate(ahora), F: 4, Open: false}));
         pagina.node.addAnnot(ref);
       }
     }

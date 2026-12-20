@@ -680,3 +680,6 @@ dialog.cmp::backdrop{background:#000}
 .cmp-mas{color:var(--muted);font-size:12px;padding:6px}
 @media (max-width:900px){.cmp-lista{width:220px}}
 @media (prefers-reduced-motion:reduce){.cmp-pag canvas.vacio{animation:none}}
+/* Comparar PDF: el gris de apoyo sobre el escritorio claro no llegaba a 4,5:1 */
+:root:not([data-theme=dark]) :is(.cmp-cols-cab,.cmp-etq,.cmp-hueco,.cmp-leyenda){color:#4F596B}
+:root:not([data-theme=dark]) .cmp-fila.sel .cmp-etq{color:var(--ink)}

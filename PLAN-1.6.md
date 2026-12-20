@@ -610,3 +610,10 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 | Word a PDF, Excel a PDF, PDF a Excel, escanear, PDF/A, resumir | 8–8,5 (se aprueban solo si la revisión lo confirma; si no, «beta») |
 | PDF a Word, traducir conservando el diseño | 7–8 → se publican como **beta** y lo dicen en el diálogo |
 | PowerPoint a PDF y pedir firmas | **no se hacen** (explicado arriba) |
+
+### Ronda 12 sobre T8 (Seguridad)
+- Protección: el informe lleva la protección del PDF nuevo o, si no la tiene, la del anterior (`CMP.cifInforme`); si un PDF protegido no se pudo proteger de nuevo, el informe no se crea. `conProteccion(data, c = cif)`.
+- Documento fijado: `compararDocs` captura documento, clave y protección antes de cualquier await y usa `ocrAbierto/ocrCola` (abrir otro PDF queda en cola hasta cerrar la comparación); no empiezan dos comparaciones.
+- Texto: invisibles (guion blando, ancho cero) no parten palabras, «docu-/mento» es una palabra, CJK por carácter, página muy reescrita 1:1 queda emparejada.
+- Fuentes estándar de pdf.js locales (`lib/standard_fonts`, 0,8 MB) en todos los `getDocument`. El resaltado corrido de Comparar venía de que la página se dibujaba más ancha que su columna (no se descontaba la barra); corregido.
+- Notas del informe con Unicode completo; contraste del gris en tema claro 5,7:1; atajo Ctrl+Mayús+M; el CropBox ya lo respeta pdf.js (el viewport parte de la caja visible).
