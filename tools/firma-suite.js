@@ -41,6 +41,7 @@ const CASOS = {
   calida:  { estricto: .65, perdida: 4, sueltos: 10, recorte: 4, rasgos: true },
   'mesa-opus':  { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true },       // receta exacta de Opus: papel #f4efe4, mesa arriba 7 % y a la izquierda 5 % con 60 vetas, tinta rgb(38,52,128) de 11 px, grano 7, JPEG 0,8
   'mesa-desc': { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true },
+  'mesa-peq': { estricto: .6, tol: .85, perdida: 5, sueltos: 0, recorte: 3, azul: true },       // la misma receta en una foto de 1200×900 (sin reducir)
   'mesa-opus6': { estricto: .76, tol: .90, perdida: 3, sueltos: 0, recorte: 2, azul: true }        // lo mismo con EXIF 6 (la foto se guarda girada)
 };
 
@@ -90,7 +91,7 @@ def dibujar(caso, ancho):
     for x, y, dd in D: d.ellipse((x - dd / 2, y - dd / 2, x + dd / 2, y + dd / 2), fill=255)
     return m, R
 def foto(caso, par):
-    ancho, papel, tinta, ruido, mesa, luz, sombra, exif = par[:8]; calidad = par[8] if len(par) > 8 else 78
+    ancho, papel, tinta, ruido, mesa, luz, sombra, exif = par[:8]; calidad = par[8] if len(par) > 8 else 78; esc = par[9] if len(par) > 9 else 1
     m, rasgos = dibujar(caso, ancho)
     rng = np.random.default_rng(SEM * 977 + zlib.crc32(caso.encode()) % 1000 + 7)
     img = np.empty((H, W, 3), np.float32); img[:] = papel
@@ -130,6 +131,8 @@ def foto(caso, par):
     img = img + rng.normal(0, ruido, (H, W, 1)).astype(np.float32) + rng.normal(0, ruido * .3, (H, W, 3)).astype(np.float32)
     im = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
     ox = oy = 0
+    if esc != 1:           # foto más pequeña (la máscara y los rasgos se reducen igual)
+        tam = (int(W * esc), int(H * esc)); im = im.resize(tam, Image.LANCZOS); m = m.resize(tam, Image.BOX).point(lambda v: 255 if v >= 128 else 0); rasgos = {k: tuple(v * esc for v in b) for k, b in rasgos.items()}
     if caso == 'justa':    # recorte justo a la firma: las puntas tocan el marco por los cuatro lados
         x0, y0, x1, y1 = m.getbbox(); im = im.crop((x0, y0, x1, y1)); m = m.crop((x0, y0, x1, y1)); ox, oy = x0, y0
     ex = Image.Exif()
@@ -153,6 +156,7 @@ P = {
  'calida':  (8, (236, 233, 224), (30, 50, 150), 5, None, 'calida', 0, False),
  'mesa-opus':  (11, (244, 239, 228), (38, 52, 128), 7, 'opus', True, .42, False, 80),
  'mesa-desc': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', 'desc', .42, False, 80),
+ 'mesa-peq': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', True, .42, False, 80, .3),
  'mesa-opus6': (11, (244, 239, 228), (38, 52, 128), 7, 'opus', True, .42, True, 80)}
 for c in sys.argv[2:]: foto(c, P[c])
 `;
