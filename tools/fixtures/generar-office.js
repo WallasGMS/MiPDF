@@ -143,11 +143,13 @@ module.exports = async function generarOffice(out, guardar) {
     fs.writeFileSync(path.join(out, 'grafico.xlsx'), await z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })); console.log('  grafico.xlsx'); }
 
   // fechas.xlsx: cada formato integrado de Excel (sin escribir su código, como hace Excel con los de su región) sobre 45355,5 = 4/3/2024 12:00
-  { const ids = [14, 15, 16, 17, 18, 19, 20, 21, 22, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47], JSZip = require(path.join(RAIZ, 'lib', 'jszip.min.js'));
+  { const ids = [5, 6, 7, 8, 200, 14, 15, 16, 17, 18, 19, 20, 21, 22, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47], JSZip = require(path.join(RAIZ, 'lib', 'jszip.min.js'));
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Integrados'); ws.getColumn(1).width = 8; ws.getColumn(2).width = 24; ws.getCell('A1').value = 'x';
     const z = await JSZip.loadAsync(await wb.xlsx.writeBuffer());
     let st = await z.file('xl/styles.xml').async('string');
     st = st.replace(/<cellXfs[\s\S]*<\/cellXfs>/, `<cellXfs count="${ids.length + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${ids.map(i => `<xf numFmtId="${i}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>`).join('')}</cellXfs>`);
+    // id 200: un formato PROPIO «mm-dd-yy», que no se debe reordenar como el 14
+    st = st.replace(/<numFmts[\s\S]*?<\/numFmts>|<numFmts[^>]*\/>/, '').replace('<fonts', () => '<numFmts count="1"><numFmt numFmtId="200" formatCode="mm-dd-yy"/></numFmts><fonts');
     z.file('xl/styles.xml', st);
     const hoja = (await z.file('xl/worksheets/sheet1.xml').async('string')).replace(/<sheetData[\s\S]*<\/sheetData>/, `<sheetData>${ids.map((id, k) => `<row r="${k + 1}"><c r="A${k + 1}" t="inlineStr"><is><t>id${id}:</t></is></c><c r="B${k + 1}" s="${k + 1}"><v>45355.5</v></c></row>`).join('')}</sheetData>`);
     z.file('xl/worksheets/sheet1.xml', hoja);

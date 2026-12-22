@@ -32,16 +32,22 @@
   // Formatos integrados de Excel que dependen de la región: ExcelJS los traduce a la forma de EE. UU. (el 14 sería «03-04-24» y el 22 perdería la hora).
   // Se usa la fecha corta del sistema (dd/mm/aaaa en español). 41–44 (contabilidad) ExcelJS no los conoce: se escriben en styles.xml antes de leerlo.
   let integrados = {};
-  const CONTA = { 41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)', 42: '_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)',
-    43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', 44: '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)' };
+  // 5–8 (moneda) y 42/44 llevan el símbolo de la región de quien creó el archivo; si no viene escrito no se sabe cuál era: se pone sin símbolo, nunca uno inventado.
+  const CONTA = { 5: '#,##0_);(#,##0)', 6: '#,##0_);[Red](#,##0)', 7: '#,##0.00_);(#,##0.00)', 8: '#,##0.00_);[Red](#,##0.00)',
+    41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)', 42: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)',
+    43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', 44: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)' };
   async function conContabilidad(datos) {
     const z = await JSZip.loadAsync(datos), f = z.file('xl/styles.xml'); if (!f) return datos;
-    let x = await f.async('string');
+    const original = await f.async('string');
+    // un formato propio «mm-dd-yy» se escribe con guiones literales para que no se confunda con el integrado 14 (ExcelJS les da el mismo texto)
+    let x = original.replace(/formatCode="mm-dd-yy"/gi, () => 'formatCode="mm&quot;-&quot;dd&quot;-&quot;yy"');
     const faltan = Object.keys(CONTA).filter(id => x.includes(`numFmtId="${id}"`) && !new RegExp(`<numFmt [^>]*numFmtId="${id}"`).test(x));
-    if (!faltan.length) return datos;
+    if (!faltan.length && x === original) return datos;
+    if (faltan.length) {
     const nuevos = faltan.map(id => `<numFmt numFmtId="${id}" formatCode="${cvEsc(CONTA[id])}"/>`).join('');
     // con funciones: en un texto de reemplazo «$&» (hay un $ en los formatos) significaría otra cosa
     x = /<numFmts[^>]*\/>/.test(x) ? x.replace(/<numFmts[^>]*\/>/, () => `<numFmts>${nuevos}</numFmts>`) : x.includes('</numFmts>') ? x.replace('</numFmts>', () => nuevos + '</numFmts>') : x.replace('<fonts', () => `<numFmts>${nuevos}</numFmts><fonts`);
+    }
     z.file('xl/styles.xml', x);
     return z.generateAsync({ type: 'uint8array' });
   }

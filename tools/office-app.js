@@ -141,11 +141,11 @@ const leer = async (ev, nombre, cuantas = 6) => {
     await uno('libro.xlsx', {hojas: [1], ajustar: false, orientacion: 'vertical'}, (r, l, t) => ok(/Mes 40/.test(t) && r.paginas >= 10 && l.tam[0][0] < l.tam[0][1], 'sin ajustar: se reparte en varias páginas sin perder columnas'));
     await uno('grafico.xlsx', {}, r => ok(r.avisos.some(a => /gráficos/i.test(a)), 'avisa de los gráficos'));
     await uno('fechas.xlsx', {}, (r, l, t) => {
-      const quiero = {14: '04/03/2024', 15: '4-mar-24', 16: '4-mar', 17: 'mar-24', 18: '12:00 PM', 19: '12:00:00 PM', 20: '12:00', 21: '12:00:00', 22: '04/03/2024 12:00', 37: '45.356', 38: '45.356', 39: '45.355,50', 40: '45.355,50', 45: '00:00', 46: '1088532:00:00', 47: '00:00,0'};
+      const quiero = {5: '45.356', 6: '45.356', 7: '45.355,50', 8: '45.355,50', 200: '03-04-24', 14: '04/03/2024', 15: '4-mar-24', 16: '4-mar', 17: 'mar-24', 18: '12:00 PM', 19: '12:00:00 PM', 20: '12:00', 21: '12:00:00', 22: '04/03/2024 12:00', 37: '45.356', 38: '45.356', 39: '45.355,50', 40: '45.355,50', 45: '00:00', 46: '1088532:00:00', 47: '00:00,0'};
       const v = id => (new RegExp(`id${id}:\\s*(.*?)\\s*(?=id\\d|$)`).exec(t.replace(/\n/g, ' ')) || [0, '?'])[1].trim();
       const mal = Object.entries(quiero).filter(([id, q]) => v(id) !== q).map(([id]) => `id${id}=«${v(id)}»`);
       ok(!mal.length, 'formatos integrados de fecha, hora y número: ' + mal.join(' '));
-      ok([41, 42, 43, 44].every(id => /45\.35[56]/.test(v(id))) && /\$/.test(v(44)), 'formatos de contabilidad 41–44: ' + [41, 42, 43, 44].map(v).join(' | '));
+      ok([41, 42, 43, 44].every(id => /45\.35[56]/.test(v(id)) && !/[$€]/.test(v(id))), 'formatos de contabilidad 41–44 sin moneda inventada: ' + [41, 42, 43, 44].map(v).join(' | '));
     });
     await uno('portada.docx', {}, (r, l, t) => {
       const c = l.txt.map(x => (x.match(/CABECERA-PORTADA|CABECERA-PAR|Confidencial|Con\S*dencial/) || ['ninguna'])[0].replace(/Con.*/, 'normal').replace('CABECERA-', '').toLowerCase());
@@ -220,6 +220,9 @@ const leer = async (ev, nombre, cuantas = 6) => {
     for (let i = 0; i < 100 && await ev("document.getElementById('of-res').hidden"); i++) await sleep(300);
     await ev("document.getElementById('tform').requestSubmit(); 1"); await sleep(2500);
     const e = await ev("({n: pdf && pdf.numPages, name, ruta: rutaAbierta, saved: savedBytes, open: DT.open})");
+    await ev("rotar(); 1"); await sleep(2000);
+    const pr = await ev("(async()=>{const d=await leerPdf(bytes,{updateMetadata:false}); return [d.getProducer(), !!sucio, d.getPage(0).getRotation().angle].join()})()");
+    ok(/^Mi PDF,(true|false),90$/.test(pr), 'tras girar una página el productor sigue siendo «Mi PDF»: ' + pr);
     ok(e.n >= 3 && e.name === 'informe.pdf' && !e.ruta && e.saved === null && !e.open, 'abierto como documento nuevo sin ruta: ' + JSON.stringify(e));
   });
   srv.close();

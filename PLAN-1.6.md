@@ -472,7 +472,7 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 
 **Límites conocidos (T10)**
 - Word: los saltos de página los pone Chromium, no Word; pueden variar. No se ha comparado con Word real (±1 página en 20 sin verificar). Cuadros flotantes, formas, columnas y diseños complejos pueden cambiar. No se respeta el reinicio de numeración de páginas. Una sección continua que cambia columnas, márgenes, tamaño o encabezado empieza página nueva. La portada distinta se detecta por el primer párrafo de cada sección.
-- Excel: no se recalcula; sin gráficos, encabezados ni pies, formato condicional ni «ajustar al alto». Hasta 80.000 celdas por conversión (150.000 pasaba de 60 s) y 200.000 en celdas combinadas. Los formatos de contabilidad integrados (41–44) usan «$» si el libro no guarda el símbolo. Un formato propio escrito exactamente «mm-dd-yy» se toma por la fecha corta.
+- Excel: no se recalcula; sin gráficos, encabezados ni pies, formato condicional ni «ajustar al alto». Hasta 80.000 celdas por conversión (150.000 pasaba de 60 s) y 200.000 en celdas combinadas. Los formatos de moneda y contabilidad integrados (5–8 y 41–44) salen sin símbolo si el libro no lo guarda (no se inventa la moneda).
 - HTML: lo que dependa de JavaScript o de Internet no sale. El área de página es A4 salvo que la página diga otra cosa (`@page`).
 - Los enlaces de encabezados y pies de Word no se pueden pulsar (el texto sí se selecciona).
 - Archivos de hasta 100 MB (.docx, .xlsx) y 20 MB (.html). .doc, .xls y archivos con contraseña: se pide guardarlos de otra forma.

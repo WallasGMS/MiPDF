@@ -566,7 +566,12 @@ const MSG_CIF = 'Este PDF tiene contraseña o restricciones y no se puede cambia
 async function leerPdf(b, o) {                        // carga con pdf-lib; un PDF cifrado nunca se abre «a la fuerza» (ignoreEncryption lo guardaría dañado)
   if (soloLectura && b === bytes) throw aviso(soloLectura);
   await cargarPL();
-  try { return await PDFDocument.load(b, o); }
+  try {
+    const d = await PDFDocument.load(b, {...o, updateMetadata: false});
+    // como hace pdf-lib al cargar para editar, pero sin cambiar el productor «Mi PDF» de lo que creó la app
+    if (!o || o.updateMetadata !== false) { if (d.getProducer() === 'Mi PDF') d.setModificationDate(new Date()); else d.updateInfoDict(); }
+    return d;
+  }
   catch (e) { throw /encrypt/i.test(e.message) ? aviso(MSG_CIF) : e; }
 }
 async function crearPdf() { await cargarPL(); return PDFDocument.create(); }

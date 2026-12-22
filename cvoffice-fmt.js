@@ -152,6 +152,16 @@
     if (v instanceof Date) d = v;
     else { d = new Date(Math.round(((o.base1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)) + v * 864e5))); }
     if (isNaN(d)) return '#####';
+    // número de serie de Excel: días desde el 30/12/1899 (o desde 1904). En el sistema 1900 Excel cuenta un 29/02/1900 que no existió y no admite negativos.
+    const epoca = o.base1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    let serie = typeof v === 'number' ? v : (d - epoca) / 864e5, falso = null;
+    if (!o.base1904) {
+      if (serie < 0) return '########';
+      if (serie < 61) {                                     // 0 → 00/01/1900; 1…59 → un día más que el calendario real; 60 → 29/02/1900
+        const n = Math.floor(serie);
+        falso = { Y: 1900, Mo: n > 31 ? 1 : 0, D: n > 31 ? n - 31 : n, W: (n + 6) % 7 };
+      }
+    }
     // décimas, centésimas o milésimas de segundo («mm:ss.0»): se redondea a lo que se muestra antes de partir la hora
     const punto = tk.findIndex((t, i) => t.k === 'num' && t.v === '.' && tk[i + 1] && tk[i + 1].v === '0');
     let decimas = 0; while (punto >= 0 && tk[punto + 1 + decimas] && tk[punto + 1 + decimas].v === '0') decimas++;
@@ -159,10 +169,10 @@
     d = red;
     const fraccionSeg = String(d.getUTCMilliseconds()).padStart(3, '0');
     const len = o.locale && o.locale.startsWith('es') ? 'es' : 'en';
-    const Y = d.getUTCFullYear(), Mo = d.getUTCMonth(), D = d.getUTCDate(), W = d.getUTCDay(), h = d.getUTCHours(), mi = d.getUTCMinutes(), se = d.getUTCSeconds();
+    const { Y, Mo, D, W } = falso || { Y: d.getUTCFullYear(), Mo: d.getUTCMonth(), D: d.getUTCDate(), W: d.getUTCDay() }, h = d.getUTCHours(), mi = d.getUTCMinutes(), se = d.getUTCSeconds();
     const ampm = tk.some(t => t.v && String(t.v).startsWith('ampm:'));
     const p2 = n => String(n).padStart(2, '0');
-    const elapsed = typeof v === 'number' ? v : (d - Date.UTC(1899, 11, 30)) / 864e5;
+    const elapsed = serie;                                  // duraciones: en los libros 1904 se cuentan desde 1904
     let nd = 0, out = '';
     tk.forEach((t, i) => {
       if (t.k === 'lit') { out += t.v; return; } if (t.k === 'esp') { out += ' '; return; } if (t.k === 'general') { out += general(+v, o.dec); return; }
