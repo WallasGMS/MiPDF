@@ -128,6 +128,17 @@ module.exports = async function generarOffice(out, guardar) {
     z.file('xl/drawings/drawing1.xml', '<?xml version="1.0"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:twoCellAnchor><xdr:graphicFrame/></xdr:twoCellAnchor></xdr:wsDr>');
     fs.writeFileSync(path.join(out, 'grafico.xlsx'), await z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })); console.log('  grafico.xlsx'); }
 
+  // fechas.xlsx: cada formato integrado de Excel (sin escribir su código, como hace Excel con los de su región) sobre 45355,5 = 4/3/2024 12:00
+  { const ids = [14, 15, 16, 17, 18, 19, 20, 21, 22, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47], JSZip = require(path.join(RAIZ, 'lib', 'jszip.min.js'));
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Integrados'); ws.getColumn(1).width = 8; ws.getColumn(2).width = 24; ws.getCell('A1').value = 'x';
+    const z = await JSZip.loadAsync(await wb.xlsx.writeBuffer());
+    let st = await z.file('xl/styles.xml').async('string');
+    st = st.replace(/<cellXfs[\s\S]*<\/cellXfs>/, `<cellXfs count="${ids.length + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${ids.map(i => `<xf numFmtId="${i}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>`).join('')}</cellXfs>`);
+    z.file('xl/styles.xml', st);
+    const hoja = (await z.file('xl/worksheets/sheet1.xml').async('string')).replace(/<sheetData[\s\S]*<\/sheetData>/, `<sheetData>${ids.map((id, k) => `<row r="${k + 1}"><c r="A${k + 1}" t="inlineStr"><is><t>id${id}:</t></is></c><c r="B${k + 1}" s="${k + 1}"><v>45355.5</v></c></row>`).join('')}</sheetData>`);
+    z.file('xl/worksheets/sheet1.xml', hoja);
+    fs.writeFileSync(path.join(out, 'fechas.xlsx'), await z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })); console.log('  fechas.xlsx'); }
+
   // ---- HTML ----
   fs.mkdirSync(path.join(out, 'web', 'img'), { recursive: true });
   fs.writeFileSync(path.join(out, 'web', 'img', 'logo.png'), png(160, 80, (x, y) => [200, x * 255 / 160 | 0, y * 255 / 80 | 0]));

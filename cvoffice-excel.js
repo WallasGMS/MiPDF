@@ -8,7 +8,7 @@
   const colNum = s => [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
   const rango = s => { const m = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/i.exec(String(s).replace(/^.*!/, '')); return m ? { c1: colNum(m[1]), f1: +m[2], c2: colNum(m[3] || m[1]), f2: +(m[4] || m[2]) } : null; };
 
-  let paleta = [];
+  let paleta = [], region = {};
   function color(c) {
     if (!c) return null;
     let hex = c.argb ? String(c.argb).slice(-6) : c.theme !== undefined ? paleta[c.theme] : null;
@@ -29,6 +29,24 @@
     const c = color(f.color); if (c) s += `color:${c};`;
     return s;
   }
+  // Formatos integrados de Excel que dependen de la región: ExcelJS los traduce a la forma de EE. UU. (el 14 sería «03-04-24» y el 22 perdería la hora).
+  // Se usa la fecha corta del sistema (dd/mm/aaaa en español). 41–44 (contabilidad) ExcelJS no los conoce: se escriben en styles.xml antes de leerlo.
+  let integrados = {};
+  const fechaCorta = locale => new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).formatToParts(new Date(Date.UTC(2001, 1, 3)))
+    .map(p => ({ day: 'dd', month: 'mm', year: 'yyyy' })[p.type] || `"${p.value.replace(/[^ .\/-]/g, '')}"`).join('');
+  const CONTA = { 41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)', 42: '_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)',
+    43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', 44: '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)' };
+  async function conContabilidad(datos) {
+    const z = await JSZip.loadAsync(datos), f = z.file('xl/styles.xml'); if (!f) return datos;
+    let x = await f.async('string');
+    const faltan = Object.keys(CONTA).filter(id => x.includes(`numFmtId="${id}"`) && !new RegExp(`<numFmt [^>]*numFmtId="${id}"`).test(x));
+    if (!faltan.length) return datos;
+    const nuevos = faltan.map(id => `<numFmt numFmtId="${id}" formatCode="${cvEsc(CONTA[id])}"/>`).join('');
+    // con funciones: en un texto de reemplazo «$&» (hay un $ en los formatos) significaría otra cosa
+    x = /<numFmts[^>]*\/>/.test(x) ? x.replace(/<numFmts[^>]*\/>/, () => `<numFmts>${nuevos}</numFmts>`) : x.includes('</numFmts>') ? x.replace('</numFmts>', () => nuevos + '</numFmts>') : x.replace('<fonts', () => `<numFmts>${nuevos}</numFmts><fonts`);
+    z.file('xl/styles.xml', x);
+    return z.generateAsync({ type: 'uint8array' });
+  }
   // -> {html, num, texto, sinResultado}
   function contenido(cell, base1904) {
     let v = cell.value, sinResultado = false;
@@ -39,7 +57,7 @@
       if (v.hyperlink !== undefined) v = typeof v.text === 'object' && v.text ? (v.text.richText || []).map(r => r.text).join('') : v.text;
     }
     if (v === null || v === undefined || v === '') return { html: '', sinResultado };
-    const r = XF.formato(v, cell.numFmt, { base1904 });
+    const r = XF.formato(v, integrados[cell.numFmt] || cell.numFmt, { base1904, ...region });
     return { html: cvEsc(r.t), num: r.num, centro: r.centro, texto: !r.num, sinResultado };
   }
 
@@ -112,7 +130,9 @@
   window.cvExcel = async (datos, op) => {
     await cvCargar('lib/jszip.min.js'); await cvCargar('lib/exceljs.min.js');
     const wb = new ExcelJS.Workbook(); let nombres;
-    try { nombres = Object.keys((await JSZip.loadAsync(datos)).files); await wb.xlsx.load(datos.buffer); } catch { return { error: 'No se puede leer el .xlsx: el archivo está dañado o no es una hoja de Excel.' }; }
+    region = { locale: op.locale || 'es-ES' };
+    const corta = fechaCorta(region.locale); integrados = { 'mm-dd-yy': corta, 'm/d/yy "h":mm': corta + ' h:mm', 'mmss.0': 'mm:ss.0' };
+    try { nombres = Object.keys((await JSZip.loadAsync(datos)).files); const listo = await conContabilidad(datos); await wb.xlsx.load(listo.buffer); } catch { return { error: 'No se puede leer el .xlsx: el archivo está dañado o no es una hoja de Excel.' }; }
     const todas = wb.worksheets;
     if (!todas.length) return { error: 'El libro no tiene ninguna hoja de cálculo.' };
     if (op.soloHojas) return { hojas: todas.map(w => ({ nombre: w.name, oculta: w.state !== 'visible' })) };

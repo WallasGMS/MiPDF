@@ -15,7 +15,7 @@ const limpia = d => { fs.rmSync(d, {recursive: true, force: true}); fs.mkdirSync
 
 async function conApp(abrir, salida, fn, extra = []) {
   const port = await libre(), ud = limpia(path.join(trabajo, 'ud' + port));
-  const pr = spawn(ELECTRON, [RAIZ, ...extra, '--user-data-dir=' + ud, '--remote-debugging-port=' + port, '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'], {stdio: 'ignore', env: {...process.env, MIPDF_TEST_OPEN_FILES: abrir.join(';'), MIPDF_TEST_SAVE_DIR: salida}});
+  const pr = spawn(ELECTRON, [RAIZ, ...extra, '--user-data-dir=' + ud, '--remote-debugging-port=' + port, '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'], {stdio: 'ignore', env: {...process.env, MIPDF_TEST_OPEN_FILES: abrir.join(';'), MIPDF_TEST_SAVE_DIR: salida, MIPDF_TEST_LOCALE: 'es-ES'}});
   try {
     let t; for (let i = 0; i < 80 && !t; i++) { await sleep(500); try { t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(x => x.type === 'page' && /index\.html/.test(x.url)); } catch {} }
     const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => { ws.onopen = r; }); let id = 0; const q = new Map(); const consola = [];
@@ -91,7 +91,7 @@ const leer = async (ev, nombre, cuantas = 6) => {
   ok(tamDescomprimido(fs.readFileSync(path.join(adv, 'bomba.docx'))) > 6e8, 'el índice del zip delata una «bomba»');
 
   const f = x => path.join(fx, x);
-  const abrir = [f('informe.docx'), f('largo.docx'), f('libro.xlsx'), f('muchas.xlsx'), f('grafico.xlsx'), f('roto.docx'), f('truncado.docx'), f('web/web.html'), path.join(adv, 'hostil.html'), path.join(adv, 'hostil.docx'), path.join(adv, 'bomba.docx')];
+  const abrir = [f('informe.docx'), f('largo.docx'), f('libro.xlsx'), f('muchas.xlsx'), f('grafico.xlsx'), f('fechas.xlsx'), f('roto.docx'), f('truncado.docx'), f('web/web.html'), path.join(adv, 'hostil.html'), path.join(adv, 'hostil.docx'), path.join(adv, 'bomba.docx')];
   const redLog = path.join(trabajo, 'red.json');
   await conApp(abrir, limpia(path.join(trabajo, 'out')), async (ev, cdp, consola) => {
     const nf = await ev("(async()=>{const r=await api.openFiles({filtro:'convertibles',multi:true}); window.__f=r.files; return r.files.length + ' ' + r.errors.join('|')})()");
@@ -126,6 +126,13 @@ const leer = async (ev, nombre, cuantas = 6) => {
     await uno('libro.xlsx', {hojas: [1], ajustar: true}, (r, l, t) => ok(/Mes 1\b/.test(t) && /Mes 40/.test(t) && l.tam[0][0] > l.tam[0][1], 'hoja de 40 columnas ajustada, apaisada'));
     await uno('libro.xlsx', {hojas: [1], ajustar: false, orientacion: 'vertical'}, (r, l, t) => ok(/Mes 40/.test(t) && r.paginas >= 10 && l.tam[0][0] < l.tam[0][1], 'sin ajustar: se reparte en varias páginas sin perder columnas'));
     await uno('grafico.xlsx', {}, r => ok(r.avisos.some(a => /gráficos/i.test(a)), 'avisa de los gráficos'));
+    await uno('fechas.xlsx', {}, (r, l, t) => {
+      const quiero = {14: '04/03/2024', 15: '4-mar-24', 16: '4-mar', 17: 'mar-24', 18: '12:00 PM', 19: '12:00:00 PM', 20: '12:00', 21: '12:00:00', 22: '04/03/2024 12:00', 37: '45.356', 38: '45.356', 39: '45.355,50', 40: '45.355,50', 45: '00:00', 46: '1088532:00:00', 47: '00:00,0'};
+      const v = id => (new RegExp(`id${id}:\\s*(.*?)\\s*(?=id\\d|$)`).exec(t.replace(/\n/g, ' ')) || [0, '?'])[1].trim();
+      const mal = Object.entries(quiero).filter(([id, q]) => v(id) !== q).map(([id]) => `id${id}=«${v(id)}»`);
+      ok(!mal.length, 'formatos integrados de fecha, hora y número: ' + mal.join(' '));
+      ok([41, 42, 43, 44].every(id => /45\.35[56]/.test(v(id))) && /\$/.test(v(44)), 'formatos de contabilidad 41–44: ' + [41, 42, 43, 44].map(v).join(' | '));
+    });
     await uno('web.html', {}, (r, l, t) => {
       ok(!/ESTO SOLO SALE/.test(t) && !/Esto no se imprime/.test(t) && /Segunda página/.test(t) && r.paginas >= 2, 'sin JavaScript, con estilos de impresión y salto de CSS');
       ok(r.avisos.some(a => /de Internet/.test(a)) && r.avisos.some(a => /de tu equipo/.test(a)), 'avisa de lo bloqueado');

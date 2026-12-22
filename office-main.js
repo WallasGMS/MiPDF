@@ -178,6 +178,7 @@ function registrar() {
     if (['auto', 'vertical', 'horizontal'].includes(x.orientacion)) op.orientacion = x.orientacion;
     if (['A4', 'Letter'].includes(x.papel)) op.papel = x.papel;
     if (x.soloHojas === true) op.soloHojas = true;
+    op.locale = !app.isPackaged && process.env.MIPDF_TEST_LOCALE || app.getSystemLocale() || 'es-ES';   // fechas y separadores como en el resto de Windows
     enCurso = true;
     try { return await aPdf({ tipo: o.tipo, datos, ruta, opciones: op }); }
     catch { return { error: 'No se pudo preparar la conversión. Cierra Mi PDF y vuelve a intentarlo.' }; }
