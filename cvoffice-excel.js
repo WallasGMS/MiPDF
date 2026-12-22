@@ -3,7 +3,7 @@
 // Los resultados de las fórmulas son los guardados en el archivo: no se recalcula nada. window.cvExcel(datos, {hojas, ajustar, orientacion, papel, soloHojas}).
 (() => {
   const PAPEL = { A4: [595.28, 841.89], Letter: [612, 792] };
-  const MAX_CELDAS = 80000, TEMA = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'];
+  const MAX_CELDAS = 80000, MAX_COMBINADAS = 200000, TEMA = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'];
   const acota = (v, a, b) => Math.min(b, Math.max(a, v));
   const colNum = s => [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
   const rango = s => { const m = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/i.exec(String(s).replace(/^.*!/, '')); return m ? { c1: colNum(m[1]), f1: +m[2], c2: colNum(m[3] || m[1]), f2: +(m[4] || m[2]) } : null; };
@@ -32,8 +32,6 @@
   // Formatos integrados de Excel que dependen de la región: ExcelJS los traduce a la forma de EE. UU. (el 14 sería «03-04-24» y el 22 perdería la hora).
   // Se usa la fecha corta del sistema (dd/mm/aaaa en español). 41–44 (contabilidad) ExcelJS no los conoce: se escriben en styles.xml antes de leerlo.
   let integrados = {};
-  const fechaCorta = locale => new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).formatToParts(new Date(Date.UTC(2001, 1, 3)))
-    .map(p => ({ day: 'dd', month: 'mm', year: 'yyyy' })[p.type] || `"${p.value.replace(/[^ .\/-]/g, '')}"`).join('');
   const CONTA = { 41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)', 42: '_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)',
     43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', 44: '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)' };
   async function conContabilidad(datos) {
@@ -130,8 +128,18 @@
   window.cvExcel = async (datos, op) => {
     await cvCargar('lib/jszip.min.js'); await cvCargar('lib/exceljs.min.js');
     const wb = new ExcelJS.Workbook(); let nombres;
-    region = { locale: op.locale || 'es-ES' };
-    const corta = fechaCorta(region.locale); integrados = { 'mm-dd-yy': corta, 'm/d/yy "h":mm': corta + ' h:mm', 'mmss.0': 'mm:ss.0' };
+    const { corta, ...reg } = XF.region(op.locale); region = reg;
+    integrados = { 'mm-dd-yy': corta, 'm/d/yy "h":mm': corta + ' h:mm', 'mmss.0': 'mm:ss.0' };
+    // celdas combinadas descomunales (A1:XFD1048576): ExcelJS las recorre una a una y se quedaría sin memoria
+    let combinadasEnormes = false;
+    try {
+      const z = await JSZip.loadAsync(datos); let suma = 0;
+      for (const n of Object.keys(z.files).filter(n => /^xl\/worksheets\/[^/]+\.xml$/.test(n))) {
+        for (const m of (await z.file(n).async('string')).matchAll(/<(?:\w+:)?mergeCell\s[^>]*?ref="([^"]{1,40})"/g)) { const r = rango(m[1]); if (r) suma += (Math.abs(r.f2 - r.f1) + 1) * (Math.abs(r.c2 - r.c1) + 1); }
+        if (suma > MAX_COMBINADAS) { combinadasEnormes = true; break; }
+      }
+    } catch { /* lo dirá la lectura de abajo */ }
+    if (combinadasEnormes) return { error: 'Este libro tiene celdas combinadas descomunales (columnas u hojas enteras). Quita esa combinación en Excel, guárdalo y vuelve a convertirlo.' };
     try { nombres = Object.keys((await JSZip.loadAsync(datos)).files); const listo = await conContabilidad(datos); await wb.xlsx.load(listo.buffer); } catch { return { error: 'No se puede leer el .xlsx: el archivo está dañado o no es una hoja de Excel.' }; }
     const todas = wb.worksheets;
     if (!todas.length) return { error: 'El libro no tiene ninguna hoja de cálculo.' };

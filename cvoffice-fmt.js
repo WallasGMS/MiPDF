@@ -52,6 +52,17 @@
     return t;
   }
   const esFecha = tk => tk.some(x => x.k === 'fecha');
+  const condicion = s => { const m = /^(?:\[[A-Za-z]+\d*\])?\[(<=|>=|<>|=|<|>)\s*(-?[\d.]+)\]/.exec(s); return m ? [m[1], +m[2]] : null; };
+  const cumple = (v, [op, n]) => ({ '<': v < n, '>': v > n, '=': v === n, '<=': v <= n, '>=': v >= n, '<>': v !== n })[op];
+  // Separadores y fecha corta de la región de Windows (p. ej. es-GT: 1,234.56 y dd/mm/yyyy)
+  function region(locale) {
+    let loc = locale || 'es-ES';
+    try { new Intl.NumberFormat(loc); } catch { loc = 'es-ES'; }
+    const partes = new Intl.NumberFormat(loc, { useGrouping: true }).formatToParts(1234567.5), de = t => (partes.find(p => p.type === t) || {}).value;
+    const corta = new Intl.DateTimeFormat(loc, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).formatToParts(new Date(Date.UTC(2001, 1, 3)))
+      .map(p => ({ day: 'dd', month: 'mm', year: 'yyyy' })[p.type] || `"${p.value.replace(/[^ .\/-]/g, '')}"`).join('');
+    return { locale: loc, dec: de('decimal') || ',', mil: de('group') || '.', corta };
+  }
 
   // número -> texto «General»: hasta 11 cifras significativas
   function general(x, dec) {
@@ -88,9 +99,13 @@
       if (v === 0) txt = (0).toFixed(dec).replace('.', o.dec) + 'E+' + '0'.repeat(ex);
       else { let e = Math.floor(Math.log10(Math.abs(v))), mm = v / Math.pow(10, e); if (Math.abs(+mm.toFixed(dec)) >= 10) { mm /= 10; e++; } txt = mm.toFixed(dec).replace('.', o.dec) + 'E' + (e < 0 ? '-' : (m && m[2] === '+' ? '+' : '')) + String(Math.abs(e)).padStart(ex, '0'); }
     } else if (crudo.includes('/')) {                  // fracción: «# ?/?», «# ??/??», «?/?»
-      const [izq, der] = crudo.split('/'), den = Math.pow(10, (der.match(/[0#?]/g) || []).length) - 1, ent = /[0#?]/.test(izq.trim().split(/\s+/)[0] || '') && /\s/.test(izq.trim()) ? Math.trunc(Math.abs(v)) : 0;
-      const f = fraccion(ent ? Math.abs(v) - ent : Math.abs(v), den || 9);
-      if (f.n === 0) txt = ent ? String(ent) + '    ' : '0'; else txt = (ent ? ent + ' ' : '') + f.n + '/' + f.d;
+      const der = crudo.split('/')[1], den = Math.pow(10, (der.match(/[0#?]/g) || []).length) - 1;
+      const barra = cuerpo.findIndex(t => t.k === 'num' && t.v === '/'), hueco = cuerpo.slice(0, barra).findIndex(t => t.k === 'lit' && /\s/.test(t.v));
+      const mixta = hueco > 0 && cuerpo.slice(0, hueco).some(t => t.k === 'num');          // «# ?/?»: parte entera aparte
+      let ent = mixta ? Math.trunc(Math.abs(v)) : 0;
+      const f = fraccion(mixta ? Math.abs(v) - ent : Math.abs(v), den || 9);
+      if (mixta && f.n === f.d) { ent++; f.n = 0; }
+      if (f.n === 0) txt = mixta ? String(ent) : '0'; else txt = (ent ? ent + ' ' : '') + f.n + '/' + f.d;
       if (v < 0 && !esNeg) txt = '-' + txt;
     } else {
       // escala por comas finales (cada una divide entre 1000) y detección de separador de miles
@@ -137,15 +152,21 @@
     if (v instanceof Date) d = v;
     else { d = new Date(Math.round(((o.base1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)) + v * 864e5))); }
     if (isNaN(d)) return '#####';
+    // décimas, centésimas o milésimas de segundo («mm:ss.0»): se redondea a lo que se muestra antes de partir la hora
+    const punto = tk.findIndex((t, i) => t.k === 'num' && t.v === '.' && tk[i + 1] && tk[i + 1].v === '0');
+    let decimas = 0; while (punto >= 0 && tk[punto + 1 + decimas] && tk[punto + 1 + decimas].v === '0') decimas++;
+    const paso = Math.pow(10, 3 - Math.min(3, decimas)), red = new Date(Math.round(d.getTime() / (decimas ? paso : 1)) * (decimas ? paso : 1));
+    d = red;
+    const fraccionSeg = String(d.getUTCMilliseconds()).padStart(3, '0');
     const len = o.locale && o.locale.startsWith('es') ? 'es' : 'en';
     const Y = d.getUTCFullYear(), Mo = d.getUTCMonth(), D = d.getUTCDate(), W = d.getUTCDay(), h = d.getUTCHours(), mi = d.getUTCMinutes(), se = d.getUTCSeconds();
     const ampm = tk.some(t => t.v && String(t.v).startsWith('ampm:'));
     const p2 = n => String(n).padStart(2, '0');
     const elapsed = typeof v === 'number' ? v : (d - Date.UTC(1899, 11, 30)) / 864e5;
-    let out = '';
+    let nd = 0, out = '';
     tk.forEach((t, i) => {
       if (t.k === 'lit') { out += t.v; return; } if (t.k === 'esp') { out += ' '; return; } if (t.k === 'general') { out += general(+v, o.dec); return; }
-      if (t.k === 'num') { if (t.v === '.' || t.v === '0') { out += t.v === '.' ? o.dec : String(Math.floor((d.getUTCMilliseconds() / 10) % 10)); } else out += t.v === '%' ? '%' : t.v; return; }
+      if (t.k === 'num') { if (t.v === '.' || t.v === '0') { out += t.v === '.' ? o.dec : fraccionSeg[nd++] || '0'; } else out += t.v === '%' ? '%' : t.v; return; }
       if (t.k !== 'fecha') return;
       const f = t.v;
       if (f.startsWith('ampm:')) { out += f.slice(5).toUpperCase().startsWith('A/P') ? (h < 12 ? 'A' : 'P') : (h < 12 ? 'AM' : 'PM'); return; }
@@ -182,8 +203,16 @@
     const sec = secciones(f);
     if (f === 'General') return { t: general(valor, o.dec), num: true };
     let idx = 0, esNeg = false;
-    if (sec.length >= 2 && valor < 0) { idx = 1; esNeg = true; }
-    if (sec.length >= 3 && valor === 0) idx = 2;
+    const cond = sec.map(condicion);
+    if (cond.some(Boolean)) {                          // «[=1]"uno";[=2]"dos";0»: la primera que se cumpla; si no, la que no tiene condición
+      idx = cond.findIndex(c => c && cumple(valor, c));
+      if (idx < 0) idx = cond.findIndex((c, i) => !c && i < 3);
+      if (idx < 0) return { t: general(valor, o.dec), num: true };
+      esNeg = !!cond[idx] && valor < 0 && cond[idx][0][0] === '<' && cond[idx][1] <= 0;
+    } else {
+      if (sec.length >= 2 && valor < 0) { idx = 1; esNeg = true; }
+      if (sec.length >= 3 && valor === 0) idx = 2;
+    }
     const tk = tokens(sec[idx] !== undefined ? sec[idx] : sec[0]);
     if (tk.some(t => t.k === 'general')) return { t: tk.map(t => t.k === 'general' ? general(esNeg ? Math.abs(valor) : valor, o.dec) : t.k === 'lit' ? t.v : '').join(''), num: true };
     if (esFecha(tk)) return { t: formatoFecha(valor, tk, o), num: true };
@@ -192,6 +221,6 @@
   // ¿este formato es de fecha? (para saber si un número es una fecha)
   const formatoEsFecha = codigo => !!codigo && codigo !== 'General' && esFecha(tokens(secciones(String(codigo))[0]));
 
-  const XF = { formato, formatoEsFecha, general, secciones, tokens };
+  const XF = { region, formato, formatoEsFecha, general, secciones, tokens };
   if (typeof module !== 'undefined' && module.exports) module.exports = XF; else raiz.XF = XF;
 })(typeof window !== 'undefined' ? window : globalThis);
