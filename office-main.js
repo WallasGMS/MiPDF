@@ -71,7 +71,9 @@ function ventanaAislada(pol) {
 // Deja en el PDF solo enlaces internos o a http(s)/mailto/tel: Chromium convierte los enlaces relativos en file:///C:/Users/… (ruta del usuario)
 // y un documento hostil podría dejar file:, javascript: u otros.
 function limpiarEnlaces(doc) {
-  const { PDFName, PDFDict, PDFArray } = require('./lib/pdf-lib.min.js');
+  const { PDFName, PDFDict, PDFArray, PDFRef } = require('./lib/pdf-lib.min.js');
+  // quitarlo de /Annots no basta: el objeto (con la ruta) se seguiría escribiendo en el archivo
+  const borrar = x => { if (x instanceof PDFRef) doc.context.delete(x); };
   let quitados = 0;
   for (const pg of doc.getPages()) {
     const an = pg.node.lookupMaybe(PDFName.of('Annots'), PDFArray); if (!an) continue;
@@ -79,6 +81,7 @@ function limpiarEnlaces(doc) {
       const a = an.lookupMaybe(i, PDFDict), act = a && a.lookupMaybe(PDFName.of('A'), PDFDict); if (!act) continue;
       const s = String(act.get(PDFName.of('S'))), uri = act.lookup(PDFName.of('URI'));
       if (s === '/GoTo' || (s === '/URI' && uri && /^(https?|mailto|tel):/i.test(uri.decodeText()))) continue;
+      borrar(a.get(PDFName.of('A'))); borrar(an.get(i));
       an.remove(i); quitados++;
     }
   }

@@ -29,6 +29,16 @@ async function conApp(abrir, salida, fn, extra = []) {
     return res;
   } finally { pr.kill(); try { execSync('taskkill /PID ' + pr.pid + ' /T /F', {stdio: 'ignore'}); } catch {} await sleep(1500); }
 }
+// ¿queda una ruta del equipo o un enlace peligroso en CUALQUIER objeto del PDF (aunque ninguna página lo use)? Descomprime los flujos.
+const {PDFDocument, PDFRawStream, decodePDFRawStream} = require('../lib/pdf-lib.min.js');
+const rastros = async pdf => {
+  const d = await PDFDocument.load(pdf, {updateMetadata: false}), hay = [];
+  for (const [ref, o] of d.context.enumerateIndirectObjects()) {
+    let s; try { s = o instanceof PDFRawStream ? o.dict.toString() + Buffer.from(decodePDFRawStream(o).decode()).toString('latin1') : o.toString(); } catch { s = String(o); }
+    const m = /file:\/\/|javascript:|[A-Z]:[\\/]Users[\\/]/i.exec(s); if (m) hay.push(ref.tag + ' ' + s.slice(m.index, m.index + 50));
+  }
+  return hay;
+};
 // convierte en la app y devuelve {ok, pdf (Buffer), paginas, avisos, ms, error}
 const convertir = async (ev, nombre, opciones) => {
   const r = await ev(`(async()=>{const f=window.__f.find(x=>x.name===${JSON.stringify(nombre)}); const tipo=/docx$/.test(f.name)?'docx':/xlsx$/.test(f.name)?'xlsx':'html';
@@ -121,12 +131,15 @@ const leer = async (ev, nombre, cuantas = 6) => {
       ok(r.avisos.some(a => /de Internet/.test(a)) && r.avisos.some(a => /de tu equipo/.test(a)), 'avisa de lo bloqueado');
       ok(l.enlaces.join() === 'https://example.invalid/enlace', 'conserva solo el enlace web: ' + l.enlaces);
     });
-    await uno('hostil.html', {}, (r, l, t) => {
+    await uno('hostil.html', {}, async (r, l, t) => {
       ok(/TEXTO-VISIBLE/.test(t) && !/JS-EJECUTADO/.test(t) && !/SECRETO/.test(t), 'HTML hostil: ni ejecuta scripts ni incrusta otros archivos');
       ok(l.enlaces.filter(u => !/fuga-enlace/.test(u)).join() === 'https://enlace.invalid/', 'quita enlaces relativos, file: y javascript: → ' + l.enlaces);
-      ok(!r.pdf.toString('latin1').includes('file:///'), 'el PDF no lleva rutas del equipo');
+      const q = await rastros(r.pdf); ok(!q.length, 'HTML hostil: ningún objeto del PDF lleva rutas del equipo ni javascript: ' + q.join(' | '));
     });
-    await uno('hostil.docx', {}, (r, l) => ok(!l.enlaces.length && r.avisos.some(a => /imagen de Internet/.test(a)), 'DOCX hostil: sin enlaces file:/javascript: → ' + l.enlaces));
+    await uno('hostil.docx', {}, async (r, l) => {
+      ok(!l.enlaces.length && r.avisos.some(a => /imagen de Internet/.test(a)), 'DOCX hostil: sin enlaces file:/javascript: → ' + l.enlaces);
+      const q = await rastros(r.pdf); ok(!q.length, 'DOCX hostil: ningún objeto del PDF lleva rutas ni javascript: ' + q.join(' | '));
+    });
     await sleep(1500);
     ok(conexiones === 0, `0 conexiones al servidor local tras convertir lo hostil (hubo ${conexiones})`);
     for (const m of ['roto.docx', 'truncado.docx', 'bomba.docx']) { const r = await convertir(ev, m); ok(r.error && !/undefined|Error:|[A-Z]:\\/.test(r.error), m + ' → ' + r.error); }
