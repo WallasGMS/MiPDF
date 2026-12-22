@@ -44,6 +44,8 @@
       "tablas.js",
       "texto-md.js",
       "convertir.js",
+      "excel.js",
+      "excel-nucleo.js",
       "oficina.js",
       "office-main.js",
       "cvoffice.html",

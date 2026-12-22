@@ -93,3 +93,9 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - `largo.docx` y Esc durante la conversión: no se guarda ni se abre nada.
 - Ctrl+K «PowerPoint a PDF»: deshabilitado con explicación.
 - Pendiente a mano: comparar con Word y Excel de verdad un documento propio.
+
+## T11: PDF a Excel
+- `node tools/excel-prueba.js <equipo>` (43 comprobaciones, nota celda a celda) y `node tools/excel-app.js <equipo>` (app real, ~6 min).
+- `tabla.pdf` → Ctrl+K «PDF a Excel»: 3 tablas; quita una columna con Supr, «+ Columna», dibuja una tabla con el ratón; «Guardar .xlsx» y abre el archivo en Excel o Google Sheets (pendiente a mano).
+- `xl-en.pdf`: avisa de fechas y números dudosos; al elegir «Mes/día/año» y «Punto» se convierten.
+- `escaneado.pdf` → botón «Reconocer texto (OCR)»; `restringido.pdf` → no deja.

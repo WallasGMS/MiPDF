@@ -336,6 +336,32 @@ kbd{font:600 11.5px var(--mono);padding:2px 7px;border-radius:5px;background:var
 fieldset.fs{border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}
 fieldset.fs legend{padding:0;margin-bottom:4px}
 .rad{display:flex;gap:8px;align-items:center}
+/* PDF a Excel (T11) */
+.xl-dos{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.xl-izq{width:360px;display:flex;flex-direction:column;gap:6px}
+.xl-der{flex:1;min-width:240px;display:flex;flex-direction:column;gap:8px}
+.xl-barra{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.xl-hoja{position:relative;width:360px;border:1px solid var(--line);background:#fff;touch-action:none;user-select:none}
+.xl-hoja canvas{display:block}
+#xl-capa{position:absolute;inset:0;cursor:crosshair}
+.xl-caja{position:absolute;border:1.5px solid #1a5fb4;background:rgba(26,95,180,.07);box-sizing:border-box;cursor:pointer}
+.xl-caja.sel{border-width:2px;background:rgba(26,95,180,.12)}
+.xl-caja.fuera{border-style:dashed;border-color:#777;background:none}
+.xl-caja b{position:absolute;left:-17px;top:-1px;font-size:11px;line-height:14px;padding:0 4px;background:#1a5fb4;color:#fff}
+.xl-lin{position:absolute;touch-action:none}
+.xl-lin.v{width:9px;margin-left:-4px;cursor:col-resize;background:linear-gradient(90deg,transparent 4px,#b3261e 4px,#b3261e 5px,transparent 5px)}
+.xl-lin.h{height:9px;margin-top:-4px;cursor:row-resize;background:linear-gradient(transparent 4px,#b3261e 4px,#b3261e 5px,transparent 5px)}
+.xl-lin:focus-visible{outline:2px solid #b3261e;outline-offset:0}
+#xl-lista{max-height:110px;overflow:auto}
+#xl-lista label{display:flex;gap:6px;align-items:center}
+.xl-ver{background:none;border:0;padding:2px 4px;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.xl-sel .xl-ver{font-weight:600;text-decoration:underline}
+.xl-barra .btn{padding-left:8px;padding-right:8px}
+.xl-ops{display:flex;gap:6px 12px;flex-wrap:wrap}
+.xl-previa{max-height:240px;overflow:auto}
+.xl-tabla{border-collapse:collapse;font-size:12px}
+.xl-tabla td,.xl-tabla th{border:1px solid var(--line);padding:2px 6px;text-align:left;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.xl-tabla td.num,.xl-tabla td.fecha{text-align:right;font-variant-numeric:tabular-nums}
 /* Word, Excel y HTML a PDF (T10) */
 .of-lista,.of-avisos{margin:0;padding-left:18px;max-height:130px;overflow:auto;overflow-wrap:anywhere}
 .of-hojas{max-height:150px;overflow:auto}

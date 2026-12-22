@@ -352,6 +352,9 @@ function zip(arch) {
   // Word, Excel y HTML de prueba (T10): informe.docx, largo.docx, libro.xlsx, muchas.xlsx, grafico.xlsx, roto/cifrado/truncado, web/web.html…
   await require('./generar-office')(out, guardar);
 
+  // PDF a Excel (T11): xl-*.pdf y excel-verdad.json (la verdad celda a celda)
+  await require('./generar-excel')(out, guardar);
+
   // imágenes con Pillow: escaneado.pdf (5 páginas JPEG a 300 ppp) y fotos/
   const PIL = `
 import sys, os

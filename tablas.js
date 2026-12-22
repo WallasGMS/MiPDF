@@ -3,8 +3,9 @@
 // Entrada (en puntos, origen arriba a la izquierda, y hacia abajo):
 //   frags: [{id, t, x0, x1, y, s}]   trozos de texto; y = línea base, s = tamaño de letra
 //   segs:  [{x0, y0, x1, y1}]        trazos rectos del dibujo de la página (líneas y bordes de rectángulos)
-// Salida: {tablas: [{x0, y0, x1, y1, conLineas, cols: [x…], rows: [y…], filas: [[{t, ids, span}]]}], usados: Set(id)}
+// Salida: {tablas: [{x0, y0, x1, y1, conLineas, cols: [x…], lim: [bordes de columna, uno más que columnas], rows: [y…], filas: [[{t, ids, span, rs?}]]}], usados: Set(id)}
 //   «filas» tiene una entrada por fila y una celda por columna; una celda combinada con la de su derecha lleva span > 1 y las cubiertas, span 0.
+//   Una celda combinada hacia abajo lleva rs > 1 y las que cubre, span 0.
 (function (G) {
   const TAB = {};
   const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
@@ -23,6 +24,23 @@
     }
     return t.replace(/\s+/g, ' ').trim();
   };
+
+  // Un trozo que cruza el borde de dos columnas (pdf.js junta textos pegados de celdas vecinas) se parte por el espacio más cercano al borde.
+  // La posición de cada letra se estima repartiendo el ancho por igual, así que se admite un margen de unas letras.
+  const partir = (f, bordes) => {
+    const ancho = (f.x1 - f.x0) / Math.max(1, f.t.length), out = []; let t = f.t, x0 = f.x0;
+    for (const b of bordes) {
+      if (b <= x0 + ancho * 1.5 || b >= f.x1 - ancho * 1.5) continue;
+      const k = (b - x0) / ancho, esp = [...t.matchAll(/\s+/g)].map(m => m.index).sort((a, c) => Math.abs(a - k) - Math.abs(c - k))[0];
+      if (esp === undefined || Math.abs(esp - k) > Math.max(4, t.length * .2)) continue;
+      const izq = t.slice(0, esp).trim(), resto = t.slice(esp).replace(/^\s+/, ''), corte = Math.min(b, f.x1);
+      if (izq) out.push({...f, t: izq, x0, x1: corte - 1});
+      x0 = corte + 1; t = resto;
+    }
+    if (t.trim()) out.push(x0 === f.x0 ? f : {...f, t: t.trim(), x0});
+    return out;
+  };
+  TAB.partir = partir;
 
   // ---------- tablas con líneas ----------
   function conLineas(frags, segs) {
@@ -53,26 +71,48 @@
     for (const c of out) {
       const R = c.ys.length - 1, C = c.xs.length - 1;
       const cubre = (x, ya, yb) => c.vs.some(v => Math.abs(v.x - x) <= 3 && v.y0 <= ya + 3 && v.y1 >= yb - 3);   // ¿hay una línea vertical en x que cubra esta fila?
-      const celdas = Array.from({length: R}, () => Array.from({length: C}, () => ({fr: [], span: 1})));
-      for (let r = 0; r < R; r++) for (let k = 0; k < C - 1; k++) if (celdas[r][k].span >= 1 && !cubre(c.xs[k + 1], c.ys[r], c.ys[r + 1])) {
+      // filas sin línea entre ellas (solo marco, cabecera y columnas): si en una franja hay varias líneas de texto alineadas en varias columnas, son filas
+      const buscar = (v, arr) => { for (let i = 0; i < arr.length - 1; i++) if (v >= arr[i] - 1 && v < arr[i + 1] + 1) return i; return -1; };
+      const centro = f => [(f.x0 + f.x1) / 2, f.y - f.s * .3];
+      // primero se parten los trozos que cruzan una línea vertical (solo en las filas donde esa línea existe)
+      const propios = frags.flatMap(f => { const [, cy] = centro(f), r = buscar(cy, c.ys); return r < 0 || f.x1 < c.xs[0] || f.x0 > c.xs[C] ? [] : partir(f, c.xs.slice(1, -1).filter(x => cubre(x, c.ys[r], c.ys[r + 1]))); })
+        .filter(f => buscar(centro(f)[0], c.xs) >= 0);
+      const ys = [c.ys[0]], sueltas = new Set();            // sueltas: bordes puestos por el texto, no por una línea
+      for (let r = 0; r < R; r++) {
+        const en = propios.filter(f => buscar(centro(f)[1], c.ys) === r), bases = agrupa(en.map(f => f.y), 2);
+        const porBase = bases.map(y => new Set(en.filter(f => Math.abs(f.y - y) <= 2).map(f => buscar(centro(f)[0], c.xs))).size);
+        if (bases.length >= 3 && porBase.every(n => n >= Math.max(2, Math.ceil(C / 2)))) for (let i = 1; i < bases.length; i++) { const corte = (bases[i - 1] + bases[i]) / 2 - en[0].s * .3; sueltas.add(ys.length); ys.push(corte); }
+        ys.push(c.ys[r + 1]);
+      }
+      const F = ys.length - 1;
+      const celdas = Array.from({length: F}, () => Array.from({length: C}, () => ({fr: [], span: 1, rs: 1})));
+      for (let r = 0; r < F; r++) for (let k = 0; k < C - 1; k++) if (celdas[r][k].span >= 1 && !cubre(c.xs[k + 1], ys[r], ys[r + 1])) {
         // combinada con la derecha: la celda que sigue queda cubierta (span 0) y esta suma su ancho
-        let d = k; while (d < C - 1 && !cubre(c.xs[d + 1], c.ys[r], c.ys[r + 1])) d++;
+        let d = k; while (d < C - 1 && !cubre(c.xs[d + 1], ys[r], ys[r + 1])) d++;
         celdas[r][k].span = d - k + 1; for (let q = k + 1; q <= d; q++) celdas[r][q].span = 0; k = d - 1;
       }
-      const buscar = (v, arr) => { for (let i = 0; i < arr.length - 1; i++) if (v >= arr[i] - 1 && v < arr[i + 1] + 1) return i; return -1; };
+      // combinada hacia abajo: falta la línea horizontal entre dos filas en esa columna (y en las demás sí está)
+      const hay = (y, xa, xb) => c.hs.some(h => Math.abs(h.y - y) <= 3 && h.x0 <= xa + 3 && h.x1 >= xb - 3);
+      for (let k = 0; k < C; k++) for (let r = 1, arriba = 0; r < F; r++) {
+        const z = celdas[r][k], a = celdas[arriba][k];
+        if (!sueltas.has(r) && z.span === a.span && z.span > 0 && !hay(ys[r], c.xs[k], c.xs[k + z.span])) { a.rs++; z.span = 0; z.bajo = arriba; } else arriba = r;
+      }
       const dentro = [];
-      for (const f of frags) {
-        const cx = (f.x0 + f.x1) / 2, cy = f.y - f.s * .3, k = buscar(cx, c.xs), r = buscar(cy, c.ys);
+      for (const f of propios) {
+        const [cx, cy] = centro(f), k = buscar(cx, c.xs); let r = buscar(cy, ys);
         if (k < 0 || r < 0) continue;
+        if (celdas[r][k].bajo !== undefined) r = celdas[r][k].bajo;
         let kk = k; while (kk > 0 && celdas[r][kk].span === 0) kk--;
         celdas[r][kk].fr.push(f); dentro.push(f.id);
       }
       if (!dentro.length) continue;
-      tablas.push({x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, conLineas: true, cols: c.xs, rows: c.ys, ids: dentro,
-        filas: celdas.map(f => f.map(z => ({t: celdaTexto(z.fr), ids: z.fr.map(q => q.id), span: z.span})))});
+      tablas.push({x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, conLineas: true, cols: c.xs, lim: c.xs, rows: ys, ids: dentro,
+        filas: celdas.map(f => f.map(z => ({t: celdaTexto(z.fr), ids: z.fr.map(q => q.id), span: z.span, ...(z.rs > 1 ? {rs: z.rs} : {})})))});
     }
     return tablas;
   }
+
+  const MARCA = /^([•·‣▪◦\-–—*]|\d{1,3}[.)]|[a-z][)])$/i;          // viñeta o número de lista: va con su texto, no es una columna
 
   // ---------- tablas sin líneas: filas con varias celdas cuyas columnas se alinean ----------
   function sinLineas(frags, libres, ancho) {
@@ -83,34 +123,58 @@
     }
     for (const r of filas) {                              // celdas: trozos separados por un hueco ancho
       r.f.sort((a, b) => a.x0 - b.x0); r.celdas = [];
-      for (const x of r.f) { const u = r.celdas[r.celdas.length - 1]; if (u && x.x0 - u.x1 < r.s * 1.3) { u.f.push(x); u.x1 = Math.max(u.x1, x.x1); } else r.celdas.push({x0: x.x0, x1: x.x1, f: [x]}); }
+      for (const x of r.f) { const u = r.celdas[r.celdas.length - 1]; if (u && x.x0 - u.x1 < r.s * (u.f.length === 1 && MARCA.test(u.f[0].t.trim()) ? 2.5 : .9)) { u.f.push(x); u.x1 = Math.max(u.x1, x.x1); } else r.celdas.push({x0: x.x0, x1: x.x1, f: [x]}); }
       r.n = r.celdas.length;
+    }
+    // una línea suelta pegada a la fila de arriba y dentro del ancho de una sola de sus celdas (que no sea la primera) es texto partido: se une
+    for (let k = 1; k < filas.length; k++) {
+      const a = filas[k - 1], b = filas[k]; if (a.n < 2 || b.n !== 1 || b.y - (a.fin || a.y) > b.s * 1.35) continue;
+      const c = b.celdas[0], d = a.celdas.findIndex(q => c.x0 >= q.x0 - 2 && c.x0 <= q.x0 + 3 && c.x1 < (a.celdas[a.celdas.indexOf(q) + 1] || {x0: Infinity}).x0);
+      if (d < 1) continue;
+      const q = a.celdas[d]; q.f.push(...c.f); q.x1 = Math.max(q.x1, c.x1); a.f.push(...c.f); a.fin = b.y; filas.splice(k, 1); k--;
     }
     const tablas = [];
     let i = 0;
     while (i < filas.length) {
       if (filas[i].n < 2) { i++; continue; }
-      let j = i; while (j + 1 < filas.length && filas[j + 1].n >= 2 && filas[j + 1].y - filas[j].y <= Math.max(filas[j].s, filas[j + 1].s) * 3) j++;
+      let j = i; while (j + 1 < filas.length && filas[j + 1].n >= 2 && filas[j + 1].y - (filas[j].fin || filas[j].y) <= Math.max(filas[j].s, filas[j + 1].s) * 3) j++;
       const bloque = filas.slice(i, j + 1); i = j + 1;
-      // columnas: racimos por solapamiento horizontal
-      const cols = [];
-      for (const c of bloque.flatMap(r => r.celdas).sort((a, b) => a.x0 - b.x0)) {
+      // columnas: racimos por solapamiento horizontal de las filas con más celdas (un título que abarca varias no las junta)
+      const maxN = Math.max(...bloque.map(r => r.n)), cols = [];
+      for (const c of bloque.filter(r => r.n === maxN).flatMap(r => r.celdas).sort((a, b) => a.x0 - b.x0)) {
         const u = cols[cols.length - 1];
         if (u && c.x0 < u.x1 + 1) u.x1 = Math.max(u.x1, c.x1); else cols.push({x0: c.x0, x1: c.x1});
       }
+      const toca = (c, q) => c.x0 < q.x1 + 1 && c.x1 > q.x0 - 1;
+      // cabecera a la izquierda y cifras a la derecha no se solapan: dos «columnas» vecinas que nunca coinciden en una fila son la misma
+      for (let k = 0; k + 1 < cols.length; k++) if (!bloque.some(r => r.celdas.some(c => toca(c, cols[k])) && r.celdas.some(c => toca(c, cols[k + 1]) && !toca(c, cols[k])))) { cols[k].x1 = Math.max(cols[k].x1, cols[k + 1].x1); cols.splice(k + 1, 1); k--; }
+      for (const c of bloque.filter(r => r.n !== maxN).flatMap(r => r.celdas)) {           // columnas que las filas completas no tenían, o más anchas
+        const t = cols.filter(q => toca(c, q));
+        if (!t.length) { cols.push({x0: c.x0, x1: c.x1}); cols.sort((a, b) => a.x0 - b.x0); }
+        else if (t.length === 1) { t[0].x0 = Math.min(t[0].x0, c.x0); t[0].x1 = Math.max(t[0].x1, c.x1); }
+      }
       let ok = cols.length >= 2 && (bloque.length >= 3 || (bloque.length === 2 && cols.length >= 3));
-      const asign = bloque.map(r => { const v = new Array(cols.length).fill(null); for (const c of r.celdas) { const k = cols.findIndex(q => c.x0 < q.x1 + 1 && c.x1 > q.x0 - 1); if (k < 0 || v[k]) { ok = false; break; } v[k] = c; } return v; });
-      if (!ok) continue;
+      const asign = bloque.map(r => {
+        const v = new Array(cols.length).fill(null), sp = new Array(cols.length).fill(1);
+        for (const c of r.celdas) {
+          const ks = cols.map((q, k) => toca(c, q) ? k : -1).filter(k => k >= 0);
+          if (!ks.length || ks.some(k => v[k] || !sp[k])) { ok = false; break; }
+          v[ks[0]] = c; sp[ks[0]] = ks.length; for (const k of ks.slice(1)) sp[k] = 0;
+        }
+        return {v, sp};
+      });
+      if (!ok || asign.filter(a => a.sp.some(x => x !== 1)).length > bloque.length / 3) continue;
       const lens = bloque.flatMap(r => r.celdas.map(c => celdaTexto(c.f).length)), medL = med(lens);
       const palabras = bloque.flatMap(r => r.celdas.map(c => celdaTexto(c.f).split(' ').length));
       if (medL > 34 || med(palabras) > 5) continue;       // celdas largas = texto en columnas, no una tabla
       if (cols.some(c => c.x1 - c.x0 > ancho * .5)) continue;
-      const llenas = asign.reduce((a, v) => a + v.filter(Boolean).length, 0) / (asign.length * cols.length);
+      const llenas = asign.reduce((a, q) => a + q.sp.reduce((n, x, k) => n + (q.v[k] ? x : 0), 0), 0) / (asign.length * cols.length);
       if (llenas < .6) continue;                          // demasiados huecos: no se fía
       const y0 = bloque[0].y - bloque[0].s, y1 = bloque[bloque.length - 1].y + bloque[bloque.length - 1].s * .3;
-      tablas.push({x0: cols[0].x0, y0, x1: cols[cols.length - 1].x1, y1, conLineas: false, cols: cols.map(c => c.x0), rows: bloque.map(r => r.y),
+      const lim = [cols[0].x0 - 3, ...cols.slice(1).map((c, k) => (cols[k].x1 + c.x0) / 2), cols[cols.length - 1].x1 + 3];
+      tablas.push({x0: cols[0].x0, y0, x1: cols[cols.length - 1].x1, y1, conLineas: false, cols: cols.map(c => c.x0), lim, rows: bloque.map(r => r.y),
         ids: bloque.flatMap(r => r.f.map(x => x.id)),
-        filas: asign.map(v => v.map(c => ({t: c ? celdaTexto(c.f) : '', ids: c ? c.f.map(x => x.id) : [], span: 1})))});
+        filas: asign.map(q => q.v.map((c, k) => ({t: c ? celdaTexto(c.f) : '', ids: c ? c.f.map(x => x.id) : [], span: q.sp[k]})))});
     }
     return tablas;
   }

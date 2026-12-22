@@ -484,6 +484,22 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - PDF escaneado → «Reconoce el texto (OCR) primero» con un botón directo.
 - **Aceptación**: en `tabla.pdf` (una con líneas, una sin líneas, una con celdas combinadas) las celdas cuadran al 100 % en las dos primeras y al 90 % o más en la tercera; los números son números; abrir el .xlsx con ExcelJS (vuelta) y en Google Sheets funciona. Nota esperada: 8 automático, 8,5–9 con ajuste manual.
 
+**Hecho (T11)** (rama `convertir-1.7`)
+- «PDF a Excel (beta)» en Ctrl+K (`excel.js` y `excel-nucleo.js`, carga perezosa; ExcelJS solo al guardar; sin dependencias nuevas).
+- Dos pasos: elegir páginas; revisar. Recuadros sobre la página, quitar o desmarcar tablas, **dibujar una a mano** (ratón o «+ Tabla»), mover columnas y bordes (ratón o flechas), Supr quita una columna, doble clic o «+ Columna» añade; vista previa con los tipos y avisos; una hoja por tabla o todas en una.
+- `tablas.js` (compartido con Markdown y PowerPoint): celdas combinadas hacia abajo, tablas sin líneas entre filas, cabeceras que abarcan columnas, cifras a la derecha bajo cabecera a la izquierda, texto partido en dos líneas y textos de celdas vecinas que pdf.js junta.
+- Tablas que siguen en otra página: se unen y se quita la cabecera repetida.
+- Números y fechas: solo se convierten si la columna lo deja claro (o el usuario elige «Decimales»/«Fechas»). Códigos con ceros, teléfonos, identificadores, enteros de más de 11 cifras y todo lo dudoso quedan como texto, y se dice. `= + - @` nunca es fórmula.
+- Bloqueado si el PDF no permite copiar; escaneado → botón de OCR; aviso de que el .xlsx no lleva contraseña.
+- Medido (`node tools/excel-prueba.js <equipo>`, celda a celda contra la verdad): 540/540 en 10 PDF sintéticos (es, en, combinadas, 3 páginas, marco sin líneas, fórmulas, apaisada, sin tablas, factura y `tabla.pdf`), 100 % cada uno; una tabla de un PDF hecho con «Word a PDF», 16/16 (`node tools/excel-app.js`). 300 páginas leídas en 7 s; Cancelar para en 0,1 s.
+
+**Límites conocidos (T11)**
+- El 100 % es sobre PDF sintéticos que se usaron también para ajustar el detector: en documentos reales habrá fallos. No se probó con PDF de bancos, escaneos con OCR ni en Google Sheets, LibreOffice o Excel (sí se vuelve a abrir con ExcelJS y pasa `ooxml-check`).
+- Sin líneas: columnas separadas por menos de un espacio ancho se juntan; texto en dos columnas puede parecer una tabla (se desmarca o se corrige).
+- Al corregir una tabla a mano se pierden sus celdas combinadas; las filas salen de las líneas de texto.
+- Texto girado respecto a la página no se lee. Los colores, fuentes y anchos originales no se copian.
+- Fechas anteriores a marzo de 1900 quedan como texto; los años de dos cifras siguen la regla de Excel (00–29 → 2000).
+
 #### T12 · PDF a Word (beta, se dice en la interfaz)
 - Usa `docx` (MIT, ~500 KB) y los detectores de T9 y T11.
 - Modo **«Editable»** (por defecto): párrafos reconstruidos, títulos como estilos Título 1–3, negrita/cursiva/tamaño/color, alineación, listas reales, tablas reales, imágenes en su sitio (en línea), un salto de sección por página con el tamaño de cada página, y encabezados y pies repetidos como encabezado/pie de Word.
