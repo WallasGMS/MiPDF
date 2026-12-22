@@ -4,16 +4,18 @@
 // Deja los PDF y una imagen PNG de sus primeras páginas en la carpeta de trabajo, para mirarlos.
 const {spawn, execSync} = require('child_process'), net = require('net'), fs = require('fs'), path = require('path'), os = require('os');
 const {helpers: H} = require('./fixtures/generar-office');
-const {decidir, tamDescomprimido} = (() => { const M = require('module'), l = M._load; M._load = (n, ...a) => n === 'electron' ? {} : l(n, ...a); const r = require('../office-main'); M._load = l; return r; })();
+// MIPDF_RAIZ: otra copia del programa (para comprobar que una prueba nueva falla en la versión anterior)
+const RAIZ = path.resolve(process.env.MIPDF_RAIZ || path.join(__dirname, '..')), ELECTRON = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe');
+const {decidir, tamDescomprimido} = (() => { const M = require('module'), l = M._load; M._load = (n, ...a) => n === 'electron' ? {} : l(n, ...a); const r = require(path.join(RAIZ, 'office-main')); M._load = l; return r; })();
 const fx = path.resolve(process.argv[2] || ''), trabajo = path.resolve(process.argv[3] || fs.mkdtempSync(path.join(os.tmpdir(), 'mipdf-of-')));
-const RAIZ = path.join(__dirname, '..'), sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const libre = () => new Promise(r => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 let n = 0, mal = 0; const ok = (c, m) => { n++; if (!c) { mal++; process.exitCode = 1; console.error('FALLO: ' + m); } else console.log('  ok  ' + m); };
 const limpia = d => { fs.rmSync(d, {recursive: true, force: true}); fs.mkdirSync(d, {recursive: true}); return d; };
 
-async function conApp(abrir, salida, fn) {
+async function conApp(abrir, salida, fn, extra = []) {
   const port = await libre(), ud = limpia(path.join(trabajo, 'ud' + port));
-  const pr = spawn(path.join(RAIZ, 'node_modules', 'electron', 'dist', 'electron.exe'), [RAIZ, '--user-data-dir=' + ud, '--remote-debugging-port=' + port, '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'], {stdio: 'ignore', env: {...process.env, MIPDF_TEST_OPEN_FILES: abrir.join(';'), MIPDF_TEST_SAVE_DIR: salida}});
+  const pr = spawn(ELECTRON, [RAIZ, ...extra, '--user-data-dir=' + ud, '--remote-debugging-port=' + port, '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'], {stdio: 'ignore', env: {...process.env, MIPDF_TEST_OPEN_FILES: abrir.join(';'), MIPDF_TEST_SAVE_DIR: salida}});
   try {
     let t; for (let i = 0; i < 80 && !t; i++) { await sleep(500); try { t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(x => x.type === 'page' && /index\.html/.test(x.url)); } catch {} }
     const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => { ws.onopen = r; }); let id = 0; const q = new Map(); const consola = [];
@@ -22,7 +24,9 @@ async function conApp(abrir, salida, fn) {
     const ev = ex => cdp('Runtime.evaluate', {expression: ex, awaitPromise: true, returnByValue: true}).then(m => m.result.exceptionDetails ? 'ERR ' + (m.result.exceptionDetails.exception && m.result.exceptionDetails.exception.description) : m.result.result.value);
     await cdp('Runtime.enable', {});
     for (let i = 0; i < 80; i++) { if (await ev("typeof CMD !== 'undefined' && !!window.api")) break; await sleep(300); }
-    return await fn(ev, cdp, consola);
+    const res = await fn(ev, cdp, consola);
+    if (extra.length) { await ev('setTimeout(() => window.close(), 50); 1'); await new Promise(f => { if (pr.exitCode !== null) f(); else { pr.once('exit', f); setTimeout(f, 8000); } }); }   // cierre normal: el registro de red se escribe al salir
+    return res;
   } finally { pr.kill(); try { execSync('taskkill /PID ' + pr.pid + ' /T /F', {stdio: 'ignore'}); } catch {} await sleep(1500); }
 }
 // convierte en la app y devuelve {ok, pdf (Buffer), paginas, avisos, ms, error}
@@ -62,14 +66,14 @@ const leer = async (ev, nombre, cuantas = 6) => {
   fs.writeFileSync(path.join(adv, 'secreto.txt'), 'CONTENIDO-SECRETO-DE-LA-CARPETA');
   fs.writeFileSync(path.join(trabajo, 'fuera.png'), H.png(40, 40, () => [255, 0, 0]));
   fs.writeFileSync(path.join(adv, 'hostil.html'), `<!doctype html><meta charset="utf-8"><title>hostil</title>
-<link rel="preconnect" href="${U}"><link rel="dns-prefetch" href="${U}"><link rel="prefetch" href="${U}/pre"><link rel="preload" as="image" href="${U}/preload.png"><link rel="stylesheet" href="${U}/a.css">
+<link rel="dns-prefetch" href="//mipdf-fuga-dns.invalid"><link rel="preconnect" href="https://mipdf-fuga-preconexion.invalid"><a href="http://mipdf-fuga-enlace.invalid/">x</a><link rel="preconnect" href="${U}"><link rel="dns-prefetch" href="${U}"><link rel="prefetch" href="${U}/pre"><link rel="preload" as="image" href="${U}/preload.png"><link rel="stylesheet" href="${U}/a.css">
 <link rel="icon" href="${U}/favicon.ico"><meta http-equiv="refresh" content="0;url=${U}/refresh">
 <style>@import url("${U}/import.css"); @font-face { font-family: R; src: url("${U}/f.woff2"); } body { font-family: R, sans-serif; background-image: url("${U}/fondo.png"); }</style>
 <script src="${U}/x.js"></script><script>document.write('JS-EJECUTADO')</script>
 <body onload="document.body.append('JS-EJECUTADO')"><p>TEXTO-VISIBLE</p><img src="${U}/img.png" onerror="document.body.append('JS-EJECUTADO')"><img src="//127.0.0.1:${P}/sinprotocolo.png">
 <iframe src="${U}/marco"></iframe><iframe src="secreto.txt"></iframe><iframe srcdoc="<img src='${U}/srcdoc.png'>"></iframe><object data="secreto.txt" type="text/plain"></object><embed src="${U}/e"><video src="${U}/v.mp4" autoplay poster="${U}/poster.png"></video><audio src="${U}/a.mp3" autoplay></audio>
 <svg width="10" height="10"><image href="${U}/svg.png" width="10" height="10"/></svg><img src="../fuera.png" alt=""><img src="file:///C:/Windows/Web/Wallpaper/Windows/img0.jpg" alt=""><img src="\\\\127.0.0.1\\c$\\x.png" alt=""><link rel="stylesheet" href="secreto.txt">
-<p><a href="relativo.html">ENLACE-RELATIVO</a> <a href="file:///C:/Windows/win.ini">ENLACE-FILE</a> <a href="javascript:alert(1)">ENLACE-JS</a> <a href="https://example.com/">ENLACE-WEB</a></p>`);
+<p><a href="relativo.html">ENLACE-RELATIVO</a> <a href="file:///C:/Windows/win.ini">ENLACE-FILE</a> <a href="javascript:alert(1)">ENLACE-JS</a> <a href="https://enlace.invalid/">ENLACE-WEB</a></p>`);
   const wp = x => x.replace('<w:r>', '<w:r>');
   fs.writeFileSync(path.join(adv, 'hostil.docx'), H.docx(wp(H.p('TEXTO-VISIBLE') + '<w:p><w:hyperlink r:id="rId20"><w:r><w:t>ENLACE-FILE</w:t></w:r></w:hyperlink><w:hyperlink r:id="rId21"><w:r><w:t>ENLACE-JS</w:t></w:r></w:hyperlink></w:p>'), {
     rels: `<Relationship Id="rId20" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="file:///C:/Windows/win.ini" TargetMode="External"/><Relationship Id="rId21" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="javascript:alert(1)" TargetMode="External"/><Relationship Id="rId22" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${U}/docx.png" TargetMode="External"/>`}));
@@ -78,6 +82,7 @@ const leer = async (ev, nombre, cuantas = 6) => {
 
   const f = x => path.join(fx, x);
   const abrir = [f('informe.docx'), f('largo.docx'), f('libro.xlsx'), f('muchas.xlsx'), f('grafico.xlsx'), f('roto.docx'), f('truncado.docx'), f('web/web.html'), path.join(adv, 'hostil.html'), path.join(adv, 'hostil.docx'), path.join(adv, 'bomba.docx')];
+  const redLog = path.join(trabajo, 'red.json');
   await conApp(abrir, limpia(path.join(trabajo, 'out')), async (ev, cdp, consola) => {
     const nf = await ev("(async()=>{const r=await api.openFiles({filtro:'convertibles',multi:true}); window.__f=r.files; return r.files.length + ' ' + r.errors.join('|')})()");
     ok(nf.startsWith(abrir.length + ' '), 'abre los archivos: ' + nf);
@@ -118,7 +123,7 @@ const leer = async (ev, nombre, cuantas = 6) => {
     });
     await uno('hostil.html', {}, (r, l, t) => {
       ok(/TEXTO-VISIBLE/.test(t) && !/JS-EJECUTADO/.test(t) && !/SECRETO/.test(t), 'HTML hostil: ni ejecuta scripts ni incrusta otros archivos');
-      ok(l.enlaces.join() === 'https://example.com/', 'quita enlaces relativos, file: y javascript: → ' + l.enlaces);
+      ok(l.enlaces.filter(u => !/fuga-enlace/.test(u)).join() === 'https://enlace.invalid/', 'quita enlaces relativos, file: y javascript: → ' + l.enlaces);
       ok(!r.pdf.toString('latin1').includes('file:///'), 'el PDF no lleva rutas del equipo');
     });
     await uno('hostil.docx', {}, (r, l) => ok(!l.enlaces.length && r.avisos.some(a => /imagen de Internet/.test(a)), 'DOCX hostil: sin enlaces file:/javascript: → ' + l.enlaces));
@@ -130,7 +135,11 @@ const leer = async (ev, nombre, cuantas = 6) => {
     ok(c.s.cancelado && !c.s.pdf && c.ms < 1000, 'Cancelar para en ' + c.ms + ' ms y no devuelve nada');
     ok((await convertir(ev, 'grafico.xlsx')).ok, 'después de cancelar se puede seguir');
     ok(!consola.length, 'sin excepciones en la app: ' + consola.join('|'));
-  });
+  }, ['--log-net-log=' + redLog]);
+  // lo que no pasa por webRequest (resolución de nombres de dns-prefetch) solo se ve en el registro de red de Chromium
+  const log = fs.existsSync(redLog) ? fs.readFileSync(redLog, 'utf8') : '';
+  const fugas = [...new Set(log.match(/mipdf-fuga-[a-z]+\.invalid/g) || [])];
+  ok(log.length > 10000 && !fugas.length, `ninguna consulta DNS ni conexión a los nombres de la página hostil (registro de ${(log.length / 1024).toFixed(0)} KB${fugas.length ? ': ' + fugas.join(', ') : ''})`);
 
   console.log('Diálogo: varios archivos → guardar en una carpeta');
   const out = limpia(path.join(trabajo, 'varios'));

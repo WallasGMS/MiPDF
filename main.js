@@ -75,6 +75,9 @@ function askUnsaved(name) {
   }).then(r => ['save', 'discard', 'cancel'][r.response]);
 }
 
+// Chromium resuelve por su cuenta los nombres de <link rel="dns-prefetch"> (y de los enlaces) sin pasar por webRequest ni por el proxy: con una
+// página hostil en «HTML a PDF» eso sería una fuga. Este ajuste de Blink lo apaga (--dns-prefetch-disable no sirve).
+app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false');
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

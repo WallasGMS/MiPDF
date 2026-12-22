@@ -1,6 +1,7 @@
 'use strict';
 // Word, Excel y HTML a PDF (T10), proceso principal. Todo en local y SIN red: cada conversión usa una ventana oculta y aislada
-// (sandbox, contextIsolation, sin preload, sin Node, sesión propia en memoria) con un proxy muerto (nada puede salir, ni DNS ni preconexiones)
+// (sandbox, contextIsolation, sin preload, sin Node, sesión propia en memoria) con un proxy muerto (las conexiones que no pasen por el filtro, como
+// las preconexiones, no llegan a ningún sitio), la resolución anticipada de nombres apagada en main.js (no la para ni el proxy ni el filtro)
 // y un filtro de peticiones: solo pasan data:, blob: y los file:// imprescindibles:
 //  - .docx/.xlsx: cvoffice.html y sus scripts (carpeta de la app). El documento llega como datos, no como archivo.
 //  - .html: ese archivo y, de su carpeta, solo imágenes, estilos y fuentes. JavaScript desactivado; sin marcos ni otros documentos.
