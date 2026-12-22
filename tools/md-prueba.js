@@ -34,6 +34,8 @@ const md = (pags, o) => MDX.aMarkdown(MDX.analizar(pags, o), {carpetaImg: 'image
   {   // nota al pie: el superíndice se une a su línea; destinos de imagen sin espacios; .txt con sangría
     const sup = md([pag([F('Texto con nota', 56, 100), F('1', 56 + 14 * 5.5, 96, 6), F('y sigue aquí.', 56 + 14 * 5.5 + 5, 100)])]);
     ok(/^Texto con nota1 y sigue aquí\.$/m.test(sup) || /^Texto con nota ?1 ?y sigue aquí\.$/m.test(sup), 'superíndice en su línea: ' + JSON.stringify(sup));
+    const sup83 = md([pag([F('Texto con nota', 56, 100, 11), F('1', 56 + 14 * 5.5, 95.6, 9.2), F('y sigue.', 56 + 14 * 5.5 + 7, 100, 11)])]);
+    ok(/^Texto con nota ?1 ?y sigue\.$/m.test(sup83), 'marca de nota al 83 % (como la imprime Chromium): ' + JSON.stringify(sup83));
     igual(MDX.destino('imagenes/pagina-1-imagen-1 (2).png'), 'imagenes/pagina-1-imagen-1%20%282%29.png', 'destino sin espacios ni paréntesis');
     const im = MDX.aMarkdown(MDX.analizar([{...pag([F('Hola', 56, 100)]), imgs: [{x0: 56, y0: 200, x1: 100, y1: 240, archivo: 'a (2).png'}]}]), {carpetaImg: 'imagenes'});
     ok(im.includes('![Imagen](imagenes/a%20%282%29.png)'), 'imagen con « (2)»: ' + im);

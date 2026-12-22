@@ -24,7 +24,9 @@
     for (let i = 0; i < out.length; i++) {
       const l = out[i], nb = [out[i + 1], out[i - 1]].filter(Boolean);
       for (const v of nb) {
-        if (l.f.every(x => x.s <= v.sz * .75) && Math.abs(l.y - v.y) <= v.sz * .9 && v.f.some(x => l.f[0].x0 >= x.x0 - 1 && l.f[0].x0 <= x.x1 + x.s * .6 && x.s > l.f[0].s)) {
+        // Chromium (y otros) suben la marca con letra del 83 % de la línea: hasta 85 % vale si es muy corta (una o dos cifras, *, †)
+        const marca = l.f.map(x => x.t).join('').trim().length <= 3 ? .85 : .75;
+        if (l.f.every(x => x.s <= v.sz * marca) && Math.abs(l.y - v.y) <= v.sz * .9 && v.f.some(x => l.f[0].x0 >= x.x0 - 1 && l.f[0].x0 <= x.x1 + x.s * .6 && x.s > l.f[0].s)) {
           v.f.push(...l.f); v.y = v.y; out.splice(i, 1); i--; break;
         }
       }
