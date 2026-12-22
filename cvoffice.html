@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<!-- Ventana oculta de «Word, Excel y HTML a PDF» (T10). Sin red: ni siquiera imágenes o fuentes remotas (y además office-main.js las cancela). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:">
+<title>convertir</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+</style>
+<script src="cvoffice.js"></script>
+</head>
+<body>
+<div id="raiz"></div>
+</body>
+</html>

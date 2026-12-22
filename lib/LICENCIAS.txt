@@ -8,6 +8,11 @@ Componentes de terceros incluidos en Mi PDF
 - pdf.js 3.11.174 (lib/pdf.min.js, lib/pdf.worker.min.js). Licencia Apache 2.0.
 - pdf-lib 1.17.1 (lib/pdf-lib.min.js). Licencia MIT.
 - JSZip 3.10.1 (lib/jszip.min.js, 95 KB; incluye pako, MIT). Licencia doble MIT o GPLv3: se usa bajo MIT (lib/LICENSE-jszip.txt). Escribe el .pptx (PDF a PowerPoint).
+- docx-preview 0.4.1 (lib/docx-preview.min.js, 74 KB). Licencia Apache 2.0 (lib/LICENSE-docx-preview.txt). https://github.com/VolodymyrBaydalka/docxjs
+  Muestra el .docx en la ventana oculta de «Word a PDF»; usa lib/jszip.min.js.
+- ExcelJS 4.4.0 (lib/exceljs.min.js, 926 KB). Licencia MIT (lib/LICENSE-exceljs.txt). https://github.com/exceljs/exceljs
+  Lee el .xlsx de «Excel a PDF». El archivo minimizado lleva dentro sus dependencias, con licencias permisivas
+  (MIT, ISC y BSD de 3 cláusulas: ieee754).
 - OCR (Mi PDF 1.4): todo se ejecuta en local, sin red. Texto completo de la licencia Apache 2.0 en lib/ocr/LICENSE-Apache-2.0.txt
   y de la licencia BSD de 2 cláusulas de Leptonica en lib/ocr/LICENSE-Leptonica-BSD2.txt.
   * tesseract.js 7.0.0 (node_modules/tesseract.js, solo la parte para Node). Licencia Apache 2.0. https://github.com/naptha/tesseract.js

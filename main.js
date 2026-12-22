@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const crypto = require('crypto');
+const { registrar: registrarOffice, rutasHtml } = require('./office-main');
 
 let win;
 let docPath = null;      // ruta del PDF abierto (null = sin ruta: Ctrl+S pedirá "Guardar como")
@@ -230,7 +231,11 @@ const FILTROS_ABRIR = {
   office: { filtros: [{ name: 'Word y Excel', extensions: ['docx', 'xlsx'] }], max: 100 * MB, que: 'un documento de Office moderno (.docx o .xlsx)',
     ok: d => d.length > 4 && d[0] === 0x50 && d[1] === 0x4B && d[2] === 3 && d[3] === 4 },
   html: { filtros: [{ name: 'Páginas web', extensions: ['html', 'htm'] }], max: 20 * MB, que: 'una página HTML',
-    ok: d => Buffer.from(d.subarray(0, 4096)).toString('latin1').includes('<') && !Buffer.from(d.subarray(0, 4)).toString('latin1').startsWith('%PDF') }
+    ok: d => Buffer.from(d.subarray(0, 4096)).toString('latin1').includes('<') && !Buffer.from(d.subarray(0, 4)).toString('latin1').startsWith('%PDF'), ruta: true },
+  // Word, Excel y HTML a PDF (T10): según la extensión. .doc y .xls antiguos pasan (cabecera OLE) para poder decir «guárdalo como .docx/.xlsx».
+  convertibles: { filtros: [{ name: 'Word, Excel y páginas web', extensions: ['docx', 'xlsx', 'html', 'htm', 'doc', 'xls'] }], max: 100 * MB, que: 'un .docx, .xlsx, .html, .doc o .xls', ruta: true,
+    ok: (d, n) => { const zip = d.length > 4 && d[0] === 0x50 && d[1] === 0x4B && d[2] === 3 && d[3] === 4, ole = d.length > 8 && d[0] === 0xD0 && d[1] === 0xCF && d[2] === 0x11 && d[3] === 0xE0;   // con contraseña, un .docx es OLE
+      return /\.(docx|xlsx)$/i.test(n) ? zip || ole : /\.(doc|xls)$/i.test(n) ? ole : /\.html?$/i.test(n) && Buffer.from(d.subarray(0, 4096)).toString('latin1').includes('<'); } }
 };
 let idArchivo = 0;
 const MAX_TOTAL = 1024 * MB;                               // tope de todo lo que devuelve una llamada
@@ -245,12 +250,14 @@ async function leerVarios(rutas, def) {
       if (total + st.size > MAX_TOTAL) { errors.push('Son demasiados datos de una vez: elige menos archivos.'); break; }
       const data = new Uint8Array(await fs.promises.readFile(p));
       total += data.length;
-      if (!data.length || !def.ok(Buffer.from(data.buffer, data.byteOffset, data.length))) { errors.push(def.que === 'una imagen válida' && /\.(heic|heif|tiff?)$/i.test(n) ? `«${n}» es HEIC o TIFF y no lo puedo leer: conviértela a JPG primero` : `«${n}» no es ${def.que}`); continue; }
-      files.push({ id: 'f' + (++idArchivo), name: n, data });
+      if (!data.length || !def.ok(Buffer.from(data.buffer, data.byteOffset, data.length), n)) { errors.push(def.que === 'una imagen válida' && /\.(heic|heif|tiff?)$/i.test(n) ? `«${n}» es HEIC o TIFF y no lo puedo leer: conviértela a JPG primero` : `«${n}» no es ${def.que}`); continue; }
+      const id = 'f' + (++idArchivo); if (def.ruta && /\.html?$/i.test(n)) rutasHtml.set(id, p);    // el renderer solo conoce el id; la conversión de HTML necesita la carpeta para sus imágenes locales
+      files.push({ id, name: n, data });
     } catch { errors.push(`«${n}» no se pudo leer`); }
   }
   return { files, errors };
 }
+registrarOffice();
 ipcMain.handle('open-files', async (_e, o) => {
   const def = o && typeof o.filtro === 'string' && Object.hasOwn(FILTROS_ABRIR, o.filtro) ? FILTROS_ABRIR[o.filtro] : null;
   if (!def) return { files: [], errors: ['Tipo de archivo no permitido.'] };

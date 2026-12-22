@@ -349,6 +349,9 @@ function zip(arch) {
   }));
   guardar('pagina.html', Buffer.from('<!doctype html><html lang="es"><meta charset="utf-8"><title>Página</title><h1>Página de prueba</h1><p>Texto con acentos: canción.</p><table border="1"><tr><td>a</td><td>b</td></tr></table>'));
 
+  // Word, Excel y HTML de prueba (T10): informe.docx, largo.docx, libro.xlsx, muchas.xlsx, grafico.xlsx, roto/cifrado/truncado, web/web.html…
+  await require('./generar-office')(out, guardar);
+
   // imágenes con Pillow: escaneado.pdf (5 páginas JPEG a 300 ppp) y fotos/
   const PIL = `
 import sys, os

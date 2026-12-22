@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('api', {
   saveImages: inv('save-images'),       // [{name:'x_p1.png', data}] -> pide carpeta; devuelve cuántas guardó
   saveGenIni: inv('save-gen-ini'),      // (cuántas, {tipo,pagina,n,ext} o {sufijo,ext,n,pagina} de ejemplo para el nombre sugerido) -> pide carpeta o nombre una vez -> {ok} | {ok:false} | {error}
   saveGenLote: inv('save-gen-lote'),    // [{tipo:'imagen'|'zona'|'sin-texto', pagina, n, ext, data} | {sufijo, ext:'pdf'|'jpg'|'png'|'docx'|'xlsx'|'pptx'|'md'|'txt', n?, pagina?, data}] -> {n, name} | {error}; los nombres los pone el proceso principal
+  officePdf: inv('office-pdf'),         // ({tipo:'docx'|'xlsx'|'html', data|id, opciones}) -> {ok, pdf, avisos, paginas} | {error}; sin red, en una ventana aislada
+  officeCancel: inv('office-cancel'),
   saveGenFin: inv('save-gen-fin'),
   copyPng: inv('copy-png'),             // PNG al portapapeles -> {ok} | {error}
   pathFor: f => webUtils.getPathForFile(f),

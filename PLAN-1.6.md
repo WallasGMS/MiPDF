@@ -459,6 +459,23 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
   - Archivos corruptos o protegidos con contraseña → mensaje claro.
   - Notas esperadas: Word 8–8,5 en documentos normales (los diseños complejos con cuadros flotantes bajan); Excel 8; HTML 9.
 
+**Hecho (T10)** (rama `convertir-1.7`)
+- «Word, Excel o HTML a PDF…» en Ctrl+K (`oficina.js`, carga perezosa): varios archivos, hojas a elegir, «Ajustar al ancho», orientación y papel; barra «Archivo X de N» con Cancelar; resumen con páginas y avisos antes de abrir o guardar. Un archivo se abre como documento nuevo sin ruta; varios se guardan en una carpeta sin pisar nada. «PowerPoint a PDF» sale deshabilitado con su explicación.
+- Motor (`office-main.js`): ventana oculta por conversión, sandbox, sesión en memoria, proxy muerto y filtro de peticiones; máximo 60 s; se rechazan zips que declaran más de 600 MB descomprimidos. Del PDF se quitan los enlaces que no sean internos, http(s), mailto o tel (Chromium convertía los relativos en `file:///C:/Users/…`).
+- Word (`cvoffice.js` + docx-preview): tamaño, márgenes y orientación de cada sección; encabezado y pie en cada página con su número y total; listas, tablas, imágenes; aviso de fuentes que faltan e imágenes de Internet.
+- Excel (`cvoffice-excel.js`, `cvoffice-fmt.js`): estilos, anchos, altos, combinadas, formatos numéricos y de fecha, imágenes, área de impresión, filas repetidas, márgenes; las columnas que no caben pasan a otra página.
+- HTML: JavaScript desactivado; solo el archivo elegido y, de su carpeta, imágenes, estilos y fuentes (sin marcos ni otros documentos). Sin casilla para activar JavaScript y sin «desde una dirección web» (decidido: no se rompe la regla «sin red»).
+- Fuentes comprobadas en este equipo (Windows 11): Calibri, Cambria, Arial, Times New Roman, Segoe UI, Consolas y Courier New.
+- Dependencias: docx-preview 0.4.1 (75.527 bytes) y ExcelJS 4.4.0 (947.702 bytes).
+- Medido (`node tools/office-app.js <equipo>`, 42 comprobaciones): Word de 24 páginas en 0,8 s; Excel de 30 hojas en 0,6 s; 50.000 celdas en 12 s; 80.000 en 29 s. Cero conexiones a un servidor local desde un HTML y un DOCX hostiles.
+
+**Límites conocidos (T10)**
+- Word: los saltos de página los pone Chromium, no Word; pueden variar. No se ha comparado con Word real (±1 página en 20 sin verificar). Cuadros flotantes, formas, columnas y diseños complejos pueden cambiar. No se respeta el reinicio de numeración de páginas. Una sección que en Word es continua (sin salto) empieza página nueva si docx-preview la separa.
+- Excel: no se recalcula; sin gráficos, encabezados ni pies, formato condicional ni «ajustar al alto». Hasta 80.000 celdas por conversión (150.000 pasaba de 60 s).
+- HTML: lo que dependa de JavaScript o de Internet no sale. El área de página es A4 salvo que la página diga otra cosa (`@page`).
+- Los enlaces de encabezados y pies de Word no se pueden pulsar (el texto sí se selecciona).
+- Archivos de hasta 100 MB (.docx, .xlsx) y 20 MB (.html). .doc, .xls y archivos con contraseña: se pide guardarlos de otra forma.
+
 #### T11 · PDF a Excel (beta hasta superar la revisión)
 - Detector de tablas compartido (`tablas.js`): líneas y rectángulos del operator list de pdf.js (tablas con líneas) + agrupación de columnas por alineación de x y de filas por línea base (tablas sin líneas).
 - Diálogo con la página y las tablas detectadas en recuadros; se pueden quitar, o **dibujar una a mano** y ajustar las líneas de columna arrastrándolas (lo que sube la fidelidad a 8,5).

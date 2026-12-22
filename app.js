@@ -3405,6 +3405,9 @@ function limpiarHuerfanos(d) {                        // pdf-lib guarda también
   for (const [ref] of [...cx.enumerateIndirectObjects()]) if (!vivo.has(ref)) cx.delete(ref);
 }
 let cmpP = null;
+let ofP = null;
+const oficinaCargar = () => ofP ||= cargarScript('oficina.js').catch(e => { ofP = null; throw e; });
+const oficinaCmd = hacer(async () => { await oficinaCargar(); await oficinaDialogo(); });
 const convertirCargar = () => cvP ||= extraerCargar().then(() => cargarScript('tablas.js')).then(() => cargarScript('texto-md.js')).then(() => cargarScript('convertir.js')).catch(e => { cvP = null; throw e; });
 let cvP = null;
 const convertirCmd = nombre => hacer(async () => { if (!pdf) return; await convertirCargar(); if (!await aplicarTodo()) return; globalThis[nombre](); });
@@ -3466,6 +3469,8 @@ const CMD = [
   {g: 'Modificar el documento', ic: 'bolt', t: 'Reparar PDF…', d: 'Intenta recuperar un PDF dañado que no se abre bien.', f: () => repararCmd(), libre: true, kw: 'dañado roto corrupto recuperar arreglar'},
   {g: 'Texto', ic: 'scan', t: 'Reconocer texto (OCR)', d: 'Hace buscable y seleccionable el texto de un PDF escaneado, sin salir de tu computadora.', f: () => ocrAbrir(), edita: true, kw: 'ocr escaneado escaner reconocer texto imagen buscar copiar'},
   {g: 'Texto', ic: 'notext', t: 'Quitar texto', d: 'Borra solo las letras de las páginas y deja imágenes, sellos, logotipos y dibujos.', f: () => extraerHerr('quitarTextoDialogo')(), edita: true, kw: 'borrar eliminar texto letras limpiar sin texto marca de agua'},
+  {g: 'Convertir', ic: 'mdfile', t: 'Word, Excel o HTML a PDF…', d: 'Convierte archivos .docx, .xlsx o .html en PDF, sin Office y sin Internet.', f: () => oficinaCmd(), libre: true, kw: 'word excel docx xlsx html htm pagina web documento hoja de calculo office convertir a pdf doc xls'},
+  {g: 'Convertir', ic: 'pptx', t: 'PowerPoint a PDF', d: '', f: () => {}, libre: true, ok: () => false, no: 'Sin PowerPoint no se puede convertir bien. Ábrelo en PowerPoint, Google Slides o la app de tu móvil y expórtalo a PDF.', kw: 'pptx ppt presentacion diapositivas convertir a pdf'},
   {g: 'Convertir', ic: 'mdfile', t: 'PDF a Markdown o texto', d: 'Saca el texto con títulos, listas, tablas y enlaces en un archivo .md o .txt, o cópialo. Sin IA.', f: convertirCmd('convertirTextoDialogo'), kw: 'markdown md texto txt convertir exportar extraer tablas titulos pdf a texto'},
   {g: 'Convertir', ic: 'pptx', t: 'PDF a PowerPoint', d: 'Crea una presentación .pptx con una diapositiva por página: idéntica (imagen) o con texto editable (beta).', f: convertirCmd('convertirPptxDialogo'), kw: 'powerpoint pptx presentacion diapositivas convertir exportar'},
   {g: 'Imágenes', ic: 'images', t: 'Extraer imágenes', d: 'Saca las fotos, logotipos y sellos que son imágenes dentro del PDF.', f: () => extraerHerr('imagenesDialogo')(), kw: 'extraer imagenes fotos logo sello guardar jpg png'},
