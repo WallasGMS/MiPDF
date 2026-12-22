@@ -6,7 +6,7 @@ const {spawn, execSync} = require('child_process'), net = require('net'), fs = r
 const {helpers: H} = require('./fixtures/generar-office');
 // MIPDF_RAIZ: otra copia del programa (para comprobar que una prueba nueva falla en la versión anterior)
 const RAIZ = path.resolve(process.env.MIPDF_RAIZ || path.join(__dirname, '..')), ELECTRON = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe');
-const {decidir, tamDescomprimido} = (() => { const M = require('module'), l = M._load; M._load = (n, ...a) => n === 'electron' ? {} : l(n, ...a); const r = require(path.join(RAIZ, 'office-main')); M._load = l; return r; })();
+const {decidir, enRed = () => false, tamDescomprimido} = (() => { const M = require('module'), l = M._load; M._load = (n, ...a) => n === 'electron' ? {} : l(n, ...a); const r = require(path.join(RAIZ, 'office-main')); M._load = l; return r; })();
 const fx = path.resolve(process.argv[2] || ''), trabajo = path.resolve(process.argv[3] || fs.mkdtempSync(path.join(os.tmpdir(), 'mipdf-of-')));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const libre = () => new Promise(r => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -67,6 +67,15 @@ const leer = async (ev, nombre, cuantas = 6) => {
   ok(!d('file:///C:/a/web/otra.html', 'mainFrame') && !d('file:///C:/a/web/s.txt', 'subFrame') && !d('file:///C:/a/web/s.txt', 'image') && !d('file:///C:/a/x.png', 'image') && !d('file:///C:/a/web/%2e%2e/x.png', 'image') && !d('file://servidor/x.png', 'image') && !d('file:///C:/a/web/x.js', 'script') && !d('data:text/html,x', 'subFrame'), 'bloquea otros documentos, marcos, scripts, carpetas de fuera y UNC');
   ok(!d('https://e.x/a.png', 'image') && !d('ws://e.x', 'webSocket') && !d('ftp://e.x', 'image'), 'bloquea todo lo remoto');
 
+  {                                                        // unión (junction) dentro de la carpeta que apunta fuera
+    const base = limpia(path.join(trabajo, 'union')), web = path.join(base, 'web'), otro = path.join(base, 'otro'), une = path.join(web, 'atajo');
+    fs.mkdirSync(web); fs.mkdirSync(otro); fs.writeFileSync(path.join(otro, 'x.png'), 'x'); fs.writeFileSync(path.join(web, 'y.png'), 'y'); fs.symlinkSync(otro, une, 'junction');
+    const u = x => require('url').pathToFileURL(x).href, pl = {raiz: web, pagina: path.join(web, 'p.html')};
+    ok(decidir(u(path.join(web, 'y.png')), 'image', pl).ok && !decidir(u(path.join(une, 'x.png')), 'image', pl).ok, 'una unión no saca archivos de fuera de la carpeta');
+    fs.rmdirSync(une);                                      // se quita ya: un borrado recursivo de la carpeta de trabajo podría seguirla
+  }
+  ok(enRed('\\\\servidor\\recurso\\p.html') && !enRed('C:\\a\\p.html') && !enRed(__filename), 'reconoce una página que está en una carpeta de red');
+
   // conexiones de verdad: un servidor local que cuenta cualquier intento
   let conexiones = 0; const srv = net.createServer(s => { conexiones++; s.destroy(); }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const P = srv.address().port, U = `http://127.0.0.1:${P}`;
@@ -90,8 +99,13 @@ const leer = async (ev, nombre, cuantas = 6) => {
   fs.writeFileSync(path.join(adv, 'bomba.docx'), (() => { const z = Buffer.from(H.docx(H.p('x'))); let i = z.indexOf(Buffer.from([0x50, 0x4B, 1, 2])); z.writeUInt32LE(0xFFFFFFF0, i + 24); return z; })());
   ok(tamDescomprimido(fs.readFileSync(path.join(adv, 'bomba.docx'))) > 6e8, 'el índice del zip delata una «bomba»');
 
+  {                                                        // celdas combinadas descomunales
+    const JSZip = require('../lib/jszip.min.js'), z = await JSZip.loadAsync(fs.readFileSync(path.join(fx, 'muchas.xlsx')));
+    z.file('xl/worksheets/sheet1.xml', (await z.file('xl/worksheets/sheet1.xml').async('string')).replace('</sheetData>', '</sheetData><mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>'));
+    fs.writeFileSync(path.join(adv, 'enorme.xlsx'), await z.generateAsync({type: 'nodebuffer', compression: 'DEFLATE'}));
+  }
   const f = x => path.join(fx, x);
-  const abrir = [f('informe.docx'), f('largo.docx'), f('libro.xlsx'), f('muchas.xlsx'), f('grafico.xlsx'), f('fechas.xlsx'), f('portada.docx'), f('continuo.docx'), f('nota.docx'), f('roto.docx'), f('truncado.docx'), f('web/web.html'), path.join(adv, 'hostil.html'), path.join(adv, 'hostil.docx'), path.join(adv, 'bomba.docx')];
+  const abrir = [f('informe.docx'), f('largo.docx'), f('libro.xlsx'), f('muchas.xlsx'), f('grafico.xlsx'), f('fechas.xlsx'), f('portada.docx'), f('continuo.docx'), f('nota.docx'), f('roto.docx'), f('truncado.docx'), f('web/web.html'), path.join(adv, 'hostil.html'), path.join(adv, 'hostil.docx'), path.join(adv, 'bomba.docx'), path.join(adv, 'enorme.xlsx')];
   const redLog = path.join(trabajo, 'red.json');
   await conApp(abrir, limpia(path.join(trabajo, 'out')), async (ev, cdp, consola) => {
     const nf = await ev("(async()=>{const r=await api.openFiles({filtro:'convertibles',multi:true}); window.__f=r.files; return r.files.length + ' ' + r.errors.join('|')})()");
@@ -159,6 +173,11 @@ const leer = async (ev, nombre, cuantas = 6) => {
     await sleep(1500);
     ok(conexiones === 0, `0 conexiones al servidor local tras convertir lo hostil (hubo ${conexiones})`);
     for (const m of ['roto.docx', 'truncado.docx', 'bomba.docx']) { const r = await convertir(ev, m); ok(r.error && !/undefined|Error:|[A-Z]:\\/.test(r.error), m + ' → ' + r.error); }
+    {
+      const r = await convertir(ev, 'enorme.xlsx'); ok(/combinadas/.test(r.error || '') && r.ms < 3000, 'celdas combinadas descomunales: se rechazan en ' + r.ms + ' ms → ' + (r.error || '').slice(0, 60));
+      const w = await convertir(ev, 'web.html'), d = await PDFDocument.load(w.pdf, {updateMetadata: false}), meta = d.getCreator() + ' / ' + d.getProducer();
+      ok(meta === 'Mi PDF / Mi PDF', 'creador y productor sin versiones: ' + meta);
+    }
     // cancelar a mitad
     const c = await ev("(async()=>{const d=window.__f.find(x=>x.name==='largo.docx').data; const p=api.officePdf({tipo:'docx',data:d}); await new Promise(r=>setTimeout(r,120)); const t0=performance.now(); await api.officeCancel(); const s=await p; return {s, ms: Math.round(performance.now()-t0)}})()");
     ok(c.s.cancelado && !c.s.pdf && c.ms < 1000, 'Cancelar para en ' + c.ms + ' ms y no devuelve nada');

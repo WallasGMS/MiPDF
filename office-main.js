@@ -17,6 +17,8 @@ const MAX_DESCOMPRIMIDO = 600 * 1024 * 1024;                 // contra «bombas 
 const RECURSOS = { image: /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i, stylesheet: /\.css$/i, font: /\.(woff2?|ttf|otf)$/i };
 
 const dentro = (hijo, padre) => { const r = path.relative(padre, hijo); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+// Carpeta de red (\\servidor\…), también vista como letra de unidad o a través de un enlace: leer de ahí sería usar la red.
+const enRed = ruta => { let r = ruta; try { r = fs.realpathSync.native(ruta); } catch {} return /^(\\\\(?!\?\\[a-z]:)|\/\/)/i.test(r); };
 // ¿Puede salir esta petición? politica = {raiz, pagina?}. Devuelve {ok, remoto, host}: remoto = a Internet (se avisa de que se bloqueó).
 function decidir(url, tipo, pol) {
   let u; try { u = new URL(url); } catch { return { ok: false }; }
@@ -28,7 +30,11 @@ function decidir(url, tipo, pol) {
   if (tipo === 'mainFrame') return { ok: p === path.normalize(pol.pagina).toLowerCase() };
   if (!dentro(p, raiz)) return { ok: false };
   if (pol.app) return { ok: tipo === 'script' };
-  return { ok: !!RECURSOS[tipo] && RECURSOS[tipo].test(p) };
+  if (!RECURSOS[tipo] || !RECURSOS[tipo].test(p)) return { ok: false };
+  // un enlace o unión dentro de la carpeta puede apuntar fuera: se mira dónde está el archivo de verdad
+  let real, base;
+  try { real = fs.realpathSync.native(p); base = fs.realpathSync.native(raiz); } catch { return { ok: true }; }     // no existe: fallará al cargarlo
+  return { ok: dentro(real.toLowerCase(), base.toLowerCase()) };
 }
 
 // Suma de los tamaños descomprimidos que declara el índice del zip (-1 = no es un zip legible: ya lo dirá el conversor).
@@ -139,6 +145,7 @@ async function aPdf({ tipo, datos, ruta, opciones }) {
       doc.setTitle('');                                     // si no, el título sería el de la página interna
     }
     limpiarEnlaces(doc);
+    doc.setCreator('Mi PDF'); doc.setProducer('Mi PDF');    // sin nombres ni versiones de Chromium o del equipo
     return { pdf: new Uint8Array(await doc.save()), paginas: doc.getPageCount(), avisos };
   })();
   trabajo.catch(() => {});
@@ -165,6 +172,7 @@ function registrar() {
     let ruta = null, datos = null;
     if (o.tipo === 'html') {
       ruta = typeof o.id === 'string' ? rutasHtml.get(o.id) : null;
+      if (ruta && enRed(ruta)) return { error: 'La página está en una carpeta de red: cópiala a tu equipo primero.' };
       if (!ruta || !fs.existsSync(ruta)) return { error: 'No encuentro la página. Vuelve a elegirla.' };
     } else {
       datos = o.data instanceof Uint8Array ? o.data : null;
@@ -186,4 +194,4 @@ function registrar() {
   });
   ipcMain.handle('office-cancel', () => { if (actual) actual.abortar(); return true; });
 }
-module.exports = { registrar, rutasHtml, decidir, tamDescomprimido, limpiarEnlaces };
+module.exports = { registrar, rutasHtml, decidir, enRed, tamDescomprimido, limpiarEnlaces };
