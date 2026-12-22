@@ -46,7 +46,8 @@ function createWindow() {
     width: 1320, height: 840, minWidth: 900, minHeight: 600,
     title: 'Mi PDF', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
     show: false, backgroundColor: temaFondo(),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false }
+    // backgroundThrottling: con la ventana tapada o la pantalla bloqueada, Chromium dejaba de dar «cuadros» y pdf.js no acababa de dibujar (exportar, convertir)
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false }
   });
   win.on('enter-full-screen', () => send('fullscreen-changed', true)); win.on('leave-full-screen', () => send('fullscreen-changed', false));
   win.once('ready-to-show', () => win.show());          // sin ventana en blanco: se muestra cuando ya hay algo pintado
