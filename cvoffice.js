@@ -20,11 +20,12 @@ window.cvCuerpo = async i => {
   await cvFrames(); if (p.ajustar) p.ajustar(); await cvFrames(); return true;
 };
 window.cvCapa = async (i, n, primera, total) => {
-  const p = cvPartes[i]; if (!p.hd && !p.ft) return false;
+  const p = cvPartes[i]; if (![p.normal, p.par, p.portada].some(j => j && (j.hd || j.ft))) return false;
   const hojas = [];
   for (let k = 0; k < n; k++) {
     const pag = document.createElement('div'); pag.style.cssText = `position:relative; overflow:hidden; width:${p.w}pt; height:${p.h - 1}pt; ${k < n - 1 ? 'break-after:page;' : ''}`;
-    for (const [el, pos] of [[p.hd, `top:${p.dh}pt`], [p.ft, `bottom:${p.df}pt`]]) {
+    const j = (k === 0 && p.portada) || (p.par && (primera + k) % 2 === 0 && p.par) || p.normal;    // portada, página par o la de siempre
+    for (const [el, pos] of [[j.hd, `top:${j.dh}pt`], [j.ft, `bottom:${j.df}pt`]]) {
       if (!el) continue;
       const caja = document.createElement('section'); caja.className = 'docx'; caja.style.cssText = `position:absolute; ${pos}; left:${p.m[3]}pt; width:${p.w - p.m[1] - p.m[3]}pt; margin:0; padding:0; min-height:0; background:none; box-shadow:none;`;
       const copia = el.cloneNode(true); copia.style.margin = '0'; copia.style.minHeight = '0'; caja.append(copia); pag.append(caja);
@@ -56,6 +57,59 @@ const cvFuentes = (() => {
 })();
 
 // ---------- Word ----------
+const WNS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', CLASES = ['default', 'first', 'even'];
+const hijos = (e, n) => [...e.children].filter(c => c.localName === n);
+const tipoDe = e => e.getAttributeNS(WNS, 'type') || e.getAttributeNS(WNS, 'val');
+// Deja document.xml como docx-preview lo necesita y devuelve las secciones de Word:
+//  - una sección sin encabezado o pie propio hereda el de la anterior (como en Word);
+//  - la marca de nota al pie sin «superíndice» propio (docx-preview ya la sube: con él repetía el número);
+//  - las secciones «continuas» que no cambian nada del diseño se unen (si no, empezaban en página nueva);
+//  - un marcador cvsecN en el primer párrafo de cada sección, para saber cuál es su primera página.
+function cvPrepara(xml) {
+  const d = new DOMParser().parseFromString(xml, 'application/xml'), body = d.getElementsByTagNameNS(WNS, 'body')[0];
+  if (!body || d.getElementsByTagName('parsererror').length) return null;
+  const deParrafo = p => { const pr = hijos(p, 'pPr')[0]; return pr && hijos(pr, 'sectPr')[0]; };
+  const secciones = () => [...body.children].map(c => c.localName === 'sectPr' ? c : c.localName === 'p' ? deParrafo(c) : null).filter(Boolean);
+  for (const tag of ['footnoteReference', 'endnoteReference']) for (const ref of [...d.getElementsByTagNameNS(WNS, tag)]) for (const pr of hijos(ref.parentNode, 'rPr')) for (const v of hijos(pr, 'vertAlign')) v.remove();
+  const previo = {};
+  for (const s of secciones()) for (const k of ['headerReference', 'footerReference']) for (const t of CLASES) {
+    const propio = hijos(s, k).find(x => tipoDe(x) === t);
+    if (propio) previo[k + t] = propio; else if (previo[k + t]) s.prepend(previo[k + t].cloneNode(true));
+  }
+  const diseno = s => ['pgSz', 'pgMar', 'cols', 'titlePg', 'pgBorders', 'vAlign'].map(n => hijos(s, n).map(e => e.outerHTML).join('')).join('|') + ['headerReference', 'footerReference'].map(k => hijos(s, k).map(e => e.outerHTML).sort().join('')).join('|');
+  const lista = secciones();
+  for (let i = lista.length - 2; i >= 0; i--) {
+    const a = lista[i], b = lista.slice(i + 1).find(x => x.isConnected), tb = b && hijos(b, 'type')[0];
+    if (!tb || tipoDe(tb) !== 'continuous' || diseno(a) !== diseno(b)) continue;
+    const ta = hijos(a, 'type')[0]; if (ta) tb.replaceWith(ta); else tb.remove();
+    a.remove();
+  }
+  let j = 0, marcada = false;
+  for (const c of [...body.children]) {
+    const p = c.localName === 'p' ? c : c.getElementsByTagNameNS(WNS, 'p')[0];
+    if (!marcada && p) {
+      const m = d.createElementNS(WNS, 'w:bookmarkStart'); m.setAttributeNS(WNS, 'w:id', String(900000 + j)); m.setAttributeNS(WNS, 'w:name', 'cvsec' + j);
+      const pr = hijos(p, 'pPr')[0]; if (pr) pr.after(m); else p.prepend(m);
+      marcada = true;
+    }
+    if (c.localName === 'p' && deParrafo(c)) { j++; marcada = false; }
+  }
+  return { d, secciones: secciones().map(s => ({ portada: hijos(s, 'titlePg').some(t => !/^(0|false|off)$/.test(t.getAttributeNS(WNS, 'val') || '')) })) };
+}
+// document.xml en el que el encabezado y pie «de siempre» son los de la clase pedida: así docx-preview los dibuja ('first' solo en secciones con portada)
+function cvVariante(d, clase, secciones) {
+  const c = d.cloneNode(true), body = c.getElementsByTagNameNS(WNS, 'body')[0];
+  const sects = [...body.children].map(x => x.localName === 'sectPr' ? x : x.localName === 'p' ? hijos(x, 'pPr').flatMap(pr => hijos(pr, 'sectPr'))[0] : null).filter(Boolean);
+  sects.forEach((s, i) => {
+    for (const k of ['headerReference', 'footerReference']) {
+      const usa = clase === 'first' && !secciones[i].portada ? 'default' : clase, refs = hijos(s, k), elegida = refs.find(x => tipoDe(x) === usa);
+      for (const x of refs) if (x !== elegida) x.remove();
+      if (elegida) elegida.setAttributeNS(WNS, 'w:type', 'default');
+    }
+    for (const t of hijos(s, 'titlePg')) t.remove();
+  });
+  return new XMLSerializer().serializeToString(c);
+}
 async function cvWord(datos, op) {            // datos se reemplaza si hay campos de página
   const avisos = [];
   await cvCargar('lib/jszip.min.js'); await cvCargar('lib/docx-preview.min.js');
@@ -83,14 +137,26 @@ async function cvWord(datos, op) {            // datos se reemplaza si hay campo
       .replace(/(<w:fldSimple[^>]*w:instr="\s*(PAGE|NUMPAGES|SECTIONPAGES)\b[^"]*"[^>]*>[\s\S]*?<w:t(?: [^>]*)?>)([^<]*)(<\/w:t>)/g, (m, a1, k, v, c) => a1 + marca(k) + c);
     if (x !== txt[n]) { zip.file(n, x); hayCampos = true; }
   }
-  if (hayCampos) datos = await zip.generateAsync({ type: 'uint8array' });
+  const prep = cvPrepara(txt['word/document.xml']), ajustes = zip.file('word/settings.xml');
+  let paresImpares = false;
+  if (ajustes) { const x = await ajustes.async('string'), sin = x.replace(/<w:evenAndOddHeaders\b[^>]*\/>/, () => { paresImpares = true; return ''; }); if (paresImpares) zip.file('word/settings.xml', sin); }
+  const conPortada = !!prep && prep.secciones.some(x => x.portada);
+  const extras = [];                                    // documentos aparte solo para sacar los encabezados de portada y de páginas pares
+  if (prep) {
+    for (const clase of [conPortada && 'first', paresImpares && 'even'].filter(Boolean)) { zip.file('word/document.xml', cvVariante(prep.d, clase, prep.secciones)); extras.push([clase, await zip.generateAsync({ type: 'uint8array' })]); }
+    zip.file('word/document.xml', cvVariante(prep.d, 'default', prep.secciones));
+  }
+  if (prep || hayCampos || paresImpares) datos = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
   const raiz = document.getElementById('raiz'); raiz.replaceChildren();
   const cuerpo = document.createElement('div'), estilos = document.createElement('div'); raiz.append(estilos, cuerpo);
+  const otras = {};                                     // {first|even: [sección dibujada…]}
+  const dibuja = (bytes, donde, est) => docx.renderAsync(bytes, donde, est, { className: 'docx', inWrapper: true, breakPages: true,
+    ignoreLastRenderedPageBreak: true,       // las páginas las reparte Chromium; aquí solo cortan las secciones y los saltos de página explícitos
+    renderAltChunks: false,                  // contenido HTML incrustado en el .docx: no se interpreta
+    experimental: false, trimXmlDeclaration: true, useBase64URL: true, renderHeaders: true, renderFooters: true, renderFootnotes: true, renderEndnotes: true });
   try {
-    await docx.renderAsync(datos, cuerpo, estilos, { className: 'docx', inWrapper: true, breakPages: true,
-      ignoreLastRenderedPageBreak: true,       // las páginas las reparte Chromium; aquí solo cortan las secciones y los saltos de página explícitos
-      renderAltChunks: false,                  // contenido HTML incrustado en el .docx: no se interpreta
-      experimental: false, trimXmlDeclaration: true, useBase64URL: true, renderHeaders: true, renderFooters: true, renderFootnotes: true, renderEndnotes: true });
+    await dibuja(datos, cuerpo, estilos);
+    for (const [clase, bytes] of extras) { const donde = document.createElement('div'); raiz.append(donde); await dibuja(bytes, donde, document.createElement('div')); otras[clase] = [...donde.querySelectorAll('section.docx')]; }
   } catch { return { error: 'No se puede leer el .docx: está dañado o usa algo que Mi PDF no entiende. Ábrelo en Word y vuelve a guardarlo.' }; }
   // fuentes que faltan -> reserva parecida, y aviso
   const faltan = [...usadas].filter(f => f && !/^(Symbol|Wingdings\s?\d?|Webdings|Marlett)$/i.test(f) && !cvFuentes.instalada(f));
@@ -113,20 +179,24 @@ async function cvWord(datos, op) {            // datos se reemplaza si hay campo
   await cvFrames(); if (document.fonts && document.fonts.ready) await document.fonts.ready;
   const pt = v => { const n = parseFloat(v); return isNaN(n) ? 0 : /px$/.test(v) ? n * .75 : /in$/.test(v) ? n * 72 : /cm$/.test(v) ? n * 72 / 2.54 : /mm$/.test(v) ? n * 72 / 25.4 : n; };
   const acota = (v, a, b) => Math.min(b, Math.max(a, v));
-  cvPartes = []; let previa = null;
-  for (const s of secs) {
+  cvPartes = []; let previa = null, actual = 0;
+  for (const [n, s] of secs.entries()) {
     const st = s.style, W = acota(pt(st.width) || 595.3, 72, 3000), H = acota(pt(st.minHeight) || 841.9, 72, 3000);
     const mt = acota(pt(st.paddingTop), 0, H / 3), mr = acota(pt(st.paddingRight), 0, W / 3), mb = acota(pt(st.paddingBottom), 0, H / 3), ml = acota(pt(st.paddingLeft), 0, W / 3);
-    const hd = s.querySelector(':scope > header'), ft = s.querySelector(':scope > footer');
+    // ¿empieza aquí una sección de Word? (los saltos de página explícitos también cortan en docx-preview)
+    let empieza = false; for (const m of s.querySelectorAll('[id^="cvsec"]')) { actual = +m.id.slice(5); empieza = true; }
     // altura del encabezado y del pie, y su distancia al borde: si no caben en el margen, el texto se aparta (como en Word)
     const medir = (el, lado) => { if (!el) return [0, 0]; const dist = Math.max(0, (lado === 'marginTop' ? mt : mb) + pt(getComputedStyle(el)[lado])); el.style.margin = '0'; el.style.minHeight = '0'; return [dist, el.getBoundingClientRect().height * .75]; };
-    const [dh, ah] = medir(hd, 'marginTop'), [df, af] = medir(ft, 'marginBottom');
-    const m = [acota(Math.max(mt, dh + ah), 0, H * .4), mr, acota(Math.max(mb, df + af), 0, H * .4), ml];
+    const juego = sec => { const hd = sec && sec.querySelector(':scope > header'), ft = sec && sec.querySelector(':scope > footer'); const [dh, ah] = medir(hd, 'marginTop'), [df, af] = medir(ft, 'marginBottom'); return { hd, ft, dh, df, ah, af }; };
+    const normal = juego(s), par = otras.even && juego(otras.even[n]);
+    const portada = empieza && prep && prep.secciones[actual] && prep.secciones[actual].portada && otras.first ? juego(otras.first[n]) : null;
+    const todos = [normal, par, portada].filter(Boolean);
+    const m = [acota(Math.max(mt, ...todos.map(j => j.dh + j.ah)), 0, H * .4), mr, acota(Math.max(mb, ...todos.map(j => j.df + j.af)), 0, H * .4), ml];
     const caja = document.createElement('section'); caja.className = 'docx cvs'; caja.style.width = (W - ml - mr) + 'pt';
-    caja.append(...[...s.children].filter(e => e !== hd && e !== ft));
-    const clave = JSON.stringify([W, H, m, dh, df, hd && hd.outerHTML, ft && ft.outerHTML]);
-    if (previa && previa.clave === clave) { caja.style.breakBefore = 'page'; previa.nodos.push(caja); }
-    else cvPartes.push(previa = { clave, w: W, h: H, m, dh, df, hd, ft, nodos: [caja] });
+    caja.append(...[...s.children].filter(e => e !== normal.hd && e !== normal.ft));
+    const clave = JSON.stringify([W, H, m, ...[normal, par].map(j => j && [j.dh, j.df, j.hd && j.hd.outerHTML, j.ft && j.ft.outerHTML])]);
+    if (previa && !portada && previa.clave === clave) { caja.style.breakBefore = 'page'; previa.nodos.push(caja); }
+    else cvPartes.push(previa = { clave, w: W, h: H, m, normal, par, portada, nodos: [caja] });
     if (cvPartes.length > 200) return { error: 'El documento tiene demasiadas secciones distintas y no se puede convertir.' };
   }
   raiz.replaceChildren(); raiz.className = 'docx-wrapper';        // ahí reinicia docx-preview los contadores de las listas

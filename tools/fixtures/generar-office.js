@@ -90,6 +90,20 @@ module.exports = async function generarOffice(out, guardar) {
   { const c = []; for (let i = 1; i <= 24; i++) { c.push(p('Capítulo ' + i, { style: 'Heading1' })); for (let k = 0; k < 7; k++) c.push(p(LOREM + ' ' + LOREM)); if (i % 3 === 0) c.push(tabla([fila([celda('A', { w: 3000, b: true }), celda('B', { w: 3000, b: true })], true), fila([celda('uno', { w: 3000 }), celda('dos', { w: 3000 })])], [3000, 3000])); }
     guardar('largo.docx', docx(c.join(''))); }
 
+  // portada.docx: portada distinta y pares/impares; la 2.ª sección no trae encabezados (hereda). continuo.docx: secciones continuas. nota.docx: nota al pie con superíndice
+  { const parte = (tag, t) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:${tag} ${W}>${p(t)}</w:${tag}>`;
+    const ct = (n, t) => `<Override PartName="/word/${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${t}+xml"/>`;
+    const rel = (id, n, t) => REL(id, t, n + '.xml');
+    const refs = `<w:headerReference w:type="default" r:id="rId3"/><w:headerReference w:type="first" r:id="rId21"/><w:headerReference w:type="even" r:id="rId22"/><w:footerReference w:type="default" r:id="rId4"/>`;
+    const relleno = n => Array.from({ length: n }, () => p(LOREM + ' ' + LOREM)).join('');
+    guardar('portada.docx', docx(relleno(30) + `<w:p><w:pPr>${sect(11906, 16838, '', 1440, refs + '<w:titlePg/>')}</w:pPr></w:p>` + p('Segunda sección') + relleno(10), {
+      sectFinal: sect(11906, 16838, '', 1440, ''), ct: ct('header2', 'header') + ct('header3', 'header') + ct('settings', 'settings'), rels: rel('rId21', 'header2', 'header') + rel('rId22', 'header3', 'header') + rel('rId23', 'settings', 'settings'),
+      media: { 'word/header2.xml': parte('hdr', 'CABECERA-PORTADA'), 'word/header3.xml': parte('hdr', 'CABECERA-PAR'), 'word/settings.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings ${W}><w:evenAndOddHeaders/></w:settings>` } }));
+    const cont = `<w:p><w:pPr>${sect(11906, 16838, '', 1440, ref)}</w:pPr><w:r><w:t>Antes del salto continuo.</w:t></w:r></w:p>`;
+    guardar('continuo.docx', docx(cont + p('Después del salto continuo.'), { sectFinal: sect(11906, 16838, '', 1440, '<w:type w:val="continuous"/>') }));
+    const nota = `<w:p><w:r><w:t>Texto con nota</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r><w:r><w:t xml:space="preserve"> y sigue.</w:t></w:r></w:p>`;
+    guardar('nota.docx', docx(nota, { ct: ct('footnotes', 'footnotes'), rels: rel('rId30', 'footnotes', 'footnotes'), media: { 'word/footnotes.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes ${W}><w:footnote w:id="1"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> La explicación.</w:t></w:r></w:p></w:footnote></w:footnotes>` } })); }
+
   // roto.docx (zip válido sin word/document.xml), cifrado.docx (contenedor OLE como el de Word con contraseña), viejo.doc (OLE)
   guardar('roto.docx', zip({ '[Content_Types].xml': CT(), '_rels/.rels': RELS_RAIZ, 'word/otra.xml': '<x/>' }));
   const ole = Buffer.concat([Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]), Buffer.from('EncryptionInfo EncryptedPackage'.padEnd(1024, '\0'))]);

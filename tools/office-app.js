@@ -91,7 +91,7 @@ const leer = async (ev, nombre, cuantas = 6) => {
   ok(tamDescomprimido(fs.readFileSync(path.join(adv, 'bomba.docx'))) > 6e8, 'el índice del zip delata una «bomba»');
 
   const f = x => path.join(fx, x);
-  const abrir = [f('informe.docx'), f('largo.docx'), f('libro.xlsx'), f('muchas.xlsx'), f('grafico.xlsx'), f('fechas.xlsx'), f('roto.docx'), f('truncado.docx'), f('web/web.html'), path.join(adv, 'hostil.html'), path.join(adv, 'hostil.docx'), path.join(adv, 'bomba.docx')];
+  const abrir = [f('informe.docx'), f('largo.docx'), f('libro.xlsx'), f('muchas.xlsx'), f('grafico.xlsx'), f('fechas.xlsx'), f('portada.docx'), f('continuo.docx'), f('nota.docx'), f('roto.docx'), f('truncado.docx'), f('web/web.html'), path.join(adv, 'hostil.html'), path.join(adv, 'hostil.docx'), path.join(adv, 'bomba.docx')];
   const redLog = path.join(trabajo, 'red.json');
   await conApp(abrir, limpia(path.join(trabajo, 'out')), async (ev, cdp, consola) => {
     const nf = await ev("(async()=>{const r=await api.openFiles({filtro:'convertibles',multi:true}); window.__f=r.files; return r.files.length + ' ' + r.errors.join('|')})()");
@@ -133,6 +133,15 @@ const leer = async (ev, nombre, cuantas = 6) => {
       ok(!mal.length, 'formatos integrados de fecha, hora y número: ' + mal.join(' '));
       ok([41, 42, 43, 44].every(id => /45\.35[56]/.test(v(id))) && /\$/.test(v(44)), 'formatos de contabilidad 41–44: ' + [41, 42, 43, 44].map(v).join(' | '));
     });
+    await uno('portada.docx', {}, (r, l, t) => {
+      const c = l.txt.map(x => (x.match(/CABECERA-PORTADA|CABECERA-PAR|Confidencial|Con\S*dencial/) || ['ninguna'])[0].replace(/Con.*/, 'normal').replace('CABECERA-', '').toLowerCase());
+      const fin1 = l.txt.findIndex(x => /Segunda sección/.test(x));
+      const quiero = c.map((_, i) => i === 0 ? 'portada' : i % 2 ? 'par' : 'normal');
+      ok(r.paginas >= 4 && fin1 > 1 && c.join() === quiero.join(), 'portada solo en la 1.ª, pares, y la 2.ª sección hereda: ' + c.join(' '));
+      ok(l.txt.every((x, i) => new RegExp(`Página ${i + 1} de ${r.paginas}`).test(x) === (i > 0 && i % 2 === 0)), 'sin pie propio de portada ni de pares (como en Word); en las demás, numerado');
+    });
+    await uno('continuo.docx', {}, (r, l, t) => ok(r.paginas === 1 && /Antes del salto[^]*Después del salto/.test(t), 'sección continua en la misma página: ' + r.paginas));
+    await uno('nota.docx', {}, (r, l, t) => ok(/nota ?1 ?y sigue/.test(t) && !/nota ?1 ?1/.test(t), 'la marca de la nota al pie sale una vez: ' + JSON.stringify(t.slice(0, 80))));
     await uno('web.html', {}, (r, l, t) => {
       ok(!/ESTO SOLO SALE/.test(t) && !/Esto no se imprime/.test(t) && /Segunda página/.test(t) && r.paginas >= 2, 'sin JavaScript, con estilos de impresión y salto de CSS');
       ok(r.avisos.some(a => /de Internet/.test(a)) && r.avisos.some(a => /de tu equipo/.test(a)), 'avisa de lo bloqueado');
