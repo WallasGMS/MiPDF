@@ -87,7 +87,7 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - Ronda 12: comparar `clave.pdf` (1234) con un PDF normal y guardar el informe: debe pedir la contraseña al abrirlo. Mientras lee o con la vista abierta, abrir otro PDF debe quedar en cola. Ctrl+Mayús+M abre la comparación. El resaltado de «revisado» (v1/v2 p2) cubre justo la palabra.
 
 ## T10: Word, Excel y HTML a PDF
-- `node tools/office-app.js <equipo>` (42 comprobaciones en la app real, ~1 min; deja PDF y capturas en la carpeta de trabajo).
+- `node tools/office-app.js <equipo>` (54 comprobaciones en la app real; también `node tools/fmt-prueba.js` y `node tools/oculta-app.js`, ~1 min; deja PDF y capturas en la carpeta de trabajo).
 - Ctrl+K «Word, Excel o HTML a PDF…» → `informe.docx`: 3 páginas (la última apaisada), encabezado y «Página N de 3», aviso de imagen remota y fuente que falta. «Abrir PDF» → documento nuevo sin guardar; Ctrl+S pide nombre.
 - Varios a la vez (`informe.docx`, `libro.xlsx`, `web/web.html`, `viejo.doc`, `cifrado.docx`): elegir hojas; los dos últimos se explican; «Guardar PDF» crea tres PDF en la carpeta elegida.
 - `largo.docx` y Esc durante la conversión: no se guarda ni se abre nada.
