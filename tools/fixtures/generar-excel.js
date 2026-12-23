@@ -127,6 +127,49 @@ module.exports = async function generarExcel(out, guardar) {
       [['Cant.', 'Descripción', 'P. unitario', 'Importe'], [2, 'Cemento gris saco de 42.5 kg', 85, 170], [10, 'Varilla de hierro 3/8', 32.5, 325], [1, 'Flete', 150, 150], [null, null, 'Subtotal', 645], [null, null, 'IVA 12%', 77.4], [null, null, 'Total', 722.4]],
       [['Mes', 'Ventas'], ['Ene', 1200.5], ['Feb', 980.25]], [['Vendedor', 'Meta'], ['Ana', 5000], ['Luis', 4500]]]); }
 
+  { // filas de sección de una sola celda dentro de una tabla sin líneas (arriba, en medio) y una nota intermedia
+    const k = await nuevo(), p = pag(k);
+    const s = [['Cuenta', '2023', '2024'], ['Ingresos', '', ''],
+      ['Ventas', ['100,50', 100.5], ['120,25', 120.25]], ['Alquileres', ['20,00', 20], ['25,00', 25]], ['Intereses', ['1,75', 1.75], ['2,50', 2.5]], ['Otros', ['3,00', 3], ['4,10', 4.1]],
+      ['Gastos', '', ''],
+      ['Sueldos', ['80,00', 80], ['90,00', 90]], ['Luz', ['5,25', 5.25], ['6,75', 6.75]], ['Agua', ['1,10', 1.1], ['1,30', 1.3]], ['Teléfono', ['2,40', 2.4], ['2,60', 2.6]]];
+    tabla(p, k, s, { y: 780, anchos: [180, 90, 90], estilo: 'nada', der: [1, 2] });
+    const l = [['Artículo', 'Unidad', 'Precio'], ['Herramientas manuales', '', ''], ['Martillo', 'pieza', ['45,00', 45]], ['Pinza', 'pieza', ['32,50', 32.5]],
+      ['NOTA: los precios de pintura cambian cada mes', '', ''], ['Pinturas', '', ''], ['Barniz', 'galón', ['180,00', 180]], ['Sellador', 'cubeta', ['410,75', 410.75]]];
+    tabla(p, k, l, { y: 480, anchos: [190, 90, 90], estilo: 'nada', der: [2] });
+    await pon('xl-secciones.pdf', k, [verdad(s), verdad(l)]); }
+
+  { // texto partido en la PRIMERA columna: cuerpo y cabecera de dos líneas; y dos filas cortas que NO deben unirse
+    const k = await nuevo(), p = pag(k), T = (t, x, y, f = k.f) => p.drawText(t, { x, y, size: 10, font: f }), R = (t, x, y, f = k.f) => T(t, x - f.widthOfTextAtSize(t, 10), y, f);
+    T('Nombre del', 60, 770, k.fb); R('Saldo', 350, 770, k.fb); R('Límite', 450, 770, k.fb); T('proveedor', 60, 759, k.fb);
+    let y = 735;
+    for (const [n, resto, a, b] of [['Comercial Andina', '', '10,50', '100,00'], ['Importadora y distribuidora de', 'Oriente', '20,75', '200,00'], ['Servicios', '', '30,00', '300,00'], ['Ferretería La Unión y', 'Compañía', '40,25', '400,00'], ['Transportes Sur', '', '50,00', '500,00']]) {
+      T(n, 60, y); R(a, 350, y); R(b, 450, y); if (resto) { y -= 11; T(resto, 60, y); } y -= 22; }
+    await pon('xl-partido.pdf', k, [[['Nombre del proveedor', 'Saldo', 'Límite'], ['Comercial Andina', 10.5, 100], ['Importadora y distribuidora de Oriente', 20.75, 200], ['Servicios', 30, 300], ['Ferretería La Unión y Compañía', 40.25, 400], ['Transportes Sur', 50, 500]]]); }
+
+  { // dos tablas DISTINTAS con la misma rejilla en páginas seguidas: no se unen
+    const k = await nuevo();
+    const a = [['Artículo', 'Coste']]; for (let i = 1; i <= 28; i++) a.push(['Pieza ' + i, [String(i * 3), i * 3]]);
+    const b = [['Trabajador', 'Salario'], ['Rosa', ['4.500,00', 4500]], ['Iván', ['5.200,00', 5200]], ['Nora', ['4.800,00', 4800]]];
+    tabla(pag(k), k, a, { y: 780, anchos: [200, 100], alto: 24, der: [1] });
+    tabla(pag(k), k, b, { y: 780, anchos: [200, 100], alto: 24, der: [1] });
+    await pon('xl-seguidas.pdf', k, [verdad(a), verdad(b)]); }
+
+  { // cabecera de dos filas repetida en cada página: en el resultado sale una sola vez
+    const k = await nuevo(), cab = [['Cuenta', 'Primer semestre', 'Segundo semestre'], ['', '(en quetzales)', '(en quetzales)']], todo = [...cab];
+    for (let pg = 0; pg < 3; pg++) {
+      const filas = [...cab];
+      for (let i = 1; i <= 20; i++) { const n = pg * 20 + i, f = ['Rubro ' + n, [`${n},50`, n + .5], [`${n * 2},25`, n * 2 + .25]]; filas.push(f); todo.push(f); }
+      tabla(pag(k), k, filas, { y: 780, anchos: [200, 120, 120], der: [1, 2], cab: 2 });
+    }
+    await pon('xl-cabdoble.pdf', k, [verdad(todo)]); }
+
+  { // /Info con valores que no son texto (/Producer /Foo, /Title 3): el PDF tiene que abrir igual
+    const k = await nuevo(); tabla(pag(k), k, [['A', 'B'], ['1', '2'], ['3', '4']], { y: 780, anchos: [100, 100] });
+    const info = k.d.getInfoDict(), N = PL.PDFName.of;
+    info.set(N('Producer'), N('Foo')); info.set(N('Title'), PL.PDFNumber.of(3)); info.set(N('ModDate'), PL.PDFNumber.of(3)); info.set(N('Creator'), N('Bar'));
+    guardar('info-rara.pdf', await k.d.save()); }
+
   // tabla.pdf (la crea generar.js): la verdad de sus tres tablas
   const base = [['Producto', 'Unidades', 'Precio', 'Total'], ['Lápiz', 10, 1.2, 12], ['Cuaderno', 5, 3.5, 17.5], ['Goma', 8, .75, 6]];
   V['tabla.pdf'] = { tablas: [base, base, [['Encabezado combinado (2 columnas)', null], ['Izquierda', 'Derecha']]] };

@@ -570,6 +570,8 @@ async function leerPdf(b, o) {                        // carga con pdf-lib; un P
   try {
     const d = await PDFDocument.load(b, {...o, updateMetadata: false});
     // como hace pdf-lib al cargar para editar, pero sin cambiar el productor «Mi PDF» de lo que creó la app
+    // /Info puede traer cualquier cosa (p. ej. /Producer /Foo): pdf-lib lanzaría al leerlo y el PDF no abriría
+    for (const g of ['getTitle', 'getAuthor', 'getSubject', 'getKeywords', 'getCreator', 'getProducer', 'getCreationDate', 'getModificationDate']) { const leer = d[g]; d[g] = () => { try { return leer.call(d); } catch {} }; }
     if (!o || o.updateMetadata !== false) { if (d.getProducer() === 'Mi PDF') d.setModificationDate(new Date()); else d.updateInfoDict(); }
     return d;
   }

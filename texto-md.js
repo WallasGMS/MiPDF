@@ -369,7 +369,7 @@
       const s = Math.hypot(m[2], m[3]) || Math.hypot(m[0], m[1]);
       if (s < 3) continue;
       const f = fuente(it.fontName);
-      frags.push({t: it.str, x0: m[4], x1: m[4] + it.width * (vp.scale || 1), y: m[5], s, b: f.b, i: f.i});
+      frags.push({t: it.str.replace(/\u0000/g, '\ufffd'), x0: m[4], x1: m[4] + it.width * (vp.scale || 1), y: m[5], s, b: f.b, i: f.i});
     }
     // trazos rectos e imágenes
     const segs = [], imgs = [];

@@ -20,9 +20,9 @@ async function excelDialogo() {
         <div class="xl-dos">
           <div class="xl-izq">
             <div class="xl-barra"><button type="button" class="btn" id="xl-ant" aria-label="Página anterior" title="Página anterior">‹</button><span id="xl-pag" aria-live="polite"></span><button type="button" class="btn" id="xl-sig" aria-label="Página siguiente" title="Página siguiente">›</button>
-              <button type="button" class="btn" id="xl-nueva" title="Añadir una tabla en esta página">+ Tabla</button><button type="button" class="btn" id="xl-col" title="Partir en dos la columna más ancha">+ Columna</button><button type="button" class="btn" id="xl-quita" title="Quitar la tabla elegida">Quitar</button></div>
+              <button type="button" class="btn" id="xl-nueva" title="Añadir una tabla en esta página">+ Tabla</button><button type="button" class="btn" id="xl-col" title="Partir en dos la columna más ancha">+ Columna</button><button type="button" class="btn" id="xl-quita" title="Quitar la tabla elegida">Quitar</button><button type="button" class="btn" id="xl-undo" title="Deshacer (Ctrl+Z)" disabled>Deshacer</button></div>
             <div class="xl-hoja" id="xl-hoja"><canvas id="xl-cv" role="img" aria-label="Página con las tablas detectadas"></canvas><div id="xl-capa"></div></div>
-            <p class="note">Arrastra en un hueco para dibujar una tabla. Arrastra sus bordes y columnas, o enfócalos y usa las flechas; Supr quita una columna.</p>
+            <p class="note">Arrastra en un hueco para dibujar una tabla. Arrastra sus bordes y columnas, o enfócalos y usa las flechas; Supr quita una columna; Ctrl+Z deshace. Si corriges una página de una tabla que sigue en otras, esa parte se guarda aparte.</p>
           </div>
           <div class="xl-der">
             <div id="xl-lista" role="group" aria-label="Tablas que se guardarán"></div>
@@ -31,15 +31,28 @@ async function excelDialogo() {
               <label>Decimales <select id="xl-num"><option value="auto">Según cada columna</option><option value="punto">Punto (1,234.56)</option><option value="coma">Coma (1.234,56)</option><option value="texto">Dejar como texto</option></select></label>
               <label>Fechas <select id="xl-fec"><option value="auto">Según cada columna</option><option value="dmy">Día/mes/año</option><option value="mdy">Mes/día/año</option><option value="texto">Dejar como texto</option></select></label>
             </div>
+            <p class="note" id="xl-navisos" role="status"></p><ul id="xl-avisos" class="of-avisos" aria-live="polite"></ul>
             <div id="xl-previa" class="xl-previa" tabindex="0" role="region" aria-label="Vista previa de la tabla"></div>
-            <ul id="xl-avisos" class="of-avisos" aria-live="polite"></ul>
           </div>
         </div></div>`);
     extRango('xl');
   };
 
   const opciones = () => ({numeros: $('xl-num').value, fechas: $('xl-fec').value});
-  const incluidas = () => XN.unir(tablas.filter(t => !t.fuera).sort((a, b) => a.pag - b.pag || a.y0 - b.y0 || a.x0 - b.x0));
+  const incluidas = () => {
+    const si = tablas.filter(t => !t.fuera);
+    for (const t of si) t.sueltas = XN.sueltas(pags.find(p => p.n === t.pag).frags, t, si.filter(q => q.pag === t.pag), t.titulo);
+    return XN.unir(si.sort((a, b) => a.pag - b.pag || a.y0 - b.y0 || a.x0 - b.x0));
+  };
+  // ---- deshacer ----
+  let pasos = [];
+  const anota = () => { pasos.push({tablas: structuredClone(tablas), sel: sel && sel.uid}); if (pasos.length > 100) pasos.shift(); $('xl-undo').disabled = false; };
+  const deshacer = () => {
+    const p = pasos.pop(); if (!p) return;
+    tablas = p.tablas; sel = tablas.find(t => t.uid === p.sel) || null; $('xl-undo').disabled = !pasos.length;
+    if (sel && sel.pag !== modelo().n) { pag = pags.findIndex(m => m.n === sel.pag); dibujaPagina(); } else capa();
+    lista(); previa();
+  };
   const nombreDe = (u, i) => u.titulo || `Tabla ${i + 1} (p. ${u.pag})`;
   const modelo = () => pags[pag];
 
@@ -49,21 +62,31 @@ async function excelDialogo() {
     $('xl-sum').textContent = (u.length === 1 ? '1 tabla' : u.length + ' tablas') + ` en ${pags.length === 1 ? '1 página' : pags.length + ' páginas'}.`
       + (sin.length && u.length ? ` Sin tablas: ${sin.length === 1 ? 'la página ' + sin[0] : 'las páginas ' + sin.slice(0, 12).join(', ') + (sin.length > 12 ? '…' : '')}.` : '');
   }
+  // los avisos de TODAS las tablas que se guardarán, no solo los de la elegida
+  function avisos(u) {
+    const op = opciones(), todos = u.flatMap((q, i) => XN.tipar(q, op).avisos.map(a => ({q, i, a})));
+    $('xl-avisos').innerHTML = todos.map(x => `<li>${u.length > 1 ? `<b>${esc(nombreDe(x.q, x.i))}</b> (p. ${x.q.pag}): ` : ''}${esc(x.a)}</li>`).join('');
+    $('xl-navisos').textContent = todos.length ? `⚠ ${todos.length === 1 ? '1 aviso: léelo' : todos.length + ' avisos: léelos'} antes de guardar.` : '';
+    for (const b of $('xl-lista').querySelectorAll('.xl-ver')) {
+      const t = tablas.find(x => x.uid === +b.dataset.u), hay = todos.some(x => x.q.partes.includes(t));
+      b.querySelector('.xl-ojo')?.remove(); if (hay) b.insertAdjacentHTML('beforeend', '<span class="xl-ojo" title="Tiene avisos"> ⚠</span>');
+    }
+  }
   function lista() {
     const todas = [...tablas].sort((a, b) => a.pag - b.pag || a.y0 - b.y0);
     $('xl-lista').innerHTML = todas.length ? todas.map((t, i) => `<label class="rad${t === sel ? ' xl-sel' : ''}"><input type="checkbox" data-u="${t.uid}"${t.fuera ? '' : ' checked'}><button type="button" class="xl-ver" data-u="${t.uid}">Tabla ${i + 1} · pág. ${t.pag} · ${t.filas.length} × ${t.filas[0] ? t.filas[0].length : 0}${t.manual ? ' · a mano' : ''}</button></label>`).join('')
       : '<p class="note">No se encontraron tablas. Pulsa «+ Tabla» o dibuja una sobre la página.</p>';
-    for (const c of $('xl-lista').querySelectorAll('input')) c.onchange = () => { tablas.find(t => t.uid === +c.dataset.u).fuera = !c.checked; capa(); resumen(); previa(); };
+    for (const c of $('xl-lista').querySelectorAll('input')) c.onchange = () => { anota(); tablas.find(t => t.uid === +c.dataset.u).fuera = !c.checked; capa(); resumen(); previa(); };
     resumen();
     for (const b of $('xl-lista').querySelectorAll('.xl-ver')) b.onclick = e => { e.preventDefault(); const t = tablas.find(x => x.uid === +b.dataset.u); sel = t; const k = pags.findIndex(p => p.n === t.pag); if (k !== pag) { pag = k; dibujaPagina(); } else capa(); lista(); previa(); $('xl-lista').querySelector(`.xl-ver[data-u="${t.uid}"]`)?.focus(); };
   }
   function previa() {
-    const u = incluidas(), i = u.findIndex(q => q.partes.includes(sel)), av = $('xl-avisos'), pv = $('xl-previa');
-    if (i < 0) { pv.innerHTML = sel && sel.fuera ? '<p class="note">Esta tabla no se guardará.</p>' : ''; av.innerHTML = ''; return; }
+    const u = incluidas(), i = u.findIndex(q => q.partes.includes(sel)), pv = $('xl-previa');
+    avisos(u);
+    if (i < 0) { pv.innerHTML = sel && sel.fuera ? '<p class="note">Esta tabla no se guardará.</p>' : ''; return; }
     const q = u[i], t = XN.tipar(q, opciones());
     const ver = c => c.tipo === 'fecha' ? c.v.toISOString().slice(0, c.fmt.includes('h') ? 16 : 10).replace('T', ' ') : c.tipo === 'num' ? String(c.v) : c.v === null ? '' : String(c.v);
     pv.innerHTML = `<p class="note">«${esc(nombreDe(q, i))}»${q.ultima > q.pag ? ` · páginas ${q.pag}–${q.ultima}` : ''}${q.repetidas ? ' · cabecera repetida quitada' : ''} · ${t.filas.length} filas. Así quedarán los valores:</p><table class="xl-tabla">${t.filas.slice(0, XL_FILAS).map((f, r) => `<tr>${f.map(c => c.span ? `<${r < t.cab ? 'th' : 'td'} class="${c.tipo}"${c.span > 1 ? ` colspan="${c.span}"` : ''}${c.rs > 1 ? ` rowspan="${c.rs}"` : ''} title="${c.tipo === 'num' ? 'Número' : c.tipo === 'fecha' ? 'Fecha' : 'Texto'}">${esc(ver(c))}</${r < t.cab ? 'th' : 'td'}>` : '').join('')}</tr>`).join('')}</table>${t.filas.length > XL_FILAS ? `<p class="note">… y ${t.filas.length - XL_FILAS} filas más.</p>` : ''}`;
-    av.innerHTML = t.avisos.map(a => `<li>${esc(a)}</li>`).join('');
   }
 
   // ---- página y recuadros ----
@@ -96,14 +119,16 @@ async function excelDialogo() {
     else if (el.e === 'y0') t.y0 = Math.max(0, Math.min(pos, t.y1 - 8)); else t.y1 = Math.min(m.h, Math.max(pos, t.y0 + 8));
     rehacer(t);
   };
-  const quitaCol = i => { if (!sel || i <= 0 || i >= sel.lim.length - 1) return; sel.lim.splice(i, 1); rehacer(sel); capa(); lista(); previa(); };
+  const quitaCol = i => { if (!sel || i <= 0 || i >= sel.lim.length - 1) return; anota(); sel.lim.splice(i, 1); rehacer(sel); capa(); lista(); previa(); };
   const nuevaTabla = r => {
     const m = modelo(), t = {uid: ++uid, pag: m.n, pw: m.w, ph: m.h, ...r, titulo: '', conLineas: false, manual: true, lim: XN.columnas(m.frags, r)};
     t.filas = XN.manual(m.frags, t, t.lim);
     if (!t.filas.length) return toast('En ese recuadro no hay texto.');
-    // la tabla dibujada sustituye a las que tapa (si no, saldrían repetidas)
+    anota();
+    // las que quedan debajo no se borran: se desmarcan (si no, saldrían repetidas)
     const tapada = q => q.pag === t.pag && Math.max(0, Math.min(q.x1, t.x1) - Math.max(q.x0, t.x0)) * Math.max(0, Math.min(q.y1, t.y1) - Math.max(q.y0, t.y0)) > (q.x1 - q.x0) * (q.y1 - q.y0) * .5;
-    tablas = tablas.filter(q => !tapada(q));
+    let n = 0; for (const q of tablas) if (!q.fuera && tapada(q)) { q.fuera = true; n++; }
+    if (n) toast(n === 1 ? 'La tabla que quedaba debajo se ha desmarcado (no borrado).' : `${n} tablas que quedaban debajo se han desmarcado (no borrado).`);
     tablas.push(t); sel = t; capa('.xl-lin.v'); lista(); previa();
   };
   function eventos() {
@@ -112,7 +137,8 @@ async function excelDialogo() {
       const lin = e.target.closest('.xl-lin'), caja = e.target.closest('.xl-caja'), p0 = punto(e);
       if (lin) {
         e.preventDefault(); const t = sel, el = lin.dataset.i !== undefined ? {i: +lin.dataset.i} : {e: lin.dataset.e};
-        const mover = ev => { const p = punto(ev); mueve(t, el, el.i !== undefined ? p.x : p.y); capa(); };
+        let movido = false;
+        const mover = ev => { const p = punto(ev); if (!movido) { if (Math.hypot(p.x - p0.x, p.y - p0.y) < 1.5) return; movido = true; anota(); } mueve(t, el, el.i !== undefined ? p.x : p.y); capa(); };
         const fin = () => { removeEventListener('pointermove', mover); removeEventListener('pointerup', fin); lista(); previa(); };
         addEventListener('pointermove', mover); addEventListener('pointerup', fin); return;
       }
@@ -126,7 +152,7 @@ async function excelDialogo() {
     };
     c.ondblclick = e => {
       const lin = e.target.closest('.xl-lin.v'); if (lin) return quitaCol(+lin.dataset.i);
-      const p = punto(e); if (sel && sel.pag === modelo().n && p.x > sel.x0 && p.x < sel.x1 && p.y > sel.y0 && p.y < sel.y1) { sel.lim.push(p.x); rehacer(sel); capa(); lista(); previa(); }
+      const p = punto(e); if (sel && sel.pag === modelo().n && p.x > sel.x0 && p.x < sel.x1 && p.y > sel.y0 && p.y < sel.y1) { anota(); sel.lim.push(p.x); rehacer(sel); capa(); lista(); previa(); }
     };
     c.onkeydown = e => {
       const lin = e.target.closest('.xl-lin'); if (!lin || !sel) return;
@@ -134,7 +160,7 @@ async function excelDialogo() {
       if (v && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return quitaCol(+lin.dataset.i); }
       if (!paso) return;
       e.preventDefault(); const el = v ? {i: +lin.dataset.i} : {e: lin.dataset.e};
-      mueve(sel, el, (v ? sel.lim[el.i] : sel[el.e]) + paso); capa(v ? `.xl-lin[data-i="${el.i}"]` : `.xl-lin[data-e="${el.e}"]`); lista(); previa();
+      anota(); mueve(sel, el, (v ? sel.lim[el.i] : sel[el.e]) + paso); capa(v ? `.xl-lin[data-i="${el.i}"]` : `.xl-lin[data-e="${el.e}"]`); lista(); previa();
     };
     $('xl-ant').onclick = () => { if (pag > 0) { pag--; sel = tablas.find(t => t.pag === modelo().n) || null; dibujaPagina(); lista(); previa(); } };
     $('xl-sig').onclick = () => { if (pag < pags.length - 1) { pag++; sel = tablas.find(t => t.pag === modelo().n) || null; dibujaPagina(); lista(); previa(); } };
@@ -142,8 +168,11 @@ async function excelDialogo() {
       const m = modelo(), f = m.frags.filter(x => x.t.trim()); if (!f.length) return toast('Esta página no tiene texto.');
       nuevaTabla({x0: Math.max(0, Math.min(...f.map(x => x.x0)) - 3), y0: Math.max(0, Math.min(...f.map(x => x.y - x.s)) - 2), x1: Math.min(m.w, Math.max(...f.map(x => x.x1)) + 3), y1: Math.min(m.h, Math.max(...f.map(x => x.y)) + 4)});
     };
-    $('xl-col').onclick = () => { if (!sel) return; const anchos = sel.lim.slice(1).map((x, i) => x - sel.lim[i]), i = anchos.indexOf(Math.max(...anchos)); sel.lim.splice(i + 1, 0, (sel.lim[i] + sel.lim[i + 1]) / 2); rehacer(sel); capa(`.xl-lin[data-i="${i + 1}"]`); lista(); previa(); };
-    $('xl-quita').onclick = () => { tablas = tablas.filter(t => t !== sel); sel = tablas.find(t => t.pag === modelo().n) || null; capa(); lista(); previa(); $('xl-nueva').focus(); };
+    $('xl-col').onclick = () => { if (!sel) return; anota(); const anchos = sel.lim.slice(1).map((x, i) => x - sel.lim[i]), i = anchos.indexOf(Math.max(...anchos)); sel.lim.splice(i + 1, 0, (sel.lim[i] + sel.lim[i + 1]) / 2); rehacer(sel); capa(`.xl-lin[data-i="${i + 1}"]`); lista(); previa(); };
+    $('xl-quita').onclick = () => { anota(); tablas = tablas.filter(t => t !== sel); sel = tablas.find(t => t.pag === modelo().n) || null; capa(); lista(); previa(); $('xl-nueva').focus(); };
+    $('xl-undo').onclick = deshacer;
+    const ctrlz = e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && pasos.length) { e.preventDefault(); e.stopPropagation(); deshacer(); } };
+    addEventListener('keydown', ctrlz, true); DT.addEventListener('close', () => removeEventListener('keydown', ctrlz, true), {once: true});   // en window: al redibujar, el foco puede caer fuera del diálogo
     $('xl-num').onchange = previa; $('xl-fec').onchange = previa;
   }
 

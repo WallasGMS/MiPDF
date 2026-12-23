@@ -71,6 +71,32 @@ function puntua(wb, esperadas) {
     const m = XN.manual([fr('uno dos', 10, 20), fr('tres', 10, 40), fr('cuatro', 80, 40)], {x0: 0, y0: 0, x1: 120, y1: 60}, [0, 30, 120]);
     ok(m.length === 2 && m[0][0].t === 'uno' && m[0][1].t === 'dos', 'tabla a mano: parte un texto que cruza una columna: ' + JSON.stringify(m.map(f => f.map(c => c.t)))); }
 
+  { // revisión 17: variantes que no dependen de las fixtures
+    const c = (t, extra) => ({t, span: 1, rs: 1, ...extra}), T = filas => ({filas: filas.map(f => f.map(t => c(t)))});
+    const fr = (t, x0, y, s = 10) => ({t, x0, x1: x0 + t.length * 5, y, s});
+    // texto pegado a la tabla que se queda fuera: se avisa
+    const filas = [];
+    for (let i = 0; i < 4; i++) filas.push(fr(i ? 'fila ' + i : 'Nombre', 50, 100 + i * 20), fr(i ? String(i * 7) : 'Valor', 200, 100 + i * 20));
+    const pg = XN.pagina({w: 600, h: 800, frags: [...filas, fr('Saldo final acumulado del periodo', 50, 180)], segs: []}, 1);
+    ok(pg.length === 1 && pg[0].sueltas === 1 && /1 línea junto a la tabla no se incluye/.test(XN.tipar(pg[0]).avisos.join()), 'avisa del texto pegado a la tabla que no se incluye');
+    // tablas de páginas seguidas: distinta cabecera (cifras debajo, o negrita) no se une; continuación sin cabecera sí
+    const base = (pag, f, extra) => ({pag, ph: 800, pw: 600, y0: pag === 1 ? 500 : 50, y1: pag === 1 ? 700 : 200, x0: 50, x1: 300, lim: [50, 200, 300], conLineas: true, titulo: '', sueltas: 0, ...T(f), ...extra});
+    const a = base(1, [['Producto', 'Precio'], ['Lápiz', '2'], ['Goma', '3']]);
+    ok(XN.unir([a, base(2, [['Empleado', 'Sueldo'], ['Ana', '900'], ['Beto', '950']])]).length === 2, 'páginas seguidas con otra cabecera: no se unen');
+    ok(XN.unir([base(1, [['Fruta', 'Color'], ['Uva', 'verde']]), base(2, [['País', 'Capital'], ['Perú', 'Lima']], {negrita: true})]).length === 2, 'otra cabecera en negrita, todo texto: no se unen');
+    ok(XN.unir([a, base(2, [['Regla', '4'], ['Tijera', '5']])]).length === 1, 'continuación sin cabecera: se une');
+    ok(XN.unir([base(1, [['Nombre', 'Ciudad'], ['Ana', 'Cobán']]), base(2, [['Luis', 'Jalapa'], ['Eva', 'Sololá']])]).length === 1, 'continuación de solo texto: se une');
+    // identificadores, numeraciones y monedas
+    const t = XN.tipar(T([['Versión', 'Teléfonos', 'Nro. de boleta', 'Precio'], ['1.10', '22223333', '123456', '£ 4.50'], ['1.9', '44445555', '123457', '£ 7.00']]));
+    ok(t.filas.slice(1).every(f => f.every(x => x.tipo === 'texto')) && /no se convierte/.test(t.avisos.join()), '«1.10» de versión, teléfonos, boletas y libras se quedan como texto');
+    // letras que el PDF no sabe leer
+    ok(/no permite leer/.test(XN.tipar(T([['Concepto', 'x'], ['Par\ufffdda', '2']])).avisos.join()), 'avisa de las letras ilegibles');
+    // índice con puntos de relleno: no es una tabla
+    const ind = [];
+    ['Introducción', 'Método', 'Resultados', 'Cierre'].forEach((x, i) => ind.push(fr(x + ' .............', 50, 100 + i * 18), fr(String(i * 4 + 1), 300, 100 + i * 18)));
+    ok(XN.pagina({w: 600, h: 800, frags: ind, segs: []}, 1).length === 0, 'un índice de capítulos no es una tabla');
+  }
+
   // nombres de hoja
   const u = new Set();
   ok(XN.nombreHoja('Ventas: 2024/2025 [final]?*', u) === 'Ventas 2024 2025 final', 'quita los caracteres prohibidos');

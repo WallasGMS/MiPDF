@@ -357,6 +357,8 @@ fieldset.fs legend{padding:0;margin-bottom:4px}
 .xl-ver{background:none;border:0;padding:2px 4px;color:inherit;font:inherit;cursor:pointer;text-align:left}
 .xl-sel .xl-ver{font-weight:600;text-decoration:underline}
 .xl-barra .btn{padding-left:8px;padding-right:8px}
+#xl-avisos{max-height:120px;overflow:auto;margin:0}
+#xl-navisos:empty{display:none}
 .xl-ops{display:flex;gap:6px 12px;flex-wrap:wrap}
 .xl-previa{max-height:240px;overflow:auto}
 .xl-tabla{border-collapse:collapse;font-size:12px}

@@ -19,7 +19,7 @@ async function conApp(pdf, salida, fn) {
     const cdp = (method, params) => new Promise(r => { const i = ++id; q.set(i, r); ws.send(JSON.stringify({id: i, method, params})); });
     const ev = ex => cdp('Runtime.evaluate', {expression: ex, awaitPromise: true, returnByValue: true}).then(m => m.result.exceptionDetails ? 'ERR ' + (m.result.exceptionDetails.exception && m.result.exceptionDetails.exception.description) : m.result.result.value);
     await cdp('Runtime.enable', {});
-    for (let i = 0; i < 80; i++) { if (await ev("!!window.pdf&&!!document.querySelector('#p0 canvas')&&!busy")) break; await sleep(400); }
+    for (let i = 0; i < 80; i++) { if (await ev("typeof pdf!=='undefined'&&!!pdf&&!!document.querySelector('#p0 canvas')&&!busy") === true) break; await sleep(400); }
     const foto = async nombre => { const r = await cdp('Page.captureScreenshot', {}); fs.writeFileSync(path.join(trabajo, nombre), Buffer.from(r.result.data, 'base64')); };
     const $ = s => `document.getElementById('${s}')`;
     const abre = async () => { await ev("excelCmd(); 1"); for (let i = 0; i < 40 && !(await ev(`!!${$('xl-opt')}`)); i++) await sleep(200); };
@@ -101,6 +101,34 @@ const libro = async dir => { const f = fs.readdirSync(dir).find(x => /\.xlsx$/.t
     const t1 = Date.now(); await a.busca(); ok(!(await a.ev(`${a.$('xl-res')}.hidden`)), '300 páginas leídas en ' + ((Date.now() - t1) / 1000).toFixed(1) + ' s');
     await a.ev("bytes = bytes.slice(); 1"); await a.ev(`${a.$('tform')}.requestSubmit(); 1`); await sleep(800);
     ok(/documento cambió|No hay ninguna tabla/.test(await a.ev(`${a.$('terr')}.textContent`)), 'si el documento cambia, no se guarda nada');
+  });
+
+  console.log('revisión 17: deshacer, arrastrar sin borrar, avisos de todas las tablas y /Info raro');
+  await conApp(path.join(fx, 'tabla.pdf'), limpia(path.join(trabajo, 'u')), async a => {
+    await a.abre(); await a.busca();
+    const estado = () => a.ev("JSON.stringify([document.querySelectorAll('.xl-caja').length, document.querySelectorAll('.xl-caja.fuera').length, [...document.querySelectorAll('#xl-lista .xl-ver')].map(b=>b.textContent)])");
+    const ini = await estado();
+    ok(await a.ev(`${a.$('xl-undo')}.disabled`) === true, '«Deshacer» apagado al empezar');
+    const r = await a.ev("(()=>{const b=document.getElementById('xl-capa').getBoundingClientRect(), k=b.width/595.28; return {x:b.left,y:b.top,k}})()");
+    const raton = (type, px, py) => a.cdp('Input.dispatchMouseEvent', {type, x: r.x + px * r.k, y: r.y + py * r.k, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1});
+    await raton('mousePressed', 20, 20); await raton('mouseMoved', 300, 300); await raton('mouseMoved', 560, 500); await raton('mouseReleased', 560, 500); await sleep(400);
+    const tras = JSON.parse(await estado());
+    ok(tras[0] === 4 && tras[1] === 3, 'arrastrar desde un hueco no borra las otras tablas: las desmarca (' + tras.slice(0, 2) + ')');
+    await a.ev("dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true})); 1");
+    ok(await estado() === ini, 'Ctrl+Z vuelve a las tres tablas');
+    await a.tecla('.xl-lin.v[data-i="2"]', 'Delete'); ok(await estado() !== ini, 'quitar una columna cambia la tabla');
+    await a.ev(`${a.$('xl-undo')}.click(); 1`); ok(await estado() === ini && await a.ev("!!document.querySelector('dialog#dtool[open]')"), '«Deshacer» la recupera y el diálogo sigue abierto');
+  });
+  await conApp(path.join(fx, 'xl-en.pdf'), limpia(path.join(trabajo, 'av')), async a => {
+    await a.abre(); await a.busca(); await a.foto('xl-avisos.png');
+    const t = await a.ev(`${a.$('xl-avisos')}.textContent`);
+    ok(/día\/mes o mes\/día/.test(t) && /miles o decimales/.test(t), 'avisos de las dos tablas a la vez');
+    ok(await a.ev("document.querySelectorAll('.xl-ojo').length") === 2 && /antes de guardar/.test(await a.ev(`${a.$('xl-navisos')}.textContent`)), 'marca en la lista y contador antes de guardar');
+  });
+  await conApp(path.join(fx, 'info-rara.pdf'), limpia(path.join(trabajo, 'i')), async a => {
+    ok(await a.ev("!!pdf && pdf.numPages") === 1, '/Producer que no es texto: el PDF abre');
+    await a.ev("propiedades(); 1"); await sleep(1200);
+    ok(await a.ev("!!document.getElementById('p-t')"), 'y «Propiedades» también');
   });
 
   // un PDF hecho por otro programa (Chromium, desde informe.docx con «Word a PDF») → Excel

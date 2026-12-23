@@ -114,6 +114,8 @@
 
   const MARCA = /^([•·‣▪◦\-–—*]|\d{1,3}[.)]|[a-z][)])$/i;          // viñeta o número de lista: va con su texto, no es una columna
 
+  const CORTADA = /(?:(?<![\p{L}\d])(?:de|del|la|el|los|las|y|e|o|u|con|para|por|en|al|of|the|and|for)|[,\-/(&])$/u;   // la frase no puede acabar ahí
+
   // ---------- tablas sin líneas: filas con varias celdas cuyas columnas se alinean ----------
   function sinLineas(frags, libres, ancho) {
     const f = frags.filter(x => libres.has(x.id) && x.t.trim()).sort((a, b) => a.y - b.y || a.x0 - b.x0), filas = [];
@@ -126,51 +128,71 @@
       for (const x of r.f) { const u = r.celdas[r.celdas.length - 1]; if (u && x.x0 - u.x1 < r.s * (u.f.length === 1 && MARCA.test(u.f[0].t.trim()) ? 2.5 : .9)) { u.f.push(x); u.x1 = Math.max(u.x1, x.x1); } else r.celdas.push({x0: x.x0, x1: x.x1, f: [x]}); }
       r.n = r.celdas.length;
     }
-    // una línea suelta pegada a la fila de arriba y dentro del ancho de una sola de sus celdas (que no sea la primera) es texto partido: se une
+    // una línea suelta pegada a la fila de arriba y dentro del ancho de una sola de sus celdas es texto partido: se une.
+    // En la primera columna una línea suelta puede ser una sección o un total: allí se exige además una señal de que la frase continúa.
+    const pasos = filas.slice(1).map((r, k) => [filas[k], r]).filter(([a, b]) => a.n >= 2 && b.n >= 2 && b.y - a.y < b.s * 4).map(([a, b]) => b.y - a.y), paso = med(pasos);
+    const sigue = (antes, despues, hueco) => CORTADA.test(antes) || /^[\p{Ll}(]/u.test(despues) || (paso > 0 && hueco < paso * .8);
     for (let k = 1; k < filas.length; k++) {
       const a = filas[k - 1], b = filas[k]; if (a.n < 2 || b.n !== 1 || b.y - (a.fin || a.y) > b.s * 1.35) continue;
       const c = b.celdas[0], d = a.celdas.findIndex(q => c.x0 >= q.x0 - 2 && c.x0 <= q.x0 + 3 && c.x1 < (a.celdas[a.celdas.indexOf(q) + 1] || {x0: Infinity}).x0);
-      if (d < 1) continue;
+      if (d < 0) continue;
+      if (d === 0 && !sigue(celdaTexto(a.celdas[0].f), celdaTexto(c.f), b.y - (a.fin || a.y))) continue;
       const q = a.celdas[d]; q.f.push(...c.f); q.x1 = Math.max(q.x1, c.x1); a.f.push(...c.f); a.fin = b.y; filas.splice(k, 1); k--;
     }
     const tablas = [];
     let i = 0;
     while (i < filas.length) {
       if (filas[i].n < 2) { i++; continue; }
-      let j = i; while (j + 1 < filas.length && filas[j + 1].n >= 2 && filas[j + 1].y - (filas[j].fin || filas[j].y) <= Math.max(filas[j].s, filas[j + 1].s) * 3) j++;
-      const bloque = filas.slice(i, j + 1); i = j + 1;
+      // una o dos filas de una sola celda (sección, nota) no cortan la tabla si lo de arriba y lo de abajo comparten columnas
+      const cerca = k => k < filas.length && filas[k].y - (filas[k - 1].fin || filas[k - 1].y) <= Math.max(filas[k - 1].s, filas[k].s) * 3;
+      let j = i;
+      for (;;) {
+        let k = j + 1; while (k - j <= 2 && cerca(k) && filas[k].n === 1) k++;
+        if (!cerca(k) || filas[k].n < 2) break;
+        if (k > j + 1) {
+          const arriba = filas.slice(i, j + 1).flatMap(r => r.celdas), x0 = Math.min(...arriba.map(q => q.x0)), x1 = Math.max(...arriba.map(q => q.x1)), s = filas[k].s;
+          const igual = filas.slice(i, j + 1).some(r => r.n === filas[k].n && Math.abs(r.celdas[0].x0 - filas[k].celdas[0].x0) < s * 2);   // cabecera a la izquierda, cifras a la derecha
+          if ((!igual && filas[k].celdas.filter(c => arriba.some(q => c.x0 < q.x1 + s && c.x1 > q.x0 - s)).length < 2) || filas.slice(j + 1, k).some(r => r.celdas[0].x0 < x0 - s * 2 || r.celdas[0].x0 > x1)) break;
+        }
+        j = k;
+      }
+      const bloque = filas.slice(i, j + 1), multi = bloque.filter(r => r.n >= 2); i = j + 1;
       // columnas: racimos por solapamiento horizontal de las filas con más celdas (un título que abarca varias no las junta)
-      const maxN = Math.max(...bloque.map(r => r.n)), cols = [];
-      for (const c of bloque.filter(r => r.n === maxN).flatMap(r => r.celdas).sort((a, b) => a.x0 - b.x0)) {
+      const maxN = Math.max(...multi.map(r => r.n)), cols = [];
+      for (const c of multi.filter(r => r.n === maxN).flatMap(r => r.celdas).sort((a, b) => a.x0 - b.x0)) {
         const u = cols[cols.length - 1];
         if (u && c.x0 < u.x1 + 1) u.x1 = Math.max(u.x1, c.x1); else cols.push({x0: c.x0, x1: c.x1});
       }
       const toca = (c, q) => c.x0 < q.x1 + 1 && c.x1 > q.x0 - 1;
       // cabecera a la izquierda y cifras a la derecha no se solapan: dos «columnas» vecinas que nunca coinciden en una fila son la misma
-      for (let k = 0; k + 1 < cols.length; k++) if (!bloque.some(r => r.celdas.some(c => toca(c, cols[k])) && r.celdas.some(c => toca(c, cols[k + 1]) && !toca(c, cols[k])))) { cols[k].x1 = Math.max(cols[k].x1, cols[k + 1].x1); cols.splice(k + 1, 1); k--; }
-      for (const c of bloque.filter(r => r.n !== maxN).flatMap(r => r.celdas)) {           // columnas que las filas completas no tenían, o más anchas
+      for (let k = 0; k + 1 < cols.length; k++) if (!multi.some(r => r.celdas.some(c => toca(c, cols[k])) && r.celdas.some(c => toca(c, cols[k + 1]) && !toca(c, cols[k])))) { cols[k].x1 = Math.max(cols[k].x1, cols[k + 1].x1); cols.splice(k + 1, 1); k--; }
+      for (const c of multi.filter(r => r.n !== maxN).flatMap(r => r.celdas)) {           // columnas que las filas completas no tenían, o más anchas
         const t = cols.filter(q => toca(c, q));
         if (!t.length) { cols.push({x0: c.x0, x1: c.x1}); cols.sort((a, b) => a.x0 - b.x0); }
         else if (t.length === 1) { t[0].x0 = Math.min(t[0].x0, c.x0); t[0].x1 = Math.max(t[0].x1, c.x1); }
       }
-      let ok = cols.length >= 2 && (bloque.length >= 3 || (bloque.length === 2 && cols.length >= 3));
+      let ok = cols.length >= 2 && (multi.length >= 3 || (multi.length === 2 && cols.length >= 3));
       const asign = bloque.map(r => {
         const v = new Array(cols.length).fill(null), sp = new Array(cols.length).fill(1);
         for (const c of r.celdas) {
           const ks = cols.map((q, k) => toca(c, q) ? k : -1).filter(k => k >= 0);
+          if (!ks.length && r.n === 1) ks.push(Math.max(0, cols.findIndex(q => c.x0 < q.x1)));
           if (!ks.length || ks.some(k => v[k] || !sp[k])) { ok = false; break; }
           v[ks[0]] = c; sp[ks[0]] = ks.length; for (const k of ks.slice(1)) sp[k] = 0;
         }
         return {v, sp};
       });
-      if (!ok || asign.filter(a => a.sp.some(x => x !== 1)).length > bloque.length / 3) continue;
-      const lens = bloque.flatMap(r => r.celdas.map(c => celdaTexto(c.f).length)), medL = med(lens);
-      const palabras = bloque.flatMap(r => r.celdas.map(c => celdaTexto(c.f).split(' ').length));
+      const completas = asign.filter((a, k) => bloque[k].n >= 2);
+      if (!ok || completas.filter(a => a.sp.some(x => x !== 1)).length > multi.length / 3) continue;
+      // índice de capítulos: texto, puntos de relleno y número de página
+      if (multi.filter(r => /(\.\s?){5,}/.test(r.f.map(x => x.t).join(' '))).length > multi.length / 2) continue;
+      const lens = multi.flatMap(r => r.celdas.map(c => celdaTexto(c.f).length)), medL = med(lens);
+      const palabras = multi.flatMap(r => r.celdas.map(c => celdaTexto(c.f).split(' ').length));
       if (medL > 34 || med(palabras) > 5) continue;       // celdas largas = texto en columnas, no una tabla
       if (cols.some(c => c.x1 - c.x0 > ancho * .5)) continue;
-      const llenas = asign.reduce((a, q) => a + q.sp.reduce((n, x, k) => n + (q.v[k] ? x : 0), 0), 0) / (asign.length * cols.length);
+      const llenas = completas.reduce((a, q) => a + q.sp.reduce((n, x, k) => n + (q.v[k] ? x : 0), 0), 0) / (completas.length * cols.length);
       if (llenas < .6) continue;                          // demasiados huecos: no se fía
-      const y0 = bloque[0].y - bloque[0].s, y1 = bloque[bloque.length - 1].y + bloque[bloque.length - 1].s * .3;
+      const y0 = bloque[0].y - bloque[0].s, u = bloque[bloque.length - 1], y1 = (u.fin || u.y) + u.s * .3;
       const lim = [cols[0].x0 - 3, ...cols.slice(1).map((c, k) => (cols[k].x1 + c.x0) / 2), cols[cols.length - 1].x1 + 3];
       tablas.push({x0: cols[0].x0, y0, x1: cols[cols.length - 1].x1, y1, conLineas: false, cols: cols.map(c => c.x0), lim, rows: bloque.map(r => r.y),
         ids: bloque.flatMap(r => r.f.map(x => x.id)),
