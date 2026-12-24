@@ -23,6 +23,7 @@ function cargarPL() {
 const ICONS = {
   mdfile:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 17v-4l2 2 2-2v4"/>',
   pptx:'<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+  archivo:'<path d="M4 4h16v4H4zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>',
   docx:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13l1.5 5 2.5-4 2.5 4 1.5-5"/>',
   xlsx:'<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 10h18M3 15h18M9 4v16"/>',
   compare:'<rect x="3" y="4" width="10" height="16" rx="1.5"/><rect x="11" y="4" width="10" height="16" rx="1.5"/>',
@@ -3421,6 +3422,9 @@ const convertirCargar = () => cvP ||= extraerCargar().then(() => cargarScript('t
 let cvP = null;
 let wdP = null;
 const wordCargar = () => wdP ||= convertirCargar().then(() => cargarScript('word-nucleo.js')).then(() => cargarScript('word.js')).catch(e => { wdP = null; throw e; });
+let paP = null;
+const pdfaCargar = () => paP ||= convertirCargar().then(() => cargarScript('pdfa.js')).catch(e => { paP = null; throw e; });
+const pdfaCmd = hacer(async () => { if (!pdf) return; await pdfaCargar(); if (!await aplicarTodo()) return; await pdfaDialogo(); });
 const wordCmd = hacer(async () => { if (!pdf) return; await wordCargar(); if (!await aplicarTodo()) return; await wordDialogo(); });
 let xlP = null;
 const excelCargar = () => xlP ||= convertirCargar().then(() => cargarScript('excel-nucleo.js')).then(() => cargarScript('excel.js')).catch(e => { xlP = null; throw e; });
@@ -3487,6 +3491,7 @@ const CMD = [
   {g: 'Convertir', ic: 'mdfile', t: 'Word, Excel o HTML a PDF…', d: 'Convierte archivos .docx, .xlsx o .html en PDF, sin Office y sin Internet.', f: () => oficinaCmd(), libre: true, kw: 'word excel docx xlsx html htm pagina web documento hoja de calculo office convertir a pdf doc xls'},
   {g: 'Convertir', ic: 'pptx', t: 'PowerPoint a PDF', d: '', f: () => {}, libre: true, ok: () => false, no: 'Sin PowerPoint no se puede convertir bien. Ábrelo en PowerPoint, Google Slides o la app de tu móvil y expórtalo a PDF.', kw: 'pptx ppt presentacion diapositivas convertir a pdf'},
   {g: 'Convertir', ic: 'mdfile', t: 'PDF a Markdown o texto', d: 'Saca el texto con títulos, listas, tablas y enlaces en un archivo .md o .txt, o cópialo. Sin IA.', f: convertirCmd('convertirTextoDialogo'), kw: 'markdown md texto txt convertir exportar extraer tablas titulos pdf a texto'},
+  {g: 'Convertir', ic: 'archivo', t: 'PDF a PDF/A (archivar)', d: 'Crea una copia PDF/A-2b para archivar, comprobada por Mi PDF, con un informe de lo que cambia.', f: () => pdfaCmd(), kw: 'pdfa pdf/a archivo archivar conservar juzgado administracion convertir'},
   {g: 'Convertir', ic: 'docx', t: 'PDF a Word (beta)', d: 'Crea un .docx para editar, con títulos, listas, tablas e imágenes. Está en beta.', f: () => wordCmd(), kw: 'word docx documento convertir exportar editar texto'},
   {g: 'Convertir', ic: 'xlsx', t: 'PDF a Excel (beta)', d: 'Saca las tablas a un archivo .xlsx con números y fechas de verdad. Las revisas antes de guardar.', f: () => excelCmd(), kw: 'excel xlsx hoja de calculo tablas convertir exportar celdas numeros'},
   {g: 'Convertir', ic: 'pptx', t: 'PDF a PowerPoint', d: 'Crea una presentación .pptx con una diapositiva por página: idéntica (imagen) o con texto editable (beta).', f: convertirCmd('convertirPptxDialogo'), kw: 'powerpoint pptx presentacion diapositivas convertir exportar'},

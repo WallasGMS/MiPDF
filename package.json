@@ -48,6 +48,7 @@
       "excel-nucleo.js",
       "word.js",
       "word-nucleo.js",
+      "pdfa.js",
       "oficina.js",
       "office-main.js",
       "cvoffice.html",
