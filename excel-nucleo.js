@@ -13,7 +13,7 @@
     const libres = frags.filter(f => !usados.has(f.id) && f.t.trim());
     const buenas = tablas.filter(t => t.filas.length * t.filas[0].length > 1 && !indice(t, XN.tituloDe(libres, t)));
     const porId = new Map(frags.map(f => [f.id, f]));
-    return buenas.map(t => ({negrita: (i => i.length > 0 && i.every(id => porId.get(id) && porId.get(id).b))(t.filas[0].flatMap(c => c.ids || [])), sueltas: XN.sueltas(frags, t, buenas, XN.tituloDe(libres, t)), pag, pw: m.w, ph: m.h, x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, conLineas: t.conLineas, lim: [...t.lim], filas: t.filas.map(f => Object.assign(f.map(c => ({t: c.t, span: c.span, rs: c.rs || 1})), {salto: f.salto, debil: f.debil || 0})), titulo: XN.tituloDe(libres, t)}));
+    return buenas.map(t => ({negrita: (i => i.length > 0 && i.every(id => porId.get(id) && porId.get(id).b))(t.filas[0].flatMap(c => c.ids || [])), sueltas: XN.sueltas(frags, t, buenas, XN.tituloDe(libres, t)), pag, pw: m.w, ph: m.h, x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, conLineas: t.conLineas, lim: [...t.lim], filas: t.filas.map(f => Object.assign(f.map(c => ({t: c.t, span: c.span, rs: c.rs || 1})), {salto: f.salto, debil: f.debil || 0, junta: f.junta, negrita: (i => i.length > 0 && i.every(id => porId.get(id) && porId.get(id).b))(f.flatMap(c => c.ids || []))})), titulo: XN.tituloDe(libres, t)}));
   };
   // «Índice»: dos columnas, la segunda con números de página que solo crecen
   const indice = (t, titulo) => /^(índice|indice|contenidos?|tabla de contenidos?|sumario)$/i.test(titulo) && t.filas[0].length === 2
@@ -207,7 +207,8 @@
     const filas = tabla.filas.map(f => f.map(c => ({t: c.t, v: c.t || null, tipo: c.t ? 'texto' : 'vacia', fmt: null, span: c.span, rs: c.rs || 1})));
     // Tramos: en una tabla sin líneas, una fila con un solo rótulo puede separar dos tablas. La prueba del formato de un tramo no vale para otro.
     const tramo = []; let tr = 0;
-    tabla.filas.forEach((f, r) => { const llenas = f.filter(c => c.t); if (f.salto || (tabla.cortes || []).includes(r) || (!tabla.conLineas && n > 1 && llenas.length === 1 && !parece(llenas[0].t))) tr++; tramo.push(tr); });
+    let conDatos = false;                                 // una fila sin datos en negrita tras filas con datos puede ser otra cabecera, haya o no hueco
+    tabla.filas.forEach((f, r) => { const llenas = f.filter(c => c.t), sin = TAB.sinDatos(llenas.map(c => c.t)), otra = f.negrita && sin && conDatos; if (r >= cab && !sin) conDatos = true; if (otra || f.salto || (tabla.cortes || []).includes(r) || (!tabla.conLineas && n > 1 && llenas.length === 1 && !parece(llenas[0].t))) tr++; tramo.push(tr); });
     for (let k = 0; k < n; k++) {
       const titulo = tabla.filas.slice(0, cab).map(f => f[k] ? f[k].t : '').join(' ').trim(), nombre = titulo ? `«${titulo.slice(0, 30)}»` : `${k + 1}`;
       const todas = filas.slice(cab).map(f => f[k]).filter(c => c && c.t && c.span === 1), cuantas = q => q === 1 ? '1 valor' : q + ' valores';
@@ -259,6 +260,13 @@
     const rotas = filas.flat().filter(c => /\ufffd/.test(c.t)).length;
     if (rotas) avisos.unshift(`${rotas === 1 ? '1 celda tiene' : rotas + ' celdas tienen'} letras que el PDF no permite leer (se ven como «\ufffd»): compáralas con el original.`);
     if (tabla.sueltas) avisos.unshift(`${tabla.sueltas === 1 ? '1 línea junto a la tabla no se incluye' : tabla.sueltas + ' líneas junto a la tabla no se incluyen'}: compruébalo en la página.`);
+    // filas con una sola celda que no parecen una sección ni un total: trozos de una celda de varias líneas, o un IBAN o número partido
+    const solas = tabla.conLineas || n < 2 ? 0 : tabla.filas.filter((f, r) => {
+      const k = f.findIndex(c => c.t); if (r < cab || k < 0 || f.filter(c => c.t).length !== 1 || f[k].span > 1) return false;
+      const dato = TAB.esDato(f[k].t), total = r === tabla.filas.length - 1 && dato && /[.,]\d{2}\D*$|[$€£Q]/.test(f[k].t);
+      return !total && (dato || k > 0 || !!f.junta);
+    }).length;
+    if (solas) avisos.unshift(solas === 1 ? '1 fila tiene una sola celda: revísala.' : `${solas} filas tienen una sola celda: revísalas.`);
     const unidas = tabla.filas.reduce((a, f) => a + (f.debil || 0), 0);
     if (unidas) avisos.unshift(`${unidas === 1 ? 'Se unió 1 línea' : `Se unieron ${unidas} líneas`} a la fila de arriba como texto partido: revísalas.`);
     for (const d of tabla.dudas || []) avisos.unshift(`La página ${d.pag} se ha unido a la anterior porque tiene las mismas columnas. Si es otra tabla, sepárala.`);

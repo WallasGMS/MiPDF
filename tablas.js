@@ -171,9 +171,10 @@
         let k = j + 1, rotulos = 0; while (cerca(k) && filas[k].n === 1 && (esDato(suelto(filas[k])) || rotulos++ < 2)) k++;
         if (!cerca(k) || filas[k].n < 2) break;
         if (k > j + 1) {
+          const rotulo = filas.slice(j + 1, k).some(r => !esDato(suelto(r)));   // un número suelto (IBAN partido…) no es un título
           const arriba = filas.slice(i, j + 1).flatMap(r => r.celdas), x0 = Math.min(...arriba.map(q => q.x0)), x1 = Math.max(...arriba.map(q => q.x1)), s = filas[k].s;
           // Ante la duda, no unir: lo que sigue parece una cabecera (ni un solo dato), o la línea suelta es un párrafo o cruza varias columnas
-          if (TAB.sinDatos(filas[k].celdas.map(c => celdaTexto(c.f)))) break;
+          if (rotulo && TAB.sinDatos(filas[k].celdas.map(c => celdaTexto(c.f)))) break;
           const modelo = filas.slice(i, j + 1).reduce((m, r) => r.n > m.n ? r : m);
           if (filas.slice(j + 1, k).some(r => { const t = suelto(r), c = r.celdas[0]; if (esDato(t) || NOTA.test(t)) return false; const p = t.split(/\s+/).length; return p >= 8 || (p >= 4 && t.endsWith('.')) || modelo.celdas.filter(q => c.x0 < q.x1 && c.x1 > q.x0).length >= 2; })) break;
           const igual = filas.slice(i, j + 1).some(r => r.n === filas[k].n && Math.abs(r.celdas[0].x0 - filas[k].celdas[0].x0) < s * 2);   // cabecera a la izquierda, cifras a la derecha
@@ -194,6 +195,8 @@
         if (saltos[r] && datos && filas[i + r].n >= 2 && TAB.sinDatos(filas[i + r].celdas.map(c => celdaTexto(c.f)))) { j = i + r - 1; break; }
       }
       const bloque = filas.slice(i, j + 1), multi = bloque.filter(r => r.n >= 2); i = j + 1;
+      // líneas más juntas que el paso normal (una celda de varias líneas suele dejarlas así)
+      const huecos = bloque.slice(1).map((r, k) => r.y - (bloque[k].fin || bloque[k].y)), normal = med(multi.length > 1 ? huecos : []);
       // columnas: racimos por solapamiento horizontal de las filas con más celdas (un título que abarca varias no las junta)
       const maxN = Math.max(...multi.map(r => r.n)), cols = [];
       for (const c of multi.filter(r => r.n === maxN).flatMap(r => r.celdas).sort((a, b) => a.x0 - b.x0)) {
@@ -233,7 +236,7 @@
       const lim = [cols[0].x0 - 3, ...cols.slice(1).map((c, k) => (cols[k].x1 + c.x0) / 2), cols[cols.length - 1].x1 + 3];
       tablas.push({x0: cols[0].x0, y0, x1: cols[cols.length - 1].x1, y1, conLineas: false, cols: cols.map(c => c.x0), lim, rows: bloque.map(r => r.y),
         ids: bloque.flatMap(r => r.f.map(x => x.id)),
-        filas: asign.map((q, r) => Object.assign(q.v.map((c, k) => ({t: c ? celdaTexto(c.f) : '', ids: c ? c.f.map(x => x.id) : [], span: q.sp[k]})), {salto: saltos[r], debil: bloque[r].debil || 0}))});
+        filas: asign.map((q, r) => Object.assign(q.v.map((c, k) => ({t: c ? celdaTexto(c.f) : '', ids: c ? c.f.map(x => x.id) : [], span: q.sp[k]})), {salto: saltos[r], debil: bloque[r].debil || 0, junta: normal > 0 && (huecos[r - 1] < normal * .85 || huecos[r] < normal * .85)}))});
     }
     return tablas;
   }

@@ -14,7 +14,7 @@ async function excelDialogo() {
 
   const cuerpo = box => {
     campos(box, `<div id="xl-opt">${extHtmlPaginas(n, 'xl')}
-        <p class="note">Las tablas se reconocen por sus líneas o por cómo está alineado el texto, sin inteligencia artificial. Está en beta: en el paso siguiente revisas cada tabla y puedes corregirla.</p></div>
+        <p class="note">En beta. Las tablas se reconocen por sus líneas o por cómo está alineado el texto, sin inteligencia artificial. Puede equivocarse: unir dos tablas que están muy juntas, repartir un texto largo en varias filas o dejar alguna línea fuera. Antes de usar los números, lee los avisos y compara la vista previa con el PDF.</p></div>
       <div id="xl-res" hidden>
         <p class="note" id="xl-sum" aria-live="polite"></p>
         <div class="xl-dos">

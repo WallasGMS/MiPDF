@@ -174,6 +174,19 @@ function puntua(wb, esperadas) {
     ok(n.length === 1 && n[0].t.filas.length === 6 && /^NOTA/.test(n[0].t.filas[3][0].t) && cifras(n[0]).length === 4, 'línea «Nota» dentro de la tabla: ' + n.length);
   }
 
+  { // restos de T11: filas de una sola celda y cabecera en negrita muy pegada
+    const solas = u => u.flatMap(x => x.q.avisos).filter(a => /sola celda/.test(a));
+    const centrada = await deLineas([B(['Ref', 'Descripción', 'Monto']), ['A0', 'Pintura', '10.00'], {y: 8, c: ['', 'Servicio de mantenimiento']}, ['A1', 'preventivo de los equipos', '100.00'], ['', 'de la oficina central', ''], {y: 8, c: ['A2', 'Papelería', '20.00']}, {y: 8, c: ['A3', 'Limpieza', '35.00']}, {y: 8, c: ['A4', 'Vigilancia', '50.00']}]);
+    ok(solas(centrada).length === 1 && /^1 fila/.test(solas(centrada)[0]), 'celda de varias líneas centrada: un solo aviso: ' + solas(centrada));
+    const iban = await deLineas([B(['Nombre', 'Cuenta']), ['Ana', 'GT82 TRAJ 0102 0000'], ['', '0021 0029 0016'], ['Luis', 'GT20 AGRO 0000 0000'], ['', '0012 3456 7890'], ['Eva', 'GT11 BAGU 0101 0000']]);
+    ok(solas(iban).length === 1 && /^2 filas/.test(solas(iban)[0]), 'IBAN partido: aviso: ' + solas(iban));
+    const normal = await deLineas([B(['Concepto', 'Enero', 'Febrero']), ['Ingresos'], ['Ventas', '100.50', '120.25'], ['Rentas', '20.00', '25.00'], ['Gastos'], ['Sueldos', '80.00', '90.00'], ['Luz', '5.25', '6.75'], ['', '', '241.00']]);
+    ok(!solas(normal).length, 'secciones y total final: sin aviso: ' + solas(normal));
+    const pegada = await deLineas([B(['Pieza', 'Grosor']), ['Arandela', '0.5'], ['Placa', '2.75'], ['Viga', '12.5'], {y: 3, c: ['Municipio', 'Habitantes'], b: true}, ['Jalapa', '1.234'], ['Zacapa', '12.500'], ['Salamá', '3.780']]);
+    const q = pegada.flatMap(x => x.q.filas.flat());
+    ok(!q.some(c => c.tipo === 'num' && ['1.234', '12.500', '3.780'].includes(c.t)) && pegada.some(x => x.q.avisos.some(a => /miles o decimales/.test(a))), 'cabecera en negrita muy pegada: su columna no hereda el formato de la de arriba');
+  }
+
   // nombres de hoja
   const u = new Set();
   ok(XN.nombreHoja('Ventas: 2024/2025 [final]?*', u) === 'Ventas 2024 2025 final', 'quita los caracteres prohibidos');

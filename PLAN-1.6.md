@@ -498,6 +498,8 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 
 - Revisión 19: una fila sin datos tras filas con datos, después de un hueco mayor que 1,45 veces el paso normal de la tabla, corta la tabla aunque no haya línea suelta; cualquier hueco así abre además un tramo nuevo para la prueba de decimales y fechas; no se pega texto bajo un número, importe o fecha; las uniones de líneas sin señal clara se avisan («revísalas»).
 
+- Aprobada como beta (8,6). Restos: texto del primer paso con los límites; aviso «N filas tienen una sola celda»; una fila sin datos en negrita tras filas con datos abre tramo nuevo de formato; una línea que es solo un número (IBAN partido) ya no se toma por título.
+
 **Límites conocidos (T11)**
 - El 100 % es sobre PDF sintéticos que se usaron también para ajustar el detector: en documentos reales habrá fallos. No se probó con PDF de bancos, escaneos con OCR ni en Google Sheets, LibreOffice o Excel (sí se vuelve a abrir con ExcelJS y pasa `ooxml-check`).
 - Sin líneas: columnas separadas por menos de un espacio ancho se juntan; texto en dos columnas puede parecer una tabla (se desmarca o se corrige).
