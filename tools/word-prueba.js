@@ -17,7 +17,9 @@ async function esperado(doc) {
   const out = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const p = await doc.getPage(i), vp = p.getViewport({scale: 1}), tc = await p.getTextContent(); const s = [];
+    const vistos = [];                                   // negrita «falsa»: el mismo texto dibujado dos veces casi en el mismo sitio se lee una vez
     for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const m = lib.Util.transform(vp.transform, it.transform), alto = Math.hypot(m[2], m[3]);
+      if (vistos.some(v => v[0] === it.str && Math.abs(v[1] - m[4]) < 1 && Math.abs(v[2] - m[5]) < 1)) continue; vistos.push([it.str, m[4], m[5]]);
       const girado = Math.abs(m[1]) > Math.abs(m[0]) * .2 || m[0] <= 0, cx = m[4] + it.width / 2, cy = m[5] - alto * .3;
       if (girado || (cx > -1 && cx < vp.width + 1 && cy > -1 && cy < vp.height + 1)) s.push(it.str.replace(/\u0000/g, '\ufffd')); }
     for (const a of await p.getAnnotations({intent: 'display'})) {
@@ -94,6 +96,22 @@ async function convertir(doc, modo, imagenes = []) {
     ok(m && +m[1] === 1200 && Math.abs(+m[2] / 20 - (842 - 810 - 9 * .92)) < 1, 'igual que el PDF: el primer marco está donde la línea del PDF: ' + (m && m.slice(1))); }
   { const r = await convertir(await abre('word-columnas.pdf'), 'editable'), x = textoDe((await escrito(r.bytes)).doc);
     ok(x.indexOf('izquierda 18') < x.indexOf('derecha 1:') && r.avisos.some(a => /columnas/.test(a)), 'columnas: primero una y luego otra, con aviso'); }
+  // ORDEN: las palabras inventadas deben salir en su sucesión, en Word y en Markdown
+  { const {pal} = require('./fixtures/generar-word'), num = new Map(Array.from({length: 1000}, (_, i) => [pal(i), i]));
+    const orden = t => { const v = (t.match(/[a-z]+/g) || []).map(w => num.get(w)).filter(x => x !== undefined); return {n: v.length, max: Math.max(...v) + 1, saltos: v.filter((x, i) => i && x !== v[i - 1] + 1).length}; };
+    for (const f of fs.readdirSync(dir).filter(x => /^word-orden-/.test(x))) {
+      const r = await convertir(await abre(f), 'editable'), w = await escrito(r.bytes), o = orden(textoDe(w.doc)), md = orden(MDX.aMarkdown(MDX.analizar(r.pags.map(p => ({...p})), {}), {}));
+      const tablas = (w.doc.match(/<w:tbl>/g) || []).length, seguro = r.avisos.some(a => /una columna detrás de otra|va al final/.test(a)), duda = r.avisos.some(a => /mezclado/.test(a));
+      console.log(`${f}: ${o.n} palabras, ${o.saltos} saltos en Word, ${md.saltos} en Markdown${tablas ? ', ' + tablas + ' tablas' : ''}${duda ? ', aviso de duda' : ''}`);
+      ok(o.n === o.max && o.saltos <= (/izq/.test(f) ? 1 : 0) && md.saltos <= (/izq/.test(f) ? 1 : 0) && !tablas, `${f}: orden de lectura`);
+      ok(seguro && !duda, `${f}: aviso de columnas`);
+    } }
+  { const r = await convertir(await abre('word-fiel.pdf'), 'editable'), w = await escrito(r.bytes), t = textoDe(w.doc);
+    ok((w.doc.match(/<w:pStyle w:val="Ttulo\d"\/>/g) || []).length === 2, 'título y apartado numerado, separados');
+    ok(/franco-\s?alemán/.test(t) && /información/.test(t) && r.guardadas.join() === 'franco-alemán' && r.unidas.join() === 'información', 'guion real conservado, el de sílaba quitado: ' + [r.guardadas, r.unidas]);
+    ok(/<w:vertAlign w:val="superscript"\/><\/w:rPr><w:t[^>]*>2</.test(w.doc), 'superíndice');
+    ok((t.match(/Negrita/g) || []).length === 1, 'negrita falsa: una sola vez');
+    ok(!/<w:hyperlink/.test(w.doc) && /Dirección rota/.test(t), 'dirección mal formada: texto sin enlace'); }
   { const r = await convertir(await abre('word-paginas.pdf'), 'editable'), w = await escrito(r.bytes), tam = w.secs.map(s => /<w:pgSz w:w="(\d+)" w:h="(\d+)"/.exec(s.sect).slice(1, 3).map(Number));
     ok(JSON.stringify(tam) === '[[8400,11900],[16840,11900],[10000,14000],[11900,16840],[16840,11900]]', 'cada página con su tamaño (girada y recortada incluidas): ' + JSON.stringify(tam));
     ok(r.avisos.some(a => /girado/.test(a)) && /BORRADOR/.test(textoDe(w.doc)) && !/Escondido/.test(textoDe(w.doc)), 'texto girado incluido y avisado; el que queda fuera del recorte no se copia'); }

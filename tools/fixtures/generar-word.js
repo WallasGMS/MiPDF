@@ -14,7 +14,10 @@ function png(w, h, color) {                              // PNG liso mínimo, si
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), trozo('IHDR', ih), trozo('IDAT', zlib.deflateSync(Buffer.concat(Array(h).fill(fila)))), trozo('IEND', Buffer.alloc(0))]);
 }
 
-module.exports = async function generarWord(out, guardar) {
+// palabras inventadas, todas distintas: pal(0), pal(1)… Las pruebas de ORDEN esperan leerlas en esta sucesión
+const SIL = ['ba', 'ce', 'di', 'fo', 'gu', 'la', 'me', 'ni', 'po', 'ru'];
+const pal = i => SIL[Math.floor(i / 100) % 10] + SIL[Math.floor(i / 10) % 10] + SIL[i % 10];
+async function generarWord(out, guardar) {
   const nuevo = async () => { const d = await PDFDocument.create(); d.registerFontkit(fontkit); return {d, f: await d.embedFont(StandardFonts.Helvetica), fb: await d.embedFont(StandardFonts.HelveticaBold), t: await d.embedFont(StandardFonts.TimesRoman)}; };
   const T = (p, s, x, y, size, font, extra) => p.drawText(s, {x, y, size, font, ...extra});
 
@@ -62,6 +65,52 @@ module.exports = async function generarWord(out, guardar) {
     const marca = form.createCheckBox('acepto'); marca.addToPage(p, {x: 60, y: 300, width: 14, height: 14}); marca.check();
     guardar('word-objetos.pdf', await k.d.save()); }
 
+  { // ORDEN de lectura: columnas desfasadas, a distinto interlineado, a la par, tres, recuadros laterales y texto que cruza
+    const caso = async (nombre, dibuja) => {
+      const k = await nuevo(), p = k.d.addPage([595, 842]); let i = 0;
+      const col = (x, y, ancho, n, {s = 10, il = 12, font = k.t, justo = false} = {}) => {       // n líneas seguidas de texto a partir de y
+        for (let l = 0; l < n; l++, y -= il) {
+          const linea = [pal(i++)];
+          while (font.widthOfTextAtSize([...linea, pal(i)].join(' '), s) <= ancho) linea.push(pal(i++));
+          if (!justo) T(p, linea.join(' '), x, y, s, font);
+          else { const libre = (ancho - linea.reduce((a, w) => a + font.widthOfTextAtSize(w, s), 0)) / Math.max(1, linea.length - 1); let cx = x; for (const w of linea) { T(p, w, cx, y, s, font); cx += font.widthOfTextAtSize(w, s) + libre; } }
+        }
+      };
+      await dibuja(col, k, p); guardar(`word-orden-${nombre}.pdf`, await k.d.save());
+    };
+    await caso('desfase', col => { col(60, 750, 220, 30); col(315, 745, 220, 30); });
+    await caso('parcial', col => { col(60, 750, 220, 30); col(315, 750, 220, 26, {il: 13.5}); });
+    await caso('par', (col, k, p) => { T(p, 'Un título que cruza las dos columnas de la página entera', 60, 790, 16, k.fb); col(60, 750, 225, 34, {justo: true}); col(310, 750, 225, 34, {justo: true}); });
+    await caso('canal', col => { col(60, 750, 232, 25, {font: undefined}); col(304, 750, 232, 25); });
+    await caso('tres', col => { col(45, 750, 155, 28); col(220, 750, 155, 28); col(395, 750, 155, 28); });
+    await caso('lateral', col => { col(50, 750, 330, 8); col(50, 654, 330, 22); col(415, 700, 130, 12, {s: 9, il: 11}); });
+    await caso('lateral-izq', col => { col(230, 750, 320, 30); col(50, 690, 140, 12, {s: 9, il: 11.3}); });
+    await caso('mezcla', col => { col(60, 780, 475, 5); col(60, 700, 225, 20); col(310, 700, 225, 20); col(60, 430, 475, 5); });
+    await caso('parrafos', col => { col(60, 750, 225, 7); col(60, 650, 225, 9); col(60, 520, 225, 4); col(310, 750, 225, 12); col(310, 590, 225, 11); });
+    await caso('corta', col => { col(60, 750, 225, 30); col(310, 750, 225, 5); });
+  }
+
+  { // imágenes que se repiten en varias páginas (logo), y otra solo en la segunda
+    const k = await nuevo(), logo = await k.d.embedPng(png(60, 30, [20, 90, 160])), otra = await k.d.embedPng(png(40, 40, [200, 40, 40]));
+    for (let n = 1; n <= 3; n++) {
+      const p = k.d.addPage([595, 842]); p.drawImage(logo, {x: 60, y: 760, width: 90, height: 45}); T(p, `Hoja ${n} con su logo.`, 60, 700, 12, k.f);
+      if (n === 2) { p.drawImage(otra, {x: 60, y: 560, width: 80, height: 80}); p.drawImage(logo, {x: 60, y: 420, width: 90, height: 45}); }
+    }
+    guardar('word-logo.pdf', await k.d.save()); }
+
+  { // fidelidad: título y apartado, guiones, superíndice, negrita falsa, texto que no se veía, dirección mal formada
+    const k = await nuevo(), p = k.d.addPage([595, 842]);
+    T(p, 'Informe de ventas de papelería', 60, 780, 18, k.fb); T(p, '1. Resumen', 60, 756, 18, k.fb);
+    T(p, 'El acuerdo entre las dos partes fue un tratado franco-', 60, 710, 11, k.f); T(p, 'alemán firmado sin prisa, y después llegó la informa-', 60, 696, 11, k.f); T(p, 'ción que faltaba.', 60, 682, 11, k.f);
+    T(p, 'Superficie de 40 m', 60, 640, 11, k.f); T(p, '2', 60 + k.f.widthOfTextAtSize('Superficie de 40 m', 11), 645, 7, k.f);
+    T(p, 'Negrita dibujada dos veces', 60, 600, 11, k.f); T(p, 'Negrita dibujada dos veces', 60.3, 600, 11, k.f);
+    T(p, 'secreto en blanco que nadie ve', 60, 560, 11, k.f, {color: rgb(1, 1, 1)});
+    T(p, 'clave tapada con una caja', 60, 520, 11, k.f); p.drawRectangle({x: 55, y: 514, width: 200, height: 20, color: rgb(0, 0, 0)});
+    T(p, 'Dirección rota', 60, 480, 11, k.f);
+    p.node.addAnnot(k.d.context.register(k.d.context.obj({Type: 'Annot', Subtype: 'Link', Rect: [58, 477, 140, 492], Border: [0, 0, 0], A: {Type: 'Action', S: 'URI', URI: PDFString.of('https://ejemplo.invalid/%ZZ')}})));
+    p.drawRectangle({x: 55, y: 400, width: 300, height: 20, color: rgb(.1, .1, .4)}); T(p, 'Cabecera clara sobre azul.', 66, 406, 11, k.f, {color: rgb(1, 1, 1)});
+    guardar('word-fiel.pdf', await k.d.save()); }
+
   { // 30 páginas con de todo un poco, para medir el tiempo
     const k = await nuevo(), img = await k.d.embedPng(png(40, 30, [200, 90, 30]));
     for (let n = 1; n <= 30; n++) {
@@ -74,4 +123,5 @@ module.exports = async function generarWord(out, guardar) {
     }
     guardar('word-30.pdf', await k.d.save()); }
 };
-if (require.main === module) module.exports(path.resolve(process.argv[2] || '.'), (n, d) => fs.writeFileSync(path.join(path.resolve(process.argv[2] || '.'), n), d));
+module.exports = Object.assign(generarWord, {pal});
+if (require.main === module) generarWord(path.resolve(process.argv[2] || '.'), (n, d) => fs.writeFileSync(path.join(path.resolve(process.argv[2] || '.'), n), d));
