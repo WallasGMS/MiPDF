@@ -15,7 +15,7 @@ async function conApp(pdf, salida, fn) {
     const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => { ws.onopen = r; }); let id = 0; const q = new Map();
     ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && q.has(m.id)) { q.get(m.id)(m); q.delete(m.id); } };
     const ev = ex => new Promise(r => { const i = ++id; q.set(i, r); ws.send(JSON.stringify({id: i, method: 'Runtime.evaluate', params: {expression: ex, awaitPromise: true, returnByValue: true}})); }).then(m => m.result.exceptionDetails ? 'ERR ' + (m.result.exceptionDetails.exception && m.result.exceptionDetails.exception.description) : m.result.result.value);
-    for (let i = 0; i < 80; i++) { if (await ev("!!window.pdf&&!!document.querySelector('#p0 canvas')&&!busy")) break; await sleep(500); }
+    for (let i = 0; i < 80; i++) { if (await ev("typeof pdf!=='undefined'&&!!pdf&&!!document.querySelector('#p0 canvas')&&!busy") === true) break; await sleep(500); }
     return await fn(ev);
   } finally { pr.kill(); try { execSync('taskkill /PID ' + pr.pid + ' /T /F', {stdio: 'ignore'}); } catch {} await sleep(2500); }
 }
@@ -45,6 +45,18 @@ const esperaFin = async ev => { for (let i = 0; i < 400; i++) { await sleep(300)
     });
     const f = fs.readdirSync(out).find(x => /\.pptx$/.test(x)); ok(!!f, 'se guardó el .pptx');
     const r = await comprobar(fs.readFileSync(path.join(out, f))); ok(!r.problemas.length && r.diapositivas === 3, `ooxml-check: ${r.partes} partes, ${r.diapositivas} diapositivas, ${r.problemas.length} problemas ${r.problemas.join('; ')}`);
+  }
+
+  console.log('PowerPoint editable: guiones como en Word y textos separados');
+  for (const [pdf, re, que] of [['word-codigos.pdf', /AB-12 [\s\S]*555-200 [\s\S]*X-200 [\s\S]*franco-\s?alemán/, 'guion pegado sin espacio y compuesto conservado'], ['word-firmas.pdf', /Ana Ruiz Soto\tLuis Mora Paz\n[\s\S]*Directora general\tGerente de compras/, 'firmas con tabulador y salto']]) {
+    out = limpia(path.join(trabajo, 'pp-' + pdf));
+    await conApp(path.join(fx, pdf), out, async ev => {
+      await ev("(async()=>{await convertirCargar(); convertirPptxDialogo(); return 1})()"); await sleep(400);
+      await ev("document.querySelector('input[name=pp-m][value=txt]').checked=true; document.getElementById('tform').requestSubmit(); 1"); await esperaFin(ev);
+    });
+    const f = fs.readdirSync(out).find(x => /\.pptx$/.test(x)); let t = '';
+    if (f) { const z = await require('../lib/jszip.min.js').loadAsync(fs.readFileSync(path.join(out, f))); t = (await z.file('ppt/slides/slide1.xml').async('string')).replace(/<a:br\/>|<\/a:p>/g, '\n').replace(/<[^>]*>/g, ''); }
+    ok(re.test(t), que + (re.test(t) ? '' : ': ' + JSON.stringify(t.slice(0, 300))));
   }
 
   console.log('50 páginas (grande.pdf, 1-50)');

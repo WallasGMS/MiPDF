@@ -92,6 +92,12 @@ const CONTRASTE = sel => `(()=>{const e=document.querySelector('${sel}'), l=c=>{
     ok(/no se veía/.test(t) && /secreto en blanco/.test(t) && /clave tapada/.test(t) && !/no se veía[^.]*(Cabecera|Negrita|Informe)/.test(t), 'avisa del texto invisible y del tapado: ' + t.slice(0, 200));
     ok(/franco-alemán/.test(t) && /información/.test(t), 'lista las palabras unidas y las que conservan el guion');
   });
+  await conApp('word-tapado.pdf', limpia(path.join(trabajo, 'tapado')), async a => {
+    await a.abre(); await a.convierte(); const t = await a.ev(`[...${a.$('wd-avisos')}.children].map(x=>x.textContent).find(x=>/no se veía/.test(x))||''`);
+    const n = await a.ev(`(async()=>{const c=document.createElement('canvas'), cx=c.getContext('2d',{willReadFrequently:true}), pg=await pdf.getPage(1), vp=pg.getViewport({scale:1.5}); c.width=vp.width; c.height=vp.height; await pg.render({canvasContext:cx,viewport:vp,background:'#fff'}).promise;
+      const d=cx.getImageData(0,0,c.width,c.height).data, m=await MDX.modelo(pg,pdfjsLib,{todo:true}); return m.frags.filter(f=>wdOculto(d,c.width,c.height,{t:f.t,fam:f.fam,x0:f.x0*1.5,x1:f.x1*1.5,y:f.y*1.5,s:f.s*1.5})).map(f=>f.t.slice(0,12))})()`);
+    ok(n.length === 3 && /Juan/.test(t) && !/Nombre/.test(t), 'tapado: palabras cortas y texto griego sí, la raya de formulario no: ' + JSON.stringify(n));
+  });
   await conApp('word-capa-ocr.pdf', limpia(path.join(trabajo, 'capa')), async a => {
     await a.abre(); await a.convierte(); ok(!/no se veía/.test(await a.ev(`${a.$('wd-avisos')}.textContent`)), 'capa de OCR sobre una imagen: sin alarma');
   });

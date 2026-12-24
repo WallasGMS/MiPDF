@@ -87,8 +87,41 @@ async function generarWord(out, guardar) {
     await caso('lateral-izq', col => { col(230, 750, 320, 30); col(50, 690, 140, 12, {s: 9, il: 11.3}); });
     await caso('mezcla', col => { col(60, 780, 475, 5); col(60, 700, 225, 20); col(310, 700, 225, 20); col(60, 430, 475, 5); });
     await caso('parrafos', col => { col(60, 750, 225, 7); col(60, 650, 225, 9); col(60, 520, 225, 4); col(310, 750, 225, 12); col(310, 590, 225, 11); });
+    await caso('tres-titulo', (col, k, p) => { T(p, 'Un título que cruza las tres columnas de toda la página entera sin dejar hueco a los lados', 45, 790, 13, k.fb); col(45, 750, 155, 28); col(220, 750, 155, 28); col(395, 750, 155, 28); });
     await caso('corta', col => { col(60, 750, 225, 30); col(310, 750, 225, 5); });
   }
+
+  { // textos separados en la misma línea (firmas de 1 y 2 líneas, nota al margen) y lo contrario: un índice y un párrafo justificado
+    const k = await nuevo(), p = k.d.addPage([595, 842]);
+    T(p, 'El presente escrito se firma en la sede.', 60, 780, 11, k.f);
+    T(p, 'Ana Ruiz Soto', 60, 730, 11, k.f); T(p, 'Luis Mora Paz', 360, 730, 11, k.f); T(p, 'Directora general', 60, 716, 11, k.f); T(p, 'Gerente de compras', 360, 716, 11, k.f);
+    T(p, 'Carmen Gil', 60, 660, 11, k.f); T(p, 'Pedro Sanz', 380, 660, 11, k.f);
+    T(p, 'El cuerpo de la carta sigue con su texto normal', 60, 600, 11, k.f); T(p, 'Nota: urgente', 440, 600, 9, k.f); T(p, 'hasta el final de la segunda línea del párrafo.', 60, 586, 11, k.f);
+    guardar('word-firmas.pdf', await k.d.save()); }
+  { const k = await nuevo(), p = k.d.addPage([595, 842]);
+    T(p, 'Índice', 60, 780, 18, k.fb);
+    [['Introducción', '3'], ['Resultados del año', '12'], ['Anexos y tablas', '147'], ['Prólogo', 'iv']].forEach(([a, b], i) => { T(p, a, 60, 740 - i * 15, 11, k.f); T(p, b, 500, 740 - i * 15, 11, k.f); });
+    const lineas = ['uno dos tres cuatro cinco seis', 'siete ocho nueve diez once doce', 'trece catorce quince veinte mil', 'treinta cuarenta y algo más aún', 'fin.'];
+    lineas.forEach((l, i) => { const ws = l.split(' '), y = 640 - i * 14; if (i === 4) return T(p, l, 60, y, 11, k.f);
+      const libre = (300 - ws.reduce((a, w) => a + k.f.widthOfTextAtSize(w, 11), 0)) / (ws.length - 1); let x = 60; for (const w of ws) { T(p, w, x, y, 11, k.f); x += k.f.widthOfTextAtSize(w, 11) + libre; } });
+    guardar('word-indice.pdf', await k.d.save()); }
+  { // guiones: códigos y teléfonos partidos, y un compuesto
+    const k = await nuevo(), p = k.d.addPage([595, 842]);
+    ['El código de la pieza pedida al almacén central es AB-', '12 y el teléfono de la oficina de reclamaciones es 555-', '200 según consta en la ficha, con la referencia X-', '/200 anotada al pie por el tratado franco-', 'alemán de cooperación.'].forEach((l, i) => T(p, l.replace(/^\//, ''), 60, 740 - i * 14, 11, k.f));
+    guardar('word-codigos.pdf', await k.d.save()); }
+
+  { // dos columnas con un canal de 8 pt: si no se separan, hay que decir que puede estar mezclado
+    const k = await nuevo(), p = k.d.addPage([595, 842]), palabras = ['casa', 'monte', 'rio', 'barca', 'puente', 'campo', 'sol', 'luna', 'nube', 'piedra'];
+    let n = 0; const linea = ancho => { const l = []; while (k.t.widthOfTextAtSize([...l, palabras[(n + 1) % 10]].join(' '), 10) <= ancho) l.push(palabras[++n % 10]); return l.join(' '); };
+    for (let i = 0; i < 30; i++) { const a = linea(225); T(p, a, 60, 750 - i * 12, 10, k.t); T(p, linea(225), 60 + k.t.widthOfTextAtSize(a, 10) + 8, 750 - i * 12, 10, k.t); }
+    guardar('word-canal8.pdf', await k.d.save()); }
+  { // texto tapado: palabras cortas en medio de una línea, texto griego, y una raya de formulario (que NO es texto tapado)
+    const k = await nuevo(), p = k.d.addPage([595, 842]), uni = await k.d.embedFont(fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'fonts', 'NotoSans-Regular.ttf')), {subset: true});
+    const tapa = (antes, palabra, resto, y) => { T(p, antes + palabra + resto, 60, y, 11, k.f); p.drawRectangle({x: 60 + k.f.widthOfTextAtSize(antes, 11) - 1, y: y - 3, width: k.f.widthOfTextAtSize(palabra, 11) + 2, height: 14, color: rgb(0, 0, 0)}); };
+    tapa('El testigo principal, de nombre ', 'Juan', ', declaró ayer ante la comisión reunida.', 760); tapa('La clave que abre el archivo general es ', 'AB1', ' y no otra distinta de esa.', 720);
+    T(p, 'Ελληνικά κρυφό κείμενο', 60, 680, 11, uni); p.drawRectangle({x: 55, y: 675, width: 260, height: 18, color: rgb(0, 0, 0)});
+    T(p, 'Nombre: ______________________________', 60, 640, 11, k.f);
+    guardar('word-tapado.pdf', await k.d.save()); }
 
   { // imágenes que se repiten en varias páginas (logo), y otra solo en la segunda
     const k = await nuevo(), logo = await k.d.embedPng(png(60, 30, [20, 90, 160])), otra = await k.d.embedPng(png(40, 40, [200, 40, 40]));

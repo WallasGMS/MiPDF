@@ -23,7 +23,8 @@ const md = (pags, o) => MDX.aMarkdown(MDX.analizar(pags, o), {carpetaImg: 'image
   const pag = frags => ({n: 1, w: 595, h: 842, frags, segs: [], imgs: [], enlaces: []});
   {
     const r = md([pag([F('Un guion de fin de pá-', 56, 100), F('gina que sigue en minúscula.', 56, 115), F('Otro párrafo aparte.', 56, 160)])]);
-    ok(/pá­?gina que sigue/.test(r.replace('pá-gina', 'pá-gina')) || r.includes('página que sigue'), 'guion de fin de línea unido: ' + r);
+    ok(r.includes('pá-gina que sigue'), 'sin prueba de que sea una sola palabra, el guion se conserva: ' + r);
+    ok(md([pag([F('Un guion de fin de pá-', 56, 100), F('gina que sigue en minúscula: la página.', 56, 115)])]).includes('página que sigue'), 'guion de fin de línea unido cuando la palabra sale entera en el documento');
     ok(r.split('\n\n').length >= 2 && r.includes('Otro párrafo aparte.'), 'párrafo aparte por el interlineado');
     ok(md([pag([F('Uso de snake_case y *estrellas* y [corchetes]', 56, 100)])]).includes('snake\\_case') && md([pag([F('a *b* [c]', 56, 100)])]).includes('\\*b\\*'), 'se escapan _ * [ ]');
     const li = md([pag([F('•', 60, 100), F('uno', 80, 100), F('•', 60, 116), F('dos', 80, 116), F('1.', 60, 160), F('tres', 80, 160), F('a)', 60, 176), F('cuatro', 80, 176)])]);

@@ -113,6 +113,20 @@ async function convertir(doc, modo, imagenes = []) {
     ok(/<w:vertAlign w:val="superscript"\/><\/w:rPr><w:t[^>]*>2</.test(w.doc), 'superíndice');
     ok((t.match(/Negrita/g) || []).length === 1, 'negrita falsa: una sola vez');
     ok(!/<w:hyperlink/.test(w.doc) && /Dirección rota/.test(t), 'dirección mal formada: texto sin enlace'); }
+  // textos separados en la misma línea: nunca una sola frase, con su salto y aviso desde la primera
+  { const r = await convertir(await abre('word-firmas.pdf'), 'editable'), w = await escrito(r.bytes), x = w.doc.replace(/<w:tab\/>/g, '<w:t>\u21e5</w:t>').replace(/<w:br\/>|<\/w:p>/g, '<w:t>\u00b6</w:t>'), t = textoDe(x).replace(/ ?([\u21e5\u00b6]) ?/g, '$1');
+    for (const [a, b] of [['Ana Ruiz Soto', 'Luis Mora Paz'], ['Directora general', 'Gerente de compras'], ['Carmen Gil', 'Pedro Sanz'], ['con su texto normal', 'Nota: urgente']]) ok(t.includes(a + '\u21e5' + b), `separados con tabulador: ${a} | ${b}`);
+    ok(/Luis Mora Paz\u00b6Directora general/.test(t) && /urgente\u00b6hasta el final/.test(t) && r.separados.join() === '1', 'salto entre esas líneas y aviso: ' + r.separados);
+    const md = MDX.aMarkdown(MDX.analizar(r.pags, {})), txt = MDX.aTexto(MDX.analizar(r.pags, {}));
+    ok(!/Soto Luis|general Gerente|Gil Pedro|normal Nota/.test(md.replace(/[^\S\u2003]+/g, ' ')) && /Ana Ruiz Soto \u2003\u2003 Luis Mora Paz\\\nDirectora general/.test(md) && /Carmen Gil\tPedro Sanz/.test(txt), 'Markdown y texto: tampoco se juntan: ' + JSON.stringify(md.slice(0, 160))); }
+  { const r = await convertir(await abre('word-indice.pdf'), 'editable'), w = await escrito(r.bytes);
+    ok(!r.separados.length && !/<w:tab\/>/.test(w.doc), 'índice y texto justificado: ni tabulador ni aviso: ' + r.separados); }
+  { const r = await convertir(await abre('word-codigos.pdf'), 'editable'), t = textoDe((await escrito(r.bytes)).doc).replace(/\s+/g, ' '), md = MDX.analizar(r.pags, {}), m = MDX.aMarkdown(md);
+    for (const [nom, s] of [['Word', t], ['Markdown', m]]) ok(/AB-12 /.test(s) && /555-200 /.test(s) && /X-200 /.test(s) && /franco-\s?alemán/.test(s), `${nom}: guion pegado a un carácter, sin espacio; compuesto conservado: ${s.slice(0, 250)}`);
+    ok(md.guardadas.join() === 'franco-alemán' && !md.unidas.length, 'Markdown cuenta lo que une y lo que conserva: ' + [md.unidas, md.guardadas]); }
+  { const r = await convertir(await abre('word-canal8.pdf'), 'editable');
+    ok(r.avisos.some(a => /mezclado/.test(a)) && !r.avisos.some(a => /una columna detrás de otra/.test(a)), 'canal de 8 pt: aviso de mezcla: ' + r.avisos.join(' | ').slice(0, 200)); }
+  { for (const f of ['word-orden-tres.pdf', 'word-orden-tres-titulo.pdf']) { const r = await convertir(await abre(f), 'editable'); ok(!r.avisos.some(a => /va al final/.test(a)), f + ': tres columnas no son un recuadro lateral'); } }
   { const r = await convertir(await abre('word-paginas.pdf'), 'editable'), w = await escrito(r.bytes), tam = w.secs.map(s => /<w:pgSz w:w="(\d+)" w:h="(\d+)"/.exec(s.sect).slice(1, 3).map(Number));
     ok(JSON.stringify(tam) === '[[8400,11900],[16840,11900],[10000,14000],[11900,16840],[16840,11900]]', 'cada página con su tamaño (girada y recortada incluidas): ' + JSON.stringify(tam));
     ok(r.avisos.some(a => /girado/.test(a)) && /BORRADOR/.test(textoDe(w.doc)) && !/Escondido/.test(textoDe(w.doc)), 'texto girado incluido y avisado; el que queda fuera del recorte no se copia'); }
