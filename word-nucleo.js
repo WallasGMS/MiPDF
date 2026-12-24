@@ -55,7 +55,7 @@
 
   // ---------- 2. piezas del .docx ----------
   function paquete() {
-    const P = {rels: [], media: [], cabeceras: [], nums: [], enlaces: new Map(), nimg: 0, emitido: [], unidas: [], guardadas: [], palabras: null};
+    const P = {rels: [], media: [], cabeceras: [], nums: [], enlaces: new Map(), nimg: 0, emitido: [], unidas: [], guardadas: [], palabras: null, separados: new Set(), pag: 0};
     P.rel = (tipo, destino, fuera) => { const id = 'rId' + (P.rels.length + 1); P.rels.push(`<Relationship Id="${id}" Type="${REL}${tipo}" Target="${xml(destino)}"${fuera ? ' TargetMode="External"' : ''}/>`); return id; };
     P.enlace = url => { if (!P.enlaces.has(url)) P.enlaces.set(url, P.rel('hyperlink', url, true)); return P.enlaces.get(url); };
     P.imagen = im => {                                    // la misma imagen (mismos bytes) entra una sola vez en el zip
@@ -69,20 +69,22 @@
   const rPr = (r, extra = '') => `<w:rPr>${extra}<w:rFonts w:ascii="${FUENTE[r.fam] || 'Arial'}" w:hAnsi="${FUENTE[r.fam] || 'Arial'}" w:cs="${FUENTE[r.fam] || 'Arial'}"/>${r.b ? '<w:b/>' : ''}${r.i ? '<w:i/>' : ''}${r.c && !r.url ? `<w:color w:val="${r.c}"/>` : ''}<w:sz w:val="${Math.round(Math.max(2, Math.min(400, r.s || 11)) * 2)}"/>${r.va ? `<w:vertAlign w:val="${r.va}"/>` : ''}</w:rPr>`;
   const t = s => `<w:t xml:space="preserve">${xml(s)}</w:t>`;
   // trozos [{t, b, i, s, c, fam, url}] -> XML; los contiguos iguales se juntan y los enlaces se agrupan
+  const conTab = s => s.split('\t').map(x => x ? t(x) : '').join('<w:tab/>');
   function runs(P, trozos) {
     const g = [];
     for (const r of trozos) { const u = g[g.length - 1], url = r.url && enlaceValido(r.url) || null; if (u && u.b === r.b && u.i === r.i && u.url === url && u.c === r.c && u.fam === r.fam && u.va === r.va && Math.round(u.s * 2) === Math.round(r.s * 2)) u.t += r.t; else g.push({...r, url}); P.emitido.push(r.t); }
     let out = '';
     for (let k = 0; k < g.length;) {
       const url = g[k].url; let j = k, dentro = '';
-      while (j < g.length && g[j].url === url) { dentro += `<w:r>${rPr(g[j], url ? '<w:rStyle w:val="Hipervnculo"/>' : '')}${t(g[j].t)}</w:r>`; j++; }
+      while (j < g.length && g[j].url === url) { dentro += `<w:r>${rPr(g[j], url ? '<w:rStyle w:val="Hipervnculo"/>' : '')}${conTab(g[j].t)}</w:r>`; j++; }
       out += url ? `<w:hyperlink r:id="${P.enlace(url)}">${dentro}</w:hyperlink>` : dentro;
       k = j;
     }
     return out;
   }
-  const unidos = (P, frags) => {                          // espacios y guiones de fin de línea, como en Markdown
-    const rs = MDX.unir(frags, false, P.palabras);
+  const unidos = (P, frags, sinTab) => {                  // espacios y guiones de fin de línea, como en Markdown
+    const rs = MDX.unir(frags, false, P.palabras, sinTab);
+    if (rs.separados) P.separados.add(P.pag);
     P.unidas.push(...rs.unidas); P.guardadas.push(...rs.guardadas);
     if (rs.length) { rs[0].t = rs[0].t.replace(/^\s+/, ''); rs[rs.length - 1].t = rs[rs.length - 1].t.replace(/\s+$/, ''); }
     return rs.filter(r => r.t);
@@ -114,7 +116,8 @@
     const grupos = [[...(lineas[0] || [])]];
     for (let i = 1; i < lineas.length; i++) {
       const ant = lineas[i - 1], fin = Math.max(...ant.map(f => f.x1)), R = ant[ant.length - 1].R || 0, f = lineas[i][0], txt = f.t.trim(), palabra = (f.x1 - f.x0) * (txt.split(/\s+/)[0].length + 1) / Math.max(1, f.t.length);
-      if (!/\p{L}[-\u00AD]$/u.test(ant[ant.length - 1].t.trimEnd()) && fin + palabra < R - f.s) grupos.push([...lineas[i]]); else grupos[grupos.length - 1].push(...lineas[i]);
+      // una línea con textos separados (firmas, nota al margen) conserva su salto
+      if (MDX.separada(ant) || MDX.separada(lineas[i]) || (!/\p{L}[-\u00AD]$/u.test(ant[ant.length - 1].t.trimEnd()) && fin + palabra < R - f.s)) grupos.push([...lineas[i]]); else grupos[grupos.length - 1].push(...lineas[i]);
     }
     return grupos;
   }
@@ -163,7 +166,7 @@
     if (!lineas.length) { P.vacias ||= {}; if (P.vacias[tipo]) return P.vacias[tipo]; }
     const n = P.cabeceras.filter(c => c.tipo === tipo).length + 1, nombre = `${tipo}${n}.xml`, propios = paquete();
     propios.emitido = P.emitido; propios.palabras = P.palabras; propios.unidas = P.unidas; propios.guardadas = P.guardadas;
-    const cuerpo = lineas.map(l => { const c = (l.x0 + l.x1) / 2, jc = Math.abs(c - p.w / 2) < p.w * .08 ? 'center' : c > p.w * .6 ? 'right' : ''; return par(runs(propios, unidos(P, l.f)), `<w:spacing w:before="0" w:after="0"/>${jc ? `<w:jc w:val="${jc}"/>` : ''}`); }).join('') || par('');
+    const cuerpo = lineas.map(l => { const c = (l.x0 + l.x1) / 2, jc = Math.abs(c - p.w / 2) < p.w * .08 ? 'center' : c > p.w * .6 ? 'right' : ''; return par(runs(propios, unidos(P, l.f, true)), `<w:spacing w:before="0" w:after="0"/>${jc ? `<w:jc w:val="${jc}"/>` : ''}`); }).join('') || par('');
     const raiz = tipo === 'header' ? 'w:hdr' : 'w:ftr', rid = P.rel(tipo, nombre);
     P.cabeceras.push({tipo, nombre, rid, xml: `${XML}<${raiz} ${NS}>${cuerpo}</${raiz}>`, rels: propios.rels});
     if (!lineas.length) P.vacias[tipo] = rid;
@@ -175,13 +178,12 @@
     const P = paquete();
     const entrada = pags.map(p => ({...p, imgs: p.imgs.filter(r => r.archivo)}));
     const an = MDX.analizar(entrada, {porPaginas: true});
-    // palabras que el documento escribe enteras: solo con esa prueba se quita un guion de fin de línea
-    P.palabras = new Set(pags.flatMap(p => p.frags.flatMap(f => f.t.replace(/\u00AD/g, '').toLowerCase().match(/\p{L}+/gu) || [])));
+    P.palabras = an.palabras;                              // un guion de fin de línea solo se quita con prueba
     const hayCab = an.some(p => p.fuera.some(l => l.y < p.h / 2)), hayPie = an.some(p => p.fuera.some(l => l.y >= p.h / 2));
     let cuerpo = '';
     const porPagina = [];
     for (const [k, a] of an.entries()) {
-      const p = pags[k], e = escala(p), inicio = P.emitido.length;
+      const p = pags[k], e = escala(p), inicio = P.emitido.length; P.pag = p.n;
       const cab = a.fuera.filter(l => l.y < a.h / 2), pie = a.fuera.filter(l => l.y >= a.h / 2);
       const cajas = a.bloques.filter(b => b.tipo !== 'img');
       const L = cajas.length ? Math.max(18, Math.min(...cajas.map(b => b.x0))) : 72, R = cajas.length ? Math.min(a.w - 18, Math.max(...cajas.map(b => b.x1))) : a.w - 72;
@@ -227,7 +229,7 @@
       cuerpo += xml2;
       porPagina.push(P.emitido.slice(inicio).join(' '));
     }
-    return {bytes: await empaqueta(JSZip, P, cuerpo), an, texto: porPagina, unidas: P.unidas, guardadas: P.guardadas};
+    return {bytes: await empaqueta(JSZip, P, cuerpo), an, texto: porPagina, unidas: P.unidas, guardadas: P.guardadas, separados: [...P.separados]};
   };
 
   // ---------- 4. modo «Igual que el PDF» ----------

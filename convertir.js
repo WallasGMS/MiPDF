@@ -117,7 +117,8 @@ async function convertirTextoDialogo() {
     const texto = md ? MDX.aMarkdown(an, {carpetaImg: 'imagenes', separarPaginas: o.separarPaginas, altImagen: 'Imagen'}) : MDX.aTexto(an, {separarPaginas: o.separarPaginas});
     resultado = {formato, texto, imagenes};
     const nb = k => an.reduce((s, p) => s + p.bloques.filter(b => b.tipo === k).length, 0);
-    $('cv-sum').textContent = `${idx.length === 1 ? '1 página' : idx.length + ' páginas'} · ${cvPalabras(texto).toLocaleString('es')} palabras · ${nb('h')} títulos · ${nb('li')} elementos de lista · ${nb('tabla')} tablas${conImg ? ' · ' + (imagenes.length === 1 ? '1 imagen' : imagenes.length + ' imágenes') : ''}` + (texto.includes('\ufffd') ? '.' + CV_ROTAS : '');
+    const guiones = an.unidas.length;
+    $('cv-sum').textContent = (guiones ? `${guiones === 1 ? '1 palabra unida' : guiones + ' palabras unidas'} al quitar el guion de fin de línea. ` : '') + `${idx.length === 1 ? '1 página' : idx.length + ' páginas'} · ${cvPalabras(texto).toLocaleString('es')} palabras · ${nb('h')} títulos · ${nb('li')} elementos de lista · ${nb('tabla')} tablas${conImg ? ' · ' + (imagenes.length === 1 ? '1 imagen' : imagenes.length + ' imágenes') : ''}` + (texto.includes('\ufffd') ? '.' + CV_ROTAS : '');
     $('cv-pre').value = texto.length > 12000 ? texto.slice(0, 12000) + '\n\n… (la vista previa muestra el principio; el archivo lleva todo)' : texto;
     $('cv-opt').hidden = true; $('cv-res').hidden = false;
     $('cv-cop').onclick = async () => { toast(await cvCopiar(resultado.texto) ? 'Texto copiado' : 'No se pudo copiar. Guarda el archivo.'); };
@@ -238,7 +239,7 @@ async function cvValida(datos, nDiapos) {
     for (const m of txt[n].matchAll(/<Relationship\s+([^>]*?)\/?>/g)) {
       const a = Object.fromEntries([...m[1].matchAll(/([A-Za-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
       if (vistos.has(a.Id)) return 'Id repetido en ' + n; vistos.add(a.Id);
-      if (a.TargetMode === 'External') { if (!/\/hyperlink$/.test(a.Type || '')) return 'relación externa que no es un enlace en ' + n; ids[base][a.Id] = a.Target; continue; }
+      if (a.TargetMode === 'External') { if (!/\/hyperlink$/.test(a.Type || '') || !/^(https?|mailto):/i.test(a.Target || '')) return 'relación externa que no es un enlace web o de correo en ' + n; ids[base][a.Id] = a.Target; continue; }
       const dest = resuelve(base, a.Target); if (!nombres.includes(dest)) return n + ' apunta a algo que no existe: ' + a.Target;
       ids[base][a.Id] = dest;
     }
@@ -268,17 +269,14 @@ async function cvEscribePptx(w, h, diapos, titulo) {
 
 // Texto editable (beta): un cuadro de texto por párrafo o título y una tabla de PowerPoint por tabla, en su sitio, encima del fondo sin texto.
 let cvId = 10;
-function cvCajaTexto(b, k) {
+function cvCajaTexto(b, k, palabras, unidas) {
   const frs = b.frags, s = Math.max(6, Math.min(96, b.s || 11)), alto = Math.max(b.y1 - b.y0, s * 1.2) + s * .5, ancho = Math.max(b.x1 - b.x0, s) * 1.05 + 2;
-  const runs = [];                                          // fusiona trozos contiguos con el mismo estilo
-  const rs = []; let acum = '';
-  for (const x of frs) {
-    let t = x.t.replace(/\u00AD/g, ''); const prev = rs[rs.length - 1];
-    if (prev) { if (x.nl) { if (/\p{L}-$/u.test(acum) && /^\p{Ll}/u.test(t.trimStart())) { prev.t = prev.t.replace(/-$/, ''); acum = acum.replace(/-$/, ''); t = t.trimStart(); } else if (!/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t; } else if (x.x0 - prev.x1 > x.s * .15 && !/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t; }
-    acum += t; rs.push({t, b: !!x.b || b.tipo === 'h', i: !!x.i, x1: x.x1, url: x.url});
-  }
-  for (const r of rs) { const u = runs[runs.length - 1]; if (u && u.b === r.b && u.i === r.i) u.t += r.t; else runs.push({...r}); }
-  const xml = runs.map(r => `<a:r><a:rPr lang="es-ES" sz="${Math.round(s * 100)}" b="${r.b ? 1 : 0}" i="${r.i ? 1 : 0}" dirty="0"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>${cvX(r.t)}</a:t></a:r>`).join('');
+  const xml = MDX.porLineas(frs).map(linea => {             // las líneas con textos separados conservan su salto
+    const unido = MDX.unir(linea, false, palabras), runs = [];   // espacios, tabuladores y guiones como en Word
+    if (unidas) unidas.push(...unido.unidas);
+    for (const r of unido) { const u = runs[runs.length - 1], nb = r.b || b.tipo === 'h'; if (u && u.b === nb && u.i === r.i) u.t += r.t; else runs.push({...r, b: nb}); }
+    return runs.map(r => `<a:r><a:rPr lang="es-ES" sz="${Math.round(s * 100)}" b="${r.b ? 1 : 0}" i="${r.i ? 1 : 0}" dirty="0"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>${cvX(r.t)}</a:t></a:r>`).join('');
+  }).join('<a:br/>');
   const id = ++cvId;
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Texto ${k}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${cvEmu(b.x0)}" y="${cvEmu(b.y0)}"/><a:ext cx="${cvEmu(ancho)}" cy="${cvEmu(alto)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="l"/>${xml}</a:p></p:txBody></p:sp>`;
 }
@@ -321,6 +319,7 @@ async function convertirPptxDialogo() {
       doc0 = pdf; bytes0 = bytes;
       const editable = document.querySelector('input[name=pp-m]:checked').value === 'txt', conNotas = $('pp-not').checked;
       await cargarScriptUnaVez('lib/jszip.min.js', () => typeof JSZip !== 'undefined');
+      const palabras = new Set(), unidas = [];                // para los guiones de fin de línea del texto editable
       const diapos = []; let rotas = false; let dd = null, W = 0, H = 0;
       const cv = document.createElement('canvas');
       try {
@@ -348,8 +347,9 @@ async function convertirPptxDialogo() {
               rotas ||= m.frags.some(f => f.t.includes('\ufffd'));
               if (conNotas) notas = MDX.textoPagina(m);
               if (editable) {
+                for (const w of MDX.palabrasDe([m])) palabras.add(w);
                 const an = MDX.analizar([m], {encabezados: false, enlaces: false})[0];
-                an.bloques.forEach((b, j) => { if (b.tipo === 'tabla') cajas += cvTabla({...b, x0: b.x0 * k + ox, y0: b.y0 * k + oy, x1: b.x1 * k + ox, y1: b.y1 * k + oy}, j + 1); else if (b.tipo !== 'img' && b.frags) cajas += cvCajaTexto({...b, x0: b.x0 * k + ox, y0: b.y0 * k + oy, x1: b.x1 * k + ox, y1: b.y1 * k + oy, s: b.s * k, frags: b.frags.map(f => ({...f, s: f.s * k, x0: f.x0 * k + ox, x1: f.x1 * k + ox}))}, j + 1); });
+                an.bloques.forEach((b, j) => { if (b.tipo === 'tabla') cajas += cvTabla({...b, x0: b.x0 * k + ox, y0: b.y0 * k + oy, x1: b.x1 * k + ox, y1: b.y1 * k + oy}, j + 1); else if (b.tipo !== 'img' && b.frags) cajas += cvCajaTexto({...b, x0: b.x0 * k + ox, y0: b.y0 * k + oy, x1: b.x1 * k + ox, y1: b.y1 * k + oy, s: b.s * k, frags: b.frags.map(f => ({...f, s: f.s * k, x0: f.x0 * k + ox, x1: f.x1 * k + ox}))}, j + 1, palabras, unidas); });
               }
             }
             diapos.push({pag: i + 1, fondo: {data: jpg, ext: 'jpeg'}, cajas, notas, rect});
@@ -363,7 +363,7 @@ async function convertirPptxDialogo() {
       if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió mientras tanto. Vuelve a empezar.';
       const g = await cvGuardar([{sufijo: 'convertido', ext: 'pptx', data: datos}], {sufijo: 'convertido', ext: 'pptx'});
       if (g.error) return g.error; if (!g.n) return false;
-      toast(`Presentación guardada «${g.name}» (${diapos.length === 1 ? '1 diapositiva' : diapos.length + ' diapositivas'}, ${fmtBytes(datos.length)}).` + (rotas ? CV_ROTAS : '') + cvAvisoProt('pptx'));
+      toast(`Presentación guardada «${g.name}» (${diapos.length === 1 ? '1 diapositiva' : diapos.length + ' diapositivas'}, ${fmtBytes(datos.length)}).` + (unidas.length ? ` ${unidas.length === 1 ? '1 palabra unida' : unidas.length + ' palabras unidas'} al quitar el guion de fin de línea.` : '') + (rotas ? CV_ROTAS : '') + cvAvisoProt('pptx'));
     }});
 }
 const cargarScriptUnaVez = async (src, listo) => { if (!listo()) await cargarScript(src); };

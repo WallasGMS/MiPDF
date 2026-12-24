@@ -21,19 +21,24 @@ function wdColor(datos, W, H, f) {
 
 // ¿se veía este texto? Si alguna parte de su recuadro es de un solo color (ni rastro de letras), no: era invisible, del color del fondo o estaba tapado.
 // Una capa de OCR sobre un escaneo no salta: debajo están las letras de la imagen.
+let wdMide;
 function wdOculto(datos, W, H, f) {
-  const texto = f.t.trim(); if (texto.replace(/\W/g, '').length < 3) return false;
-  const y0 = Math.max(0, Math.floor(f.y - f.s * .75)), y1 = Math.min(H, Math.ceil(f.y)), x0 = Math.max(0, Math.floor(f.x0)), x1 = Math.min(W, Math.ceil(f.x1)), paso = Math.max(8, Math.round(f.s * 2.5));
+  if (f.t.replace(/[^\p{L}\p{N}]/gu, '').length < 3) return false;
+  const y0 = Math.max(0, Math.floor(f.y - f.s * .75)), y1 = Math.min(H, Math.ceil(f.y)), x0 = f.x0, ancho = f.x1 - f.x0;
   const liso = (a, b) => {
+    a = Math.max(0, Math.floor(a)); b = Math.min(W, Math.ceil(b)); if (y1 - y0 < 2 || b - a < 2) return false;
     let min = 255, max = 0;
     for (let y = y0; y < y1; y++) for (let x = a; x < b; x++) { const i = (y * W + x) * 4, l = datos[i] * .3 + datos[i + 1] * .59 + datos[i + 2] * .11; if (l < min) min = l; if (l > max) max = l; }
     return max - min < 24;
   };
-  if (y1 - y0 < 2 || x1 - x0 < 2) return false;
-  if (x1 - x0 <= paso * 1.5) return liso(x0, x1);
-  for (let a = x0; a + paso <= x1; a += paso) {
-    const trozo = f.t.slice(Math.floor((a - x0) / (x1 - x0) * f.t.length), Math.ceil((a + paso - x0) / (x1 - x0) * f.t.length));
-    if (trozo.replace(/\s/g, '').length >= 2 && liso(a, a + paso)) return true;
+  if (liso(x0, x0 + ancho)) return true;
+  // palabra a palabra (tapar solo un nombre en medio de la línea): su sitio se estima midiendo el texto con una letra parecida
+  wdMide ||= document.createElement('canvas').getContext('2d'); wdMide.font = '100px ' + (f.fam === 'mono' ? 'monospace' : f.fam === 'serif' ? 'serif' : 'sans-serif');
+  const total = wdMide.measureText(f.t).width || 1;
+  for (const m of f.t.matchAll(/\S+/g)) {
+    if (m[0].replace(/[^\p{L}\p{N}]/gu, '').length < 3) continue;
+    const a = x0 + wdMide.measureText(f.t.slice(0, m.index)).width / total * ancho, l = wdMide.measureText(m[0]).width / total * ancho;
+    if (liso(a + l * .2, a + l * .8)) return true;
   }
   return false;
 }
@@ -112,7 +117,7 @@ async function wordDialogo() {
         await pg.render({canvasContext: ctx, viewport: vp, background: '#fff', intent: 'print'}).promise;
         const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
         for (const f of pags[q].frags) if (!f.anot) {
-          const g = {t: f.t, x0: f.x0 * k, x1: f.x1 * k, y: f.y * k, s: f.s * k};
+          const g = {t: f.t, fam: f.fam, x0: f.x0 * k, x1: f.x1 * k, y: f.y * k, s: f.s * k};
           f.c = wdColor(d, cv.width, cv.height, g); f.oculto = wdOculto(d, cv.width, cv.height, g);
         }
         pg.cleanup();
@@ -129,6 +134,7 @@ async function wordDialogo() {
     const falta = WN.falta(pags, res.texto);
     if (falta.length) avisos.unshift(`Ojo: en la página ${falta.map(f => f.pag).slice(0, 8).join(', ')} el texto del Word no coincide letra por letra con el del PDF. Compárala antes de usarlo.`);
     const lista = l => [...new Set(l)].slice(0, 12).join(', ') + (new Set(l).size > 12 ? '…' : '');
+    if (res.separados.length) avisos.unshift(`Hay textos separados en la misma línea (firmas, notas al margen…) en la página ${res.separados.slice(0, 8).join(', ')}${res.separados.length > 8 ? '…' : ''}: van con un tabulador. Comprueba que no se lean como una sola frase.`);
     if (res.unidas.length) avisos.push(`Palabras unidas al quitar el guion de fin de línea: ${lista(res.unidas)}.`);
     if (res.guardadas.length) avisos.push(`Se ha dejado el guion donde no se podía saber si era de la palabra: ${lista(res.guardadas)}. Revísalas.`);
     if (sinImagen) avisos.push(`${sinImagen === 1 ? '1 imagen va' : sinImagen + ' imágenes van'} al final de su página (no se pudo saber su sitio).`);

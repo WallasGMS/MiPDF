@@ -65,6 +65,10 @@
         l.R = xs[Math.min(xs.length - 1, Math.floor(xs.length * (xs.length >= 8 ? .93 : 1)))]; l.col = col;
         for (const f of l.f) f.R = l.R;
       }
+      if (ls.filter(l => Math.abs(l.x1 - l.R) < l.s * .5).length >= Math.max(3, ls.length * .5)) for (const l of ls) {      // columna justificada
+        const h = l.f.slice(1).map((f, i) => f.x0 - l.f[i].x1).filter(g => g > l.s * .3);
+        if (h.length >= 2 && l.x1 >= l.R - l.s * .5 && Math.max(...h) < Math.min(...h) * 1.3) for (const f of l.f) f.just = true;
+      }
       out.push(...[...ls.map(l => ({y: l.y, l})), ...its.filter(x => x.caja).map(b => ({y: b.y0 + 1e-3, obj: b}))].sort((a, b) => a.y - b.y));
     };
     const region = (its, nivel) => {
@@ -103,7 +107,8 @@
         if (!p.n) { seguido.push(...p.i.flatMap(q => q.f), ...p.d.flatMap(q => q.f)); continue; }
         const ancho = g => Math.max(...g.map(q => q.x1)) - Math.min(...g.map(q => q.x0)), wi = ancho(p.i), wd = ancho(p.d);
         info.columnas = true;
-        if (hayAncho && Math.min(wi, wd) < total * .4 && Math.max(wi, wd) > total * .5) {      // recuadro lateral: el texto principal sigue seguido
+        const principal = mediana((wi > wd ? p.i : p.d).filter(q => !q.caja).map(q => q.x1 - q.x0));   // tres columnas iguales no son un recuadro
+        if (hayAncho && Math.min(wi, wd) < total * .4 && Math.max(wi, wd) > total * .5 && Math.min(wi, wd) < principal * .65) {      // recuadro lateral: el texto principal sigue seguido
           seguido.push(...(wi > wd ? p.i : p.d).flatMap(q => q.f)); aparte.push((wi > wd ? p.d : p.i).flatMap(q => q.f)); info.lateral = true; continue;
         }
         vacia(); region(p.i.flatMap(q => q.f), nivel + 1); region(p.d.flatMap(q => q.f), nivel + 1);
@@ -128,7 +133,15 @@
       if (l.f.some((f, i) => i && f.x0 - l.f[i - 1].x1 > l.s * 2.5 && f.x0 - l.f[0].x0 > l.s * 8 && l.f[i - 1].x1 - l.f[0].x0 > l.s * 8)) huecos++;
       a = l;
     }
-    return saltos >= 2 || huecos >= 3;
+    // un canal estrecho que se repite en 4 líneas seguidas: dos columnas muy juntas leídas como una
+    let canal = [], mezcla = false;
+    for (const e of es) {
+      const l = e.l; if (!l) { canal = []; continue; }
+      const h = l.f.slice(1).map((f, i) => ({a: l.f[i].x1, b: f.x0, n: 1})).filter(g => g.b - g.a >= Math.max(5, l.s * .6) && g.b - g.a < l.s * 2.5 && g.a - l.x0 > l.s * 8 && l.x1 - g.b > l.s * 8);
+      canal = h.map(g => { const p = canal.find(c => Math.min(c.b, g.b) - Math.max(c.a, g.a) > 2); return p ? {a: Math.max(p.a, g.a), b: Math.min(p.b, g.b), n: p.n + 1} : g; });
+      if (canal.some(c => c.n >= 4)) mezcla = true;
+    }
+    return mezcla || saltos >= 2 || huecos >= 3;
   }
 
   // ---------- 3. tamaños de letra: cuerpo y títulos ----------
@@ -287,14 +300,19 @@
       }
     }
     res.tamanos = {cuerpo, dist};
+    res.palabras = palabrasDe(paginas);
     return res;
   };
 
   // ---------- 6. texto de un párrafo ----------
   // conservar = Set de palabras del documento (PDF a Word): un guion de fin de línea solo se quita si la palabra unida aparece entera en otro sitio
-  function unir(frags, md, conservar) {
+  // En la misma línea, un hueco de más de 2,5 letras separa textos distintos (firmas, nota al margen): tabulador (en Markdown, espacios anchos), nunca una sola frase.
+  // No cuenta: texto justificado, el número de página de un índice, ni encabezados y pies (sinTab).
+  const SEPARADO = (prev, x) => !x.nl && !x.just && x.x0 - prev.x1 > Math.min(x.s, prev.s || x.s) * 2.5 && !/^\s*(\d{1,4}|[ivxl]+)\s*$/i.test(x.t);
+  const separada = linea => linea.some((f, i) => i && SEPARADO(linea[i - 1], f));
+  function unir(frags, md, conservar, sinTab) {
     // devuelve [{t, b, i, url}] ya con los espacios y los guiones de fin de línea resueltos
-    const out = []; let acum = '', blando = false; out.unidas = []; out.guardadas = [];
+    const out = []; let acum = '', blando = false, antes = null; out.unidas = []; out.guardadas = []; out.separados = 0;
     for (const x of frags) {
       let t = x.t.replace(/\u00AD/g, '');
       const prev = out[out.length - 1];
@@ -307,19 +325,36 @@
             const silaba = /^(\p{L}{1,2}|[cs]i[óo]n(es)?|mente|mientos?|dad(es)?)(?![\p{L}-])/u.test(t);   // «-ción», «-do», «-mente»: partición de sílaba segura
             if (partida && !blando && conservar && !silaba && !conservar.has(palabra.toLowerCase())) { const r = /[\p{L}-]*-$/u.exec(acum)[0] + /^[\p{L}]*/u.exec(t)[0]; out.guardadas.push(r); }
             else { if (partida) { prev.t = prev.t.replace(/-$/, ''); acum = acum.replace(/-$/, ''); } out.unidas.push(palabra); out.guiones = (out.guiones || 0) + 1; }
-          } else if (!/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
-        } else if (x.x0 - prev.x1 > x.s * .15 && !/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
+          } else if (!/\S-$/.test(acum) && !/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;   // «AB-/12»: guion pegado, sin espacio
+        } else if (!sinTab && SEPARADO(antes, x)) { prev.t = prev.t.replace(/\s+$/, ''); acum = acum.replace(/\s+$/, ''); t = (md ? ' \u2003\u2003 ' : '\t') + t.replace(/^\s+/, ''); out.separados++; }
+        else if (x.x0 - prev.x1 > Math.min(x.s, prev.s || x.s) * .15 && !/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
       }
+      antes = x;
       blando = /\u00AD\s*$/.test(x.t);
       acum += t; out.push({t, b: !!x.b, i: !!x.i, url: x.url || null, x1: x.x1, s: x.va ? x.sb : x.s, c: x.c, fam: x.fam, va: x.va});
     }
     return out;
   }
+  // palabras que el documento escribe enteras: la prueba para quitar un guion de fin de línea
+  const palabrasDe = paginas => new Set(paginas.flatMap(p => p.frags.flatMap(f => f.t.replace(/\u00AD/g, '').toLowerCase().match(/\p{L}+/gu) || [])));
+  MDX.palabrasDe = palabrasDe;
   MDX.destino = r => String(r).replace(/[ ()<>\[\]\\"']/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));   // sin espacios ni paréntesis: vale en cualquier lector de Markdown
   const esc = (t, tabla) => { t = t.replace(/\\/g, '\\\\').replace(/([*_`\[\]<>])/g, '\\$1'); return tabla ? t.replace(/\|/g, '\\|') : t; };
+  let doc = {};                                          // {palabras, unidas, guardadas} del documento que se está escribiendo
+  // líneas de un párrafo: las que llevan textos separados conservan su salto
+  const porLineas = frags => {
+    const ls = []; for (const f of frags) { if (f.nl || !ls.length) ls.push([f]); else ls[ls.length - 1].push(f); }
+    const out = [];
+    for (const [i, l] of ls.entries()) if (i && !separada(l) && !separada(ls[i - 1])) out[out.length - 1].push(...l); else out.push([...l]);
+    return out;
+  };
   function inline(frags, md, titulo) {
-    const rs = unir(frags, md);
-    if (!md) return rs.map(r => r.t).join('').replace(/\s+/g, ' ').trim();
+    return porLineas(frags).map(g => trozo(g, md, titulo)).filter(Boolean).join(md && !titulo ? '\\\n' : '\n');
+  }
+  function trozo(frags, md, titulo) {
+    const rs = unir(frags, md, doc.palabras);
+    if (doc.unidas) { doc.unidas.push(...rs.unidas); doc.guardadas.push(...rs.guardadas); }
+    if (!md) return rs.map(r => r.t).join('').replace(/[^\S\t]+/g, ' ').trim();
     // fusionar trozos contiguos con el mismo estilo
     const g = [];
     for (const r of rs) { const u = g[g.length - 1]; if (u && u.b === r.b && u.i === r.i && u.url === r.url) u.t += r.t; else g.push({...r}); }
@@ -343,6 +378,7 @@
   // ---------- 7. salida ----------
   function textoBloque(b, md) { return inline(b.frags, md, b.tipo === 'h'); }
   MDX.aMarkdown = (an, opts = {}) => {
+    doc = {palabras: an.palabras, unidas: an.unidas = [], guardadas: an.guardadas = []};
     const out = []; let lista = null;                    // lista = {x0, n}
     const cierra = () => { lista = null; };
     an.forEach((p, k) => {
@@ -375,6 +411,7 @@
     return [lin(filas[0]), '| ' + Array(n).fill('---').join(' | ') + ' |', ...filas.slice(1).map(lin)].join('\n');
   }
   MDX.aTexto = (an, opts = {}) => {
+    doc = {palabras: an.palabras, unidas: an.unidas = [], guardadas: an.guardadas = []};
     const out = [];
     an.forEach((p, k) => {
       if (opts.separarPaginas && k > 0) out.push('----------');
@@ -399,7 +436,7 @@
     const an = MDX.analizar([pag], {encabezados: false});
     return MDX.aTexto(an, {}).trim();
   };
-  MDX.inline = inline; MDX.unir = unir; MDX.lineas = lineas; MDX.trozos = trozos;
+  MDX.inline = inline; MDX.separada = separada; MDX.porLineas = porLineas; MDX.unir = unir; MDX.lineas = lineas; MDX.trozos = trozos;
 
 
   // ---------- 8. modelo de página desde pdf.js (el mismo código en la app y en las pruebas de Node) ----------
