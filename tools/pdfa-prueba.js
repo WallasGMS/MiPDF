@@ -62,6 +62,13 @@ async function convertir(bytes) {
     ok(r.cambios.some(c => /ocultos .*se borró/.test(c)), 'ocultos: el informe lo cuenta: ' + r.cambios.join(' | '));
     guarda('r23-ocultos.pdf', r.bytes);
   }
+  {   // una anotación en una capa apagada tampoco se ve: fuera
+    const d = await L.PDFDocument.create(), cx = d.context, p = d.addPage([200, 200]);
+    const g = cx.register(cx.obj({Type: 'OCG', Name: L.PDFString.of('x')})), m = cx.register(cx.obj({Type: 'OCMD', OCGs: [g]}));
+    d.catalog.set(L.PDFName.of('OCProperties'), cx.obj({OCGs: [g], D: {Name: L.PDFString.of('a'), Order: [g], OFF: [g]}}));
+    for (const oc of [g, m]) p.node.addAnnot(cx.register(cx.obj({Type: 'Annot', Subtype: 'Square', Rect: [1, 1, 20, 20], F: 4, OC: oc, Contents: L.PDFString.of('CAPA-APAGADA')})));
+    const r = await convertir(await d.save()); ok(r.ok && !(await L.PDFDocument.load(r.bytes)).getPage(0).node.Annots().size(), 'capa apagada (directa y por OCMD): la anotación se quita');
+  }
   const nuevoDoc = async () => { const d = await L.PDFDocument.create(); d.registerFontkit(fontkit); const f = await d.embedFont(fuente, {subset: true}), p = d.addPage([400, 400]); p.drawText('Texto bueno', {x: 30, y: 300, size: 14, font: f}); return {d, f, p, cx: d.context, N: s => L.PDFName.of(s)}; };
   {   // recursos, tamaño y giro heredados del árbol de páginas
     const {d, p, N} = await nuevoDoc(), padre = d.context.lookup(p.node.get(N('Parent')));

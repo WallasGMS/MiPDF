@@ -570,7 +570,10 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - Se quita o corrige: JavaScript, AA, acciones no permitidas, adjuntos (todos: no se puede comprobar que sean PDF/A), XFA, NeedAppearances, TR/HT, interpolación, alternativas y OPI, LZW, marcas de anotaciones, metadatos sueltos; se escriben XMP (parte 2, B), /Info y /ID.
 - Lo que no se puede arreglar en el sitio (fuente sin incrustar o que no se sabe comprobar, CMYK, anotación sin apariencia…) se ofrece **como imagen con el texto invisible debajo** (casilla sin marcar, con el motivo y las páginas). Decisión sobre CMYK: no se convierten los colores uno a uno; la página pasa a imagen sRGB.
 - Antes de guardar compara cada página en píxeles; si alguna se ve distinta lo dice y pide marcar una casilla.
-- **veraPDF 1.30.4** (solo en la máquina de pruebas, no se empaqueta ni está en el repo): todo lo que Mi PDF da por bueno pasa 2b y los casos malos fallan en los dos. Mi PDF es más estricto a propósito en 4 casos (Info distinto del XMP, recurso que no existe, JavaScript guardado en /Names, acción en un campo). Es opcional en las pruebas: variable `VERAPDF`.
+- **En beta** (así lo dicen Ctrl+K y el diálogo). «Comprobado por Mi PDF» significa que pasó las reglas que Mi PDF revisa, no que sea un validador completo de la norma.
+- Lo oculto (Invisible, Hidden, NoView o en una capa apagada) **se quita**, campos incluidos, con su valor; nunca se hace visible. Lo que se veía pero no llevaba la marca de imprimir se conserva y, como PDF/A obliga a marcarlo, ahora también se imprime (el informe lo dice).
+- Lo que no se sabe comprobar cuenta como fallo.
+- **veraPDF 1.30.4** (solo en la máquina de pruebas, no se empaqueta ni está en el repo): en los archivos de prueba y en los lotes de PDF raros generados para la ronda 23 no hubo ningún caso que Mi PDF aceptara y veraPDF rechazara. No demuestra que no exista ninguno. Mi PDF es a veces más estricto. Opcional en las pruebas: variable `VERAPDF`.
 - Pruebas: `node tools/pdfa-prueba.js <equipo> [salida]` y `node tools/pdfa-app.js <equipo> [trabajo] [casos|grande]`.
 
 **Límites conocidos (T13)**
@@ -579,6 +582,8 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - Las propiedades propias del documento (fuera de título, autor, asunto, palabras clave, creador y productor) se quitan.
 - La comprobación propia no es un validador completo de la norma: no revisa toda la sintaxis de los programas de fuentes, ni los CMap incrustados, ni las extensiones de XMP (no escribe ninguna).
 - Las cláusulas del informe están contrastadas con veraPDF para los casos de prueba; 6.1.2, 6.1.4, 6.2.11.3 y 6.2.11.6 van de memoria.
+- El aviso de aspecto compara a baja resolución: puede no ver cambios muy finos dentro de zonas que ya tenían dibujo. El peso que anuncia antes de pasar a imagen es una estimación a partir de hasta tres páginas.
+- **Mejora futura (no hecha):** incrustar una fuente equivalente en lugar de pasar a imagen las páginas con fuentes sin incrustar.
 
 **Hecho (T9)**
 - Ctrl+K grupo «Convertir»: «PDF a Markdown o texto» y «PDF a PowerPoint». Se cargan solos al usarse (`tablas.js`, `texto-md.js`, `convertir.js`, `lib/jszip.min.js`); arranque sin cambios, CSP sin cambios, sin red.

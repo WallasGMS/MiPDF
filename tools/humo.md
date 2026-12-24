@@ -113,4 +113,6 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - `texto.pdf`: pregunta antes de convertir en imagen; sin marcar la casilla no sigue. Marca, guarda, busca una palabra en la copia.
 - `pdfa-firmado.pdf`: no sigue sin confirmar que la firma deja de valer.
 - `restringido.pdf`: se bloquea con mensaje.
+- `pdfa-ocultos.pdf`: el informe dice cuántos campos ocultos quitó; en la copia no aparecen ni se encuentran sus valores.
+- `pdfa-denso.pdf`: la pregunta anuncia el peso aproximado y el comentario; no avisa de diferencias de aspecto.
 - Si tienes veraPDF: `verapdf.bat --flavour 2b` sobre las copias guardadas.

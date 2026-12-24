@@ -636,8 +636,8 @@ ${s('pdf:Keywords', i.Keywords)}${s('pdf:Producer', i.Producer)}${s('xmp:Creator
       const an = p.node.Annots(); if (!an) continue;
       for (let k = an.size() - 1; k >= 0; k--) {
         const a = dic(cx.lookup(an.get(k))); if (!a) continue;
-        const oc = de(cx, a, 'OC');
-        if ((num(de(cx, a, 'F')) || 0) & NO_SE_VE || (oc && apagadas.has(oc))) { an.remove(k); fuera.add(a); }
+        const oc = de(cx, a, 'OC'), grupos = oc && dic(oc) && arr(de(cx, dic(oc), 'OCGs'));   // capa apagada, directa o por una pertenencia (OCMD)
+        if ((num(de(cx, a, 'F')) || 0) & NO_SE_VE || (oc && (apagadas.has(oc) || (grupos && grupos.length && grupos.every(g => apagadas.has(cx.lookup(g))))))) { an.remove(k); fuera.add(a); }
       }
     }
     if (!fuera.size) return;
