@@ -735,3 +735,11 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - Texto: invisibles (guion blando, ancho cero) no parten palabras, «docu-/mento» es una palabra, CJK por carácter, página muy reescrita 1:1 queda emparejada.
 - Fuentes estándar de pdf.js locales (`lib/standard_fonts`, 0,8 MB) en todos los `getDocument`. El resaltado corrido de Comparar venía de que la página se dibujaba más ancha que su columna (no se descontaba la barra); corregido.
 - Notas del informe con Unicode completo; contraste del gris en tema claro 5,7:1; atajo Ctrl+Mayús+M; el CropBox ya lo respeta pdf.js (el viewport parte de la caja visible).
+
+#### Para la 1.7.1 (revisión 24 de T13, ninguno bloquea)
+- `pdfa.js` `fueraDeLimite`: acepta números mal escritos en el contenido (`6.1e-17`, `--5`, `5.3.2`) que veraPDF rechaza. Exigir `^[-+]?(\d+\.?\d*|\.\d+)$` o pasar a imagen.
+- `DefaultCMYK`, `DefaultRGB` y `DefaultGray` se dan por buenos sin revisar su perfil.
+- OCMD: se ignoran `/P` y `/VE`; puede quitar una anotación visible (avisa de que la página se ve distinta).
+- Al pasar una página a imagen, el texto de una capa apagada queda en el texto invisible, sin decirlo.
+- Restos sin decir: `/Alt` de una nota oculta y valor de un campo sin casilla en ninguna página.
+- 300 páginas densas a imagen: 159 s y la ventana se para hasta 12,8 s.

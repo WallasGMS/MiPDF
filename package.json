@@ -1,7 +1,7 @@
 {
   "name": "mi-pdf",
   "productName": "Mi PDF",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "Visor y editor de PDF personal",
   "main": "main.js",
   "author": "WallasGMS",
