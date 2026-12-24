@@ -63,6 +63,7 @@ async function comprobar(bytes) {
       const a = Object.fromEntries([...m[1].matchAll(/([A-Za-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
       if (!a.Id || !a.Type || !a.Target) { problemas.push(`${n}: relación incompleta`); continue; }
       if (visto.has(a.Id)) problemas.push(`${n}: Id repetido ${a.Id}`); visto.add(a.Id);
+      if (a.TargetMode === 'External' && !/\/hyperlink$/.test(a.Type)) problemas.push(`${n}: relación externa que no es un enlace (${a.Target})`);
       if (a.TargetMode === 'External') { if (!ids.has(n)) ids.set(n, new Map()); ids.get(n).set(a.Id, a.Target); continue; }
       const dest = resolver(dueno || '_rels/x', a.Target.startsWith('/') ? a.Target : (dueno ? a.Target : a.Target));
       const real = a.Target.startsWith('/') ? a.Target.slice(1) : resolver(dueno || 'x', a.Target);

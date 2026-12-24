@@ -151,7 +151,7 @@ function extObjeto(cx, t, res) {                       // token en bruto de una 
 }
 // Recorre las páginas y devuelve las imágenes distintas (por objeto) en orden de aparición: [{stm, ref, w, h, pag, n, tambien, jpeg, filtro, inline}]
 async function extBuscar(d, idx, cancelado) {
-  const cx = d.context, items = new Map(), lista = []; let noLeidos = 0;
+  const cx = d.context, items = new Map(), lista = [], porPag = new Map(); let noLeidos = 0;
   let hechas = 0;
   for (const i of idx) {
     if (cancelado()) break;
@@ -161,6 +161,7 @@ async function extBuscar(d, idx, cancelado) {
       let it = items.get(clave);
       if (!it) { it = mk(); if (!it) return; it.pag = i + 1; it.n = ++m; it.tambien = []; items.set(clave, it); lista.push(it); }
       else if (it.pag !== i + 1 && !it.tambien.includes(i + 1)) it.tambien.push(i + 1);
+      (porPag.get(i + 1) || porPag.set(i + 1, []).get(i + 1)).push(it);       // cada vez que la página la dibuja
     };
     const entra = (x, res) => { if (vistos.has(x)) return; vistos.add(x); const t = textoStream(x); if (t === null) noLeidos++; else walk(t, x.dict.lookupMaybe(N('Resources'), PDFDict) || res); };
     const walk = (texto, res) => {
@@ -194,7 +195,7 @@ async function extBuscar(d, idx, cancelado) {
       for (const x of nn instanceof PDFStream ? [nn] : nn instanceof PDFDict ? [...nn.entries()].map(([, v]) => nn.lookup(v)) : []) if (x instanceof PDFStream) entra(x, null);
     }
   }
-  return {lista, noLeidos};
+  return {lista, noLeidos, porPag};
 }
 // PDF temporal con una página del tamaño de cada imagen que solo la dibuja: pdf.js la decodifica con todos sus colores, máscaras y filtros.
 async function extDecodificador(d, lista) {

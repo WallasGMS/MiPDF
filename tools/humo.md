@@ -104,5 +104,5 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 
 ## T12: PDF a Word
 - `node tools/word-prueba.js <equipo>` y `node tools/word-app.js <equipo>` (app real, ~3 min).
-- `word-informe.pdf` → Ctrl+K «PDF a Word»: Intro, mira los avisos, guarda y abre en Word o Google Docs: títulos, listas, encabezado y pie. Repite con «Igual que el PDF» (pendiente a mano en Word y LibreOffice).
+- `word-informe.pdf` → Ctrl+K «PDF a Word»: Intro, mira los avisos, guarda y abre en Word o Google Docs: títulos, listas, encabezado y pie. Prueba también un PDF a dos columnas y lee el orden (pendiente a mano en Word y LibreOffice).
 - `word-objetos.pdf`: dos imágenes iguales, dos enlaces activos y dos que no; `escaneado.pdf` → OCR; `restringido.pdf` → no deja.

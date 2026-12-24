@@ -112,7 +112,7 @@ async function convertirTextoDialogo() {
     const an = MDX.analizar(pags, o);
     for (const p of an) {                                // las imágenes que no se pudieron colocar por su sitio van al final de su página
       const hay = new Set(p.bloques.filter(b => b.tipo === 'img').map(b => b.archivo));
-      for (const im of imagenes) if (im.pag === p.n && !hay.has(im.nombre)) p.bloques.push({tipo: 'img', archivo: im.nombre});
+      for (const im of imagenes) if (im.paginas.includes(p.n) && !hay.has(im.nombre)) p.bloques.push({tipo: 'img', archivo: im.nombre});
     }
     const texto = md ? MDX.aMarkdown(an, {carpetaImg: 'imagenes', separarPaginas: o.separarPaginas, altImagen: 'Imagen'}) : MDX.aTexto(an, {separarPaginas: o.separarPaginas});
     resultado = {formato, texto, imagenes};
@@ -143,17 +143,18 @@ async function cvImagenes(doc, bytes0, idx, pags, cancelado) {
         let data, ext;
         if (it.jpeg) { data = new Uint8Array(it.stm.contents); ext = 'jpg'; }
         else { const cv = await extPixeles(dec, k, it); try { data = await pngDeLienzo(cv); } finally { cv.width = cv.height = 0; } ext = 'png'; }
-        out.push({pag: it.pag, n: it.n, ext, data, nombre: `pagina-${it.pag}-imagen-${it.n}.${ext}`});
+        out.push({pag: it.pag, paginas: [it.pag, ...it.tambien], ref: it, n: it.n, ext, data, nombre: `pagina-${it.pag}-imagen-${it.n}.${ext}`});
         if (k % 3 === 2) await cvPausa();
       }
     }
   } finally { if (dec) dec.destroy().catch(() => {}); }
   // colocar cada imagen donde está en la página: sirve si la página tiene tantas imágenes dibujadas como imágenes sacadas
   for (const p of pags) {
-    const mias = out.filter(im => im.pag === p.n).sort((a, b) => a.n - b.n);
-    const ids = [...new Set(p.imgs.map(r2 => r2.id))];   // la misma imagen dibujada dos veces sale una sola vez
-    if (mias.length === p.imgs.length) p.imgs.forEach((r2, q) => { r2.archivo = mias[q].nombre; });
-    else if (mias.length === ids.length) p.imgs.forEach(r2 => { r2.archivo = mias[ids.indexOf(r2.id)].nombre; });
+    // en el orden en que ESTA página las dibuja, aunque la imagen ya saliera en una anterior (las plantillas no son imágenes para el modelo)
+    const orden = (r.porPag.get(p.n) || []).map(it => out.find(o => o.ref === it)).filter(o => o && !o.ref.mascara), unicas = [...new Set(orden)];
+    const ids = [...new Set(p.imgs.map(r2 => r2.id))];
+    if (orden.length === p.imgs.length) p.imgs.forEach((r2, q) => { r2.archivo = orden[q].nombre; });
+    else if (unicas.length === ids.length) p.imgs.forEach(r2 => { r2.archivo = unicas[ids.indexOf(r2.id)].nombre; });
     else p.imgs = [];
   }
   return out;
@@ -237,7 +238,7 @@ async function cvValida(datos, nDiapos) {
     for (const m of txt[n].matchAll(/<Relationship\s+([^>]*?)\/?>/g)) {
       const a = Object.fromEntries([...m[1].matchAll(/([A-Za-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
       if (vistos.has(a.Id)) return 'Id repetido en ' + n; vistos.add(a.Id);
-      if (a.TargetMode === 'External') { ids[base][a.Id] = a.Target; continue; }
+      if (a.TargetMode === 'External') { if (!/\/hyperlink$/.test(a.Type || '')) return 'relación externa que no es un enlace en ' + n; ids[base][a.Id] = a.Target; continue; }
       const dest = resuelve(base, a.Target); if (!nombres.includes(dest)) return n + ' apunta a algo que no existe: ' + a.Target;
       ids[base][a.Id] = dest;
     }

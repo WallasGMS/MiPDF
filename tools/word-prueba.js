@@ -86,7 +86,7 @@ async function convertir(doc, modo, imagenes = []) {
     ok((w.doc.match(/<w:pStyle w:val="Ttulo1"\/>/g) || []).length === 3 && (w.doc.match(/<w:pStyle w:val="Ttulo2"\/>/g) || []).length === 3, 'títulos como Título 1 y 2');
     ok((w.doc.match(/<w:numPr>/g) || []).length === 21 && /w:numFmt w:val="decimal"\/><w:lvlText w:val="%1\."/.test(await w.z.file('word/numbering.xml').async('string')) && /lowerLetter"\/><w:lvlText w:val="%1\)"/.test(await w.z.file('word/numbering.xml').async('string')), 'listas reales: numeradas, viñetas y letras');
     ok(Object.keys(w.z.files).filter(x => /^word\/header\d/.test(x)).length === 3 && /Informe anual/.test(await w.z.file('word/header1.xml').async('string')) && /Página 2 de 3/.test(await w.z.file('word/footer2.xml').async('string')) && !/Informe anual|Página \d de 3/.test(textoDe(w.doc)), 'encabezado y pie de Word, cada página con su texto');
-    ok(/situación económica/.test(textoDe(w.doc)) && r.guiones === 3, 'guion de fin de línea unido y contado');
+    ok(/situación económica/.test(textoDe(w.doc)) && r.unidas.length === 3, 'guion de fin de línea unido y contado');
     ok(/1\.234,50/.test(textoDe(w.doc)) && /03\/04\/2025/.test(textoDe(w.doc)) && /00123/.test(textoDe(w.doc)), 'cifras, fechas y códigos tal cual'); }
   { const r = await convertir(await abre('word-objetos.pdf'), 'editable'), w = await escrito(r.bytes);
     ok(/Sitio de ejemplo<\/w:t><\/w:r><\/w:hyperlink><w:r><w:br\/><\/w:r>/.test(w.doc), 'líneas cortas seguidas: se conservan los saltos de línea'); }

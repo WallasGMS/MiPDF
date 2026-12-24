@@ -12,7 +12,7 @@
   // un carácter que XML no admite se ve como «�» (no se borra)
   const xml = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\ufffd')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const enlaceValido = u => { try { return ['http:', 'https:', 'mailto:'].includes(new URL(u).protocol) ? u : null; } catch { return null; } };
+  const enlaceValido = u => { try { if (u.length > 2079 || /%(?![0-9a-f]{2})/i.test(u)) return null; return ['http:', 'https:', 'mailto:'].includes(new URL(u).protocol) ? u : null; } catch { return null; } };
   const mediana = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
   const FUENTE = {serif: 'Times New Roman', mono: 'Courier New'};
 
@@ -34,7 +34,11 @@
     const tablas = an ? an.flatMap(p => p.bloques.filter(b => b.tipo === 'tabla')) : [];
     if (pags.some(p => p.frags.concat(p.girados).some(f => f.t.includes('\ufffd')))) L.push('Hay letras que el PDF no permite leer (salen como «\ufffd»): compáralas con el original.');
     if (modo === 'editable') {
-      const col = an.filter(p => p.columnas).map(p => p.n); if (col.length) L.push(`Texto en columnas (página ${col.slice(0, 8).join(', ')}): en Word queda una columna detrás de otra.`);
+      const paginasDe = q => q.slice(0, 8).map(p => p.n).join(', ') + (q.length > 8 ? '…' : '');
+      const lat = an.filter(p => p.lateral), col = an.filter(p => p.columnas && !p.lateral && !p.dudoso), dudo = an.filter(p => p.dudoso);
+      if (col.length) L.push(`Texto en columnas (página ${paginasDe(col)}): en Word queda una columna detrás de otra. Revisa el orden.`);
+      if (lat.length) L.push(`Recuadro o columna lateral (página ${paginasDe(lat)}): su texto va al final de la página.`);
+      if (dudo.length) L.push(`Ojo: en la página ${paginasDe(dudo)} el orden del texto puede estar mezclado (columnas o recuadros que no se reconocen bien). Compárala con el PDF.`);
       const dud = tablas.filter(t => !t.conLineas).length; if (dud) L.push(`${dud === 1 ? '1 tabla sin líneas' : dud + ' tablas sin líneas'}: revisa sus filas y columnas.`);
       if (tablas.length) L.push('En las tablas el texto se copia tal cual; los anchos y bordes pueden cambiar.');
       di(en(p => p.segs.length > 0), 'Recuadros, fondos y dibujos de # no se copian.');
@@ -43,13 +47,15 @@
     di(en(p => p.anotados), 'Los campos de formulario y notas de texto de # pasan como texto normal (no como campos).');
     di(en(p => p.fondo), 'La imagen de página completa (escaneo o fondo) de # no se copia.');
     di(en(p => p.fuera), 'Hay texto fuera de la parte visible en #: no se copia.');
+    const ocultos = pags.flatMap(p => p.frags.filter(f => f.oculto).map(f => ({n: p.n, t: f.t.trim()})));
+    if (ocultos.length) L.unshift(`Hay texto que en el PDF no se veía (invisible, del color del fondo o tapado) y en Word SÍ se ve, en la página ${[...new Set(ocultos.map(o => o.n))].slice(0, 8).join(', ')}: ${ocultos.slice(0, 3).map(o => `«${o.t.slice(0, 40)}»`).join(', ')}${ocultos.length > 3 ? '…' : ''}. Puede ser algo que alguien creyó tachado.`);
     L.push('Los diseños complejos (columnas, cuadros, formularios) pueden cambiar.');
     return L;
   };
 
   // ---------- 2. piezas del .docx ----------
   function paquete() {
-    const P = {rels: [], media: [], cabeceras: [], nums: [], enlaces: new Map(), nimg: 0, emitido: [], guiones: 0};
+    const P = {rels: [], media: [], cabeceras: [], nums: [], enlaces: new Map(), nimg: 0, emitido: [], unidas: [], guardadas: [], palabras: null};
     P.rel = (tipo, destino, fuera) => { const id = 'rId' + (P.rels.length + 1); P.rels.push(`<Relationship Id="${id}" Type="${REL}${tipo}" Target="${xml(destino)}"${fuera ? ' TargetMode="External"' : ''}/>`); return id; };
     P.enlace = url => { if (!P.enlaces.has(url)) P.enlaces.set(url, P.rel('hyperlink', url, true)); return P.enlaces.get(url); };
     P.imagen = im => {                                    // la misma imagen (mismos bytes) entra una sola vez en el zip
@@ -60,12 +66,12 @@
     };
     return P;
   }
-  const rPr = (r, extra = '') => `<w:rPr>${extra}<w:rFonts w:ascii="${FUENTE[r.fam] || 'Arial'}" w:hAnsi="${FUENTE[r.fam] || 'Arial'}" w:cs="${FUENTE[r.fam] || 'Arial'}"/>${r.b ? '<w:b/>' : ''}${r.i ? '<w:i/>' : ''}${r.c && !r.url ? `<w:color w:val="${r.c}"/>` : ''}<w:sz w:val="${Math.round(Math.max(2, Math.min(400, r.s || 11)) * 2)}"/></w:rPr>`;
+  const rPr = (r, extra = '') => `<w:rPr>${extra}<w:rFonts w:ascii="${FUENTE[r.fam] || 'Arial'}" w:hAnsi="${FUENTE[r.fam] || 'Arial'}" w:cs="${FUENTE[r.fam] || 'Arial'}"/>${r.b ? '<w:b/>' : ''}${r.i ? '<w:i/>' : ''}${r.c && !r.url ? `<w:color w:val="${r.c}"/>` : ''}<w:sz w:val="${Math.round(Math.max(2, Math.min(400, r.s || 11)) * 2)}"/>${r.va ? `<w:vertAlign w:val="${r.va}"/>` : ''}</w:rPr>`;
   const t = s => `<w:t xml:space="preserve">${xml(s)}</w:t>`;
   // trozos [{t, b, i, s, c, fam, url}] -> XML; los contiguos iguales se juntan y los enlaces se agrupan
   function runs(P, trozos) {
     const g = [];
-    for (const r of trozos) { const u = g[g.length - 1], url = r.url && enlaceValido(r.url) || null; if (u && u.b === r.b && u.i === r.i && u.url === url && u.c === r.c && u.fam === r.fam && Math.round(u.s * 2) === Math.round(r.s * 2)) u.t += r.t; else g.push({...r, url}); P.emitido.push(r.t); }
+    for (const r of trozos) { const u = g[g.length - 1], url = r.url && enlaceValido(r.url) || null; if (u && u.b === r.b && u.i === r.i && u.url === url && u.c === r.c && u.fam === r.fam && u.va === r.va && Math.round(u.s * 2) === Math.round(r.s * 2)) u.t += r.t; else g.push({...r, url}); P.emitido.push(r.t); }
     let out = '';
     for (let k = 0; k < g.length;) {
       const url = g[k].url; let j = k, dentro = '';
@@ -76,8 +82,8 @@
     return out;
   }
   const unidos = (P, frags) => {                          // espacios y guiones de fin de línea, como en Markdown
-    const rs = MDX.unir(frags);
-    P.guiones += rs.guiones || 0;
+    const rs = MDX.unir(frags, false, P.palabras);
+    P.unidas.push(...rs.unidas); P.guardadas.push(...rs.guardadas);
     if (rs.length) { rs[0].t = rs[0].t.replace(/^\s+/, ''); rs[rs.length - 1].t = rs[rs.length - 1].t.replace(/\s+$/, ''); }
     return rs.filter(r => r.t);
   };
@@ -103,16 +109,16 @@
     return '';
   };
   // Saltos de línea que el autor puso a propósito: la línea anterior acaba tan lejos del margen que la palabra siguiente cabía
-  function renglones(frags, R) {
+  function renglones(frags) {
     const lineas = []; for (const f of frags) { if (f.nl || !lineas.length) lineas.push([f]); else lineas[lineas.length - 1].push(f); }
     const grupos = [[...(lineas[0] || [])]];
     for (let i = 1; i < lineas.length; i++) {
-      const fin = Math.max(...lineas[i - 1].map(f => f.x1)), f = lineas[i][0], txt = f.t.trim(), palabra = (f.x1 - f.x0) * (txt.split(/\s+/)[0].length + 1) / Math.max(1, f.t.length);
-      if (fin + palabra < R - f.s) grupos.push([...lineas[i]]); else grupos[grupos.length - 1].push(...lineas[i]);
+      const ant = lineas[i - 1], fin = Math.max(...ant.map(f => f.x1)), R = ant[ant.length - 1].R || 0, f = lineas[i][0], txt = f.t.trim(), palabra = (f.x1 - f.x0) * (txt.split(/\s+/)[0].length + 1) / Math.max(1, f.t.length);
+      if (!/\p{L}[-\u00AD]$/u.test(ant[ant.length - 1].t.trimEnd()) && fin + palabra < R - f.s) grupos.push([...lineas[i]]); else grupos[grupos.length - 1].push(...lineas[i]);
     }
     return grupos;
   }
-  const parrafo = (P, b, R, e) => renglones(b.frags, R).map(g => runs(P, unidos(P, g).map(r => ({...r, s: r.s * e})))).filter(Boolean).join('<w:r><w:br/></w:r>');
+  const parrafo = (P, b, e) => renglones(b.frags).map(g => runs(P, unidos(P, g).map(r => ({...r, s: r.s * e})))).filter(Boolean).join('<w:r><w:br/></w:r>');
   function numerar(P, b, lista) {                         // listas de Word con la MISMA marca que en el PDF
     const orig = b.orig, nivel = lista.nivel, num = /^(\(?)(\d+|[a-zA-Z])([.)])$/.exec(orig);
     const valor = num ? (/\d/.test(num[2]) ? +num[2] : num[2].toLowerCase().charCodeAt(0) - 96) : 0;
@@ -156,7 +162,7 @@
   function parte(P, tipo, lineas, p) {
     if (!lineas.length) { P.vacias ||= {}; if (P.vacias[tipo]) return P.vacias[tipo]; }
     const n = P.cabeceras.filter(c => c.tipo === tipo).length + 1, nombre = `${tipo}${n}.xml`, propios = paquete();
-    propios.emitido = P.emitido;
+    propios.emitido = P.emitido; propios.palabras = P.palabras; propios.unidas = P.unidas; propios.guardadas = P.guardadas;
     const cuerpo = lineas.map(l => { const c = (l.x0 + l.x1) / 2, jc = Math.abs(c - p.w / 2) < p.w * .08 ? 'center' : c > p.w * .6 ? 'right' : ''; return par(runs(propios, unidos(P, l.f)), `<w:spacing w:before="0" w:after="0"/>${jc ? `<w:jc w:val="${jc}"/>` : ''}`); }).join('') || par('');
     const raiz = tipo === 'header' ? 'w:hdr' : 'w:ftr', rid = P.rel(tipo, nombre);
     P.cabeceras.push({tipo, nombre, rid, xml: `${XML}<${raiz} ${NS}>${cuerpo}</${raiz}>`, rels: propios.rels});
@@ -169,6 +175,8 @@
     const P = paquete();
     const entrada = pags.map(p => ({...p, imgs: p.imgs.filter(r => r.archivo)}));
     const an = MDX.analizar(entrada, {porPaginas: true});
+    // palabras que el documento escribe enteras: solo con esa prueba se quita un guion de fin de línea
+    P.palabras = new Set(pags.flatMap(p => p.frags.flatMap(f => f.t.replace(/\u00AD/g, '').toLowerCase().match(/\p{L}+/gu) || [])));
     const hayCab = an.some(p => p.fuera.some(l => l.y < p.h / 2)), hayPie = an.some(p => p.fuera.some(l => l.y >= p.h / 2));
     let cuerpo = '';
     const porPagina = [];
@@ -192,12 +200,12 @@
           while (bases.length && b.x0 < bases[bases.length - 1] - 2) bases.pop(); if (!bases.length || b.x0 > bases[bases.length - 1] + 6) bases.push(b.x0);
           lista.nivel = Math.min(8, bases.length - 1);
           const np = numerar(P, b, lista), sangria = Math.max(0, b.xt - L) * e, marca = Math.max(9, b.xt - b.x0) * e;
-          xml2 += par(parrafo(P, b, R, e), `<w:pStyle w:val="Prrafodelista"/>${np}${esp}<w:ind w:left="${tw(sangria)}" w:hanging="${tw(Math.min(marca, sangria || marca))}"/>`);
+          xml2 += par(parrafo(P, b, e), `<w:pStyle w:val="Prrafodelista"/>${np}${esp}<w:ind w:left="${tw(sangria)}" w:hanging="${tw(Math.min(marca, sangria || marca))}"/>`);
         } else {
           bases = []; lista.abiertas.clear();
           if (b.tipo === 'h' || b.tipo === 'p') {
             const jc = alineacion(b, L, R), sang = !jc && b.x0 - L > 6 ? `<w:ind w:left="${tw((b.x0 - L) * e)}"/>` : '';
-            const trozos = b.tipo === 'h' ? runs(P, unidos(P, b.frags).map(r => ({...r, s: r.s * e}))) : parrafo(P, b, R, e);
+            const trozos = b.tipo === 'h' ? runs(P, unidos(P, b.frags).map(r => ({...r, s: r.s * e}))) : parrafo(P, b, e);
             if (trozos) xml2 += par(trozos, `${b.tipo === 'h' ? `<w:pStyle w:val="Ttulo${Math.min(3, b.nivel)}"/>` : ''}${esp}${sang}${jc ? `<w:jc w:val="${jc}"/>` : ''}`);
           } else if (b.tipo === 'tabla') { if (prevY !== null) xml2 += par('', `<w:spacing w:before="0" w:after="0" w:line="${tw(Math.max(2, antes * e))}" w:lineRule="exact"/>`); xml2 += tabla(P, b, ancho); ultimoTabla = true; }
           else {
@@ -219,7 +227,7 @@
       cuerpo += xml2;
       porPagina.push(P.emitido.slice(inicio).join(' '));
     }
-    return {bytes: await empaqueta(JSZip, P, cuerpo), an, texto: porPagina, guiones: P.guiones};
+    return {bytes: await empaqueta(JSZip, P, cuerpo), an, texto: porPagina, unidas: P.unidas, guardadas: P.guardadas};
   };
 
   // ---------- 4. modo «Igual que el PDF» ----------
@@ -240,7 +248,7 @@
       cuerpo += marcos + par(fondo, `<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>${k < pags.length - 1 ? sec : ''}`) + (k < pags.length - 1 ? '' : sec);
       porPagina.push(P.emitido.slice(inicio).join(' '));
     }
-    return {bytes: await empaqueta(JSZip, P, cuerpo), texto: porPagina, guiones: P.guiones};
+    return {bytes: await empaqueta(JSZip, P, cuerpo), texto: porPagina, unidas: P.unidas, guardadas: P.guardadas};
   };
 
   // ---------- 5. paquete ----------

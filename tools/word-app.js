@@ -24,7 +24,7 @@ async function conApp(pdf, salida, fn) {
     const $ = s => `document.getElementById('${s}')`;
     const espera = async (cond, ms = 60000) => { for (let i = 0; i < ms / 100; i++) { if (await ev(cond) === true) return true; await sleep(100); } return false; };
     const abre = async () => { await ev('wordCmd(); 1'); return espera(`!!${$('wd-opt')}`); };
-    const convierte = async modo => { if (modo) await ev(`document.querySelector('input[name=wd-m][value=${modo}]').click(); 1`); await ev(`${$('tform')}.requestSubmit(); 1`); await sleep(200);
+    const convierte = async () => { await ev(`${$('tform')}.requestSubmit(); 1`); await sleep(200);
       return espera(`!!(${$('wd-res')} && !${$('wd-res')}.hidden || ${$('wd-ocr')}) && !${$('tok')}.disabled && !${$('dtarea')}.open`, 90000); };
     const guarda = async () => { await ev(`${$('tform')}.requestSubmit(); 1`); return espera("!document.querySelector('dialog#dtool[open]')"); };
     const tecla = async (key, code, extra = {}) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code, ...(key === 'Enter' && type === 'keyDown' ? {text: '\r'} : {}), ...extra}); };
@@ -44,8 +44,8 @@ const CONTRASTE = sel => `(()=>{const e=document.querySelector('${sel}'), l=c=>{
     await a.ev("abrirHerr(); pintarHerr('word'); 1");
     ok(await a.ev("[...document.querySelectorAll('.ho')].some(o=>/PDF a Word \\(beta\\)/.test(o.textContent) && o.getAttribute('aria-disabled')!=='true')"), 'Ctrl+K lo encuentra y dice «beta»');
     await a.ev('cerrarHerr(); 1'); await a.abre();
-    ok(await a.ev("!!document.activeElement.closest('#dtool') && document.activeElement.type === 'radio' && document.querySelector('input[name=wd-m]:checked').value === 'editable'"), 'el foco empieza en el primer campo y el modo por defecto es «Editable»');
-    ok(await a.ev(`/beta/i.test(${a.$('wd-opt')}.textContent) && /pueden cambiar/.test(${a.$('wd-opt')}.textContent)`), 'dice que está en beta y sus límites');
+    ok(await a.ev("!!document.activeElement.closest('#dtool') && document.activeElement.type === 'radio' && !document.querySelector('input[name=wd-m]') && !/Igual que/.test(document.querySelector('#dtool').textContent)"), 'el foco empieza en el primer campo y no hay modo «Igual que el PDF»');
+    ok(await a.ev(`/beta/i.test(${a.$('wd-opt')}.textContent) && /puede cambiar/.test(${a.$('wd-opt')}.textContent)`), 'dice que está en beta y sus límites');
     await a.foto('wd-1.png');
     await a.tecla('Enter', 13);
     ok(await a.espera(`!!${a.$('wd-res')} && !${a.$('wd-res')}.hidden && !${a.$('tok')}.disabled`), 'Intro convierte');
@@ -69,16 +69,13 @@ const CONTRASTE = sel => `(()=>{const e=document.querySelector('${sel}'), l=c=>{
       const r=[...d.querySelectorAll('table')].map(t=>[...t.rows].map(f=>[...f.cells].map(c=>c.textContent))); d.remove(); return r})()`);
     ok(v.length === 3 && v[0][1].join('|') === 'Lápiz|10|1,20|12,00' && v[0].length === 4, 'docx-preview: tres tablas con sus celdas ' + JSON.stringify(v[0] && v[0][1]));
   });
-  console.log('imágenes repetidas, enlaces y campos; modo «Igual que el PDF»');
+  console.log('imágenes repetidas, enlaces y campos');
   out = limpia(path.join(trabajo, 'obj'));
   await conApp('word-objetos.pdf', out, async a => {
     await a.abre(); await a.convierte(); await a.guarda(); let g = docx(out), z = await JSZip.loadAsync(g.bytes), doc = await z.file('word/document.xml').async('string');
     ok((doc.match(/<pic:pic>/g) || []).length === 2 && Object.keys(z.files).filter(x => /word\/media\//.test(x)).length === 1, 'imagen repetida: dos veces en la página, una en el zip');
     const e = /<wp:extent cx="(\d+)" cy="(\d+)"/.exec(doc); ok(e && Math.abs(e[1] / e[2] - 1.5) < .02 && Math.abs(e[1] / 12700 - 150) < 2, 'proporción y tamaño de la imagen: ' + (e && [e[1] / 12700, e[2] / 12700]));
     ok(doc.indexOf('<pic:pic>') < doc.indexOf('Entre las dos') && doc.lastIndexOf('<pic:pic>') > doc.indexOf('Entre las dos'), 'cada imagen en su sitio');
-    fs.rmSync(path.join(out, g.nombre));
-    await a.abre(); await a.convierte('igual'); await a.foto('wd-igual.png'); await a.guarda(); g = docx(out); z = await JSZip.loadAsync(g.bytes); doc = await z.file('word/document.xml').async('string');
-    ok(!(await comprobar(g.bytes)).problemas.length && /<w:framePr /.test(doc) && /behindDoc="1"/.test(doc) && /Entre las dos im/.test(doc), 'igual que el PDF: fondo y marcos de posición fija');
   });
   console.log('sin copiar, escaneado, contraseña, cambio de documento, cancelar y 300 páginas');
   await conApp('restringido.pdf', limpia(path.join(trabajo, 'r')), async a => {
@@ -104,7 +101,7 @@ const CONTRASTE = sel => `(()=>{const e=document.querySelector('${sel}'), l=c=>{
   });
   out = limpia(path.join(trabajo, 't30'));
   await conApp('word-30.pdf', out, async a => {
-    for (const modo of ['editable', 'igual']) { await a.abre(); const t = Date.now(); await a.convierte(modo); const s = (Date.now() - t) / 1000; ok(s < 15, `30 páginas (${modo}) en ${s.toFixed(1)} s`); await a.guarda(); }
+    await a.abre(); const t = Date.now(); await a.convierte(); const s = (Date.now() - t) / 1000; ok(s < 15, `30 páginas en ${s.toFixed(1)} s`); await a.guarda();
   });
   console.log(`${n - mal} de ${n} comprobaciones bien. Salida en ${trabajo}`);
 })().catch(e => { console.error(e); process.exit(1); });

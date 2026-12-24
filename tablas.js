@@ -229,6 +229,9 @@
       const lens = multi.flatMap(r => r.celdas.map(c => celdaTexto(c.f).length)), medL = med(lens);
       const palabras = multi.flatMap(r => r.celdas.map(c => celdaTexto(c.f).split(' ').length));
       if (medL > 34 || med(palabras) > 5) continue;       // celdas largas = texto en columnas, no una tabla
+      // columnas estrechas de prosa: ni un dato, y muchas «celdas» que empiezan a mitad de frase
+      const textos = multi.flatMap(r => r.celdas.map(c => celdaTexto(c.f)));
+      if (med(palabras) >= 3 && !textos.some(t => /\d/.test(t)) && textos.filter(t => /^\p{Ll}/u.test(t)).length > textos.length * .4) continue;
       if (cols.some(c => c.x1 - c.x0 > ancho * .5)) continue;
       const llenas = completas.reduce((a, q) => a + q.sp.reduce((n, x, k) => n + (q.v[k] ? x : 0), 0), 0) / (completas.length * cols.length);
       if (llenas < .6) continue;                          // demasiados huecos: no se fía

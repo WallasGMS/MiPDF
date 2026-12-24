@@ -37,6 +37,8 @@
       for (const x of l.f) { const n = x.t.length; pes += n; tam += x.s * n; if (x.b) b += n; if (x.i) it += n; }
       l.s = tam / (pes || 1); l.b = b / (pes || 1); l.i = it / (pes || 1);
       l.x0 = l.f[0].x0; l.x1 = Math.max(...l.f.map(x => x.x1));
+      const grande = l.f.reduce((m, x) => x.s > m.s ? x : m, l.f[0]);   // letra pequeña subida o bajada: superíndice o subíndice
+      for (const x of l.f) { const d = x.y - grande.y; if (x.s <= grande.s * .85 && (d < -grande.s * .15 || d > grande.s * .08)) { x.va = d < 0 ? 'superscript' : 'subscript'; x.sb = grande.s; } else delete x.va; }
     }
     return out;
   }
@@ -49,49 +51,78 @@
   const dePartes = (fs, base) => { const l = {y: base.y, f: fs}; let pes = 0, tam = 0, b = 0, it = 0; for (const x of fs) { const n = x.t.length; pes += n; tam += x.s * n; if (x.b) b += n; if (x.i) it += n; } l.s = tam / (pes || 1); l.b = b / (pes || 1); l.i = it / (pes || 1); l.x0 = fs[0].x0; l.x1 = Math.max(...fs.map(x => x.x1)); return l; };
 
   // ---------- 2. columnas ----------
-  // Devuelve una lista de «elementos de flujo» en orden de lectura: {y, lineas:[...]}; una banda a dos columnas es un solo elemento (izquierda entera y luego derecha).
-  function flujo(ls, w) {
-    if (ls.length < 6) return ls.map(l => ({y: l.y, lineas: [l]}));
-    const info = ls.map(l => ({l, t: trozos(l)}));
-    // candidatos: centros de los huecos anchos entre trozos; gana el que más líneas tienen hueco en esa posición
-    const cand = new Set();
-    for (const q of info) for (let k = 0; k + 1 < q.t.length; k++) {
-      const a = q.t[k].x1, b = q.t[k + 1].x0;
-      if (b - a >= Math.max(10, q.l.s * 1.1)) { const c = (a + b) / 2; if (c > w * .25 && c < w * .75) cand.add(Math.round(c)); }
-    }
-    let mejor = null;
-    for (const c of cand) {
-      let n = 0;
-      for (const q of info) for (let k = 0; k + 1 < q.t.length; k++) if (q.t[k].x1 + 3 <= c && q.t[k + 1].x0 - 3 >= c) { n++; break; }
-      if (!mejor || n > mejor.n) mejor = {c, n};
-    }
-    if (!mejor || mejor.n < 4) return ls.map(l => ({y: l.y, lineas: [l]}));
-    const c = mejor.c;
-    const clase = q => {
-      const izq = q.t.filter(z => z.x1 <= c + 2), der = q.t.filter(z => z.x0 >= c - 2);
-      if (izq.length + der.length < q.t.length) return 'cruza';
-      return izq.length && der.length ? 'split' : izq.length ? 'izq' : 'der';
+  // Orden de lectura. Se buscan franjas verticales vacías con texto a los dos lados que se solapen en altura (no hace falta que compartan línea base):
+  // cada lado se lee entero, uno detrás de otro (tres columnas: se repite dentro de cada lado). Un recuadro estrecho junto al texto principal va al final.
+  // items = trozos de texto y objetos {caja, x0, x1, y0, y1}. -> [{y, l: línea} | {y, obj}] en orden de lectura; info.columnas si hubo reordenación.
+  function ordenar(items, info = {}) {
+    const out = []; let col = 0;
+    const plano = its => {
+      const ls = lineas(its.filter(x => !x.caja)); col++;
+      const Rc = Math.max(...ls.map(l => l.x1));
+      for (const l of ls) {                               // margen derecho de SU columna (para saber si la palabra siguiente cabía)
+        l.Rc = Rc;
+        const xs = ls.filter(o => Math.abs(o.s - l.s) < 1).map(o => o.x1).sort((a, b) => a - b);
+        l.R = xs[Math.min(xs.length - 1, Math.floor(xs.length * (xs.length >= 8 ? .93 : 1)))]; l.col = col;
+        for (const f of l.f) f.R = l.R;
+      }
+      out.push(...[...ls.map(l => ({y: l.y, l})), ...its.filter(x => x.caja).map(b => ({y: b.y0 + 1e-3, obj: b}))].sort((a, b) => a.y - b.y));
     };
-    const cl = info.map(clase), out = [];
-    let i = 0;
-    while (i < ls.length) {
-      if (cl[i] === 'cruza') { out.push({y: ls[i].y, lineas: [ls[i]]}); i++; continue; }
-      let j = i; while (j + 1 < ls.length && cl[j + 1] !== 'cruza') j++;
-      let ini = i, fin = j; while (ini <= fin && cl[ini] !== 'split') ini++; while (fin >= ini && cl[fin] !== 'split') fin--;
-      let splits = 0; for (let k = ini; k <= fin; k++) if (cl[k] === 'split') splits++;
-      if (splits >= 3) {
-        for (let k = i; k < ini; k++) out.push({y: ls[k].y, lineas: [ls[k]]});
-        const L = [], R = [];
-        for (let k = ini; k <= fin; k++) {
-          const q = info[k], izq = q.t.filter(z => z.x1 <= c + 2).flatMap(z => z.f), der = q.t.filter(z => z.x0 >= c - 2).flatMap(z => z.f);
-          if (izq.length) L.push(dePartes(izq, ls[k])); if (der.length) R.push(dePartes(der, ls[k]));
+    const region = (its, nivel) => {
+      const texto = its.filter(x => !x.caja);
+      if (texto.length < 6 || nivel > 3) return plano(its);
+      const segs = [];
+      for (const l of lineas(texto)) { let u = null; for (const f of l.f) { if (u && f.x0 - u.x1 < l.s * .9) { u.f.push(f); u.x1 = Math.max(u.x1, f.x1); } else segs.push(u = {x0: f.x0, x1: f.x1, y: l.y, s: l.s, f: [f]}); } }
+      const s = mediana(segs.map(q => q.s));
+      for (const b of its.filter(x => x.caja)) segs.push({x0: b.x0, x1: b.x1, y: (b.y0 + b.y1) / 2, s: 0, f: [b], caja: true});
+      segs.sort((a, b) => a.y - b.y || a.x0 - b.x0);
+      const minX = Math.min(...segs.map(q => q.x0)), maxX = Math.max(...segs.map(q => q.x1)), total = maxX - minX;
+      const lado = (q, c) => q.x1 <= c + 1 ? 'i' : q.x0 >= c - 1 ? 'd' : 'x';
+      const valida = banda => {                           // ¿los dos lados de esta franja son columnas de texto?
+        const L = banda.i.filter(q => !q.caja), R = banda.d.filter(q => !q.caja);
+        if (L.length < 3 || R.length < 3 || mediana(L.map(q => q.x1 - q.x0)) < s * 7 || mediana(R.map(q => q.x1 - q.x0)) < s * 7) return 0;
+        const solape = Math.min(L[L.length - 1].y, R[R.length - 1].y) - Math.max(L[0].y, R[0].y);
+        const hueco = Math.min(...banda.d.map(q => q.x0)) - Math.max(...banda.i.map(q => q.x1));
+        return solape >= s * 1.8 && hueco >= Math.max(7, s * .8) ? Math.min(L.length, R.length) : 0;
+      };
+      const partir = c => {
+        const partes = []; let b = null;
+        for (const q of segs) { const k = lado(q, c); if (k === 'x') { partes.push({cruza: q}); b = null; } else { if (!b) partes.push(b = {i: [], d: []}); b[k].push(q); } }
+        for (const p of partes) if (p.i) p.n = valida(p);
+        return partes;
+      };
+      let mejor = null;
+      for (const c of new Set(segs.filter(q => !q.caja && q.x0 > minX + s * 6).map(q => Math.round(q.x0 - 2)))) {
+        const partes = partir(c), n = partes.reduce((a, p) => a + (p.n || 0), 0);
+        if (n && (!mejor || n > mejor.n)) mejor = {n, partes};
+      }
+      if (!mejor) return plano(its);
+      let seguido = []; const aparte = [], hayAncho = mejor.partes.some(p => p.cruza && !p.cruza.caja && p.cruza.x1 - p.cruza.x0 > total * .6);
+      const vacia = () => { if (seguido.length) plano(seguido); seguido = []; };
+      for (const p of mejor.partes) {
+        if (p.cruza) { seguido.push(...p.cruza.f); continue; }
+        if (!p.n) { seguido.push(...p.i.flatMap(q => q.f), ...p.d.flatMap(q => q.f)); continue; }
+        const ancho = g => Math.max(...g.map(q => q.x1)) - Math.min(...g.map(q => q.x0)), wi = ancho(p.i), wd = ancho(p.d);
+        info.columnas = true;
+        if (hayAncho && Math.min(wi, wd) < total * .4 && Math.max(wi, wd) > total * .5) {      // recuadro lateral: el texto principal sigue seguido
+          seguido.push(...(wi > wd ? p.i : p.d).flatMap(q => q.f)); aparte.push((wi > wd ? p.d : p.i).flatMap(q => q.f)); info.lateral = true; continue;
         }
-        out.push({y: ls[ini].y, lineas: [...L, ...R], banda: true, partir: L.length});
-        for (let k = fin + 1; k <= j; k++) out.push({y: ls[k].y, lineas: [ls[k]]});
-      } else for (let k = i; k <= j; k++) out.push({y: ls[k].y, lineas: [ls[k]]});
-      i = j + 1;
-    }
+        vacia(); region(p.i.flatMap(q => q.f), nivel + 1); region(p.d.flatMap(q => q.f), nivel + 1);
+      }
+      vacia(); for (const a of aparte) region(a, nivel + 1);
+    };
+    region(items, 0);
     return out;
+  }
+  // ¿queda dudoso el orden? líneas seguidas que saltan de lado casi a la misma altura, o varias líneas con un hueco enorme en medio
+  function ordenDudoso(es) {
+    let saltos = 0, huecos = 0, a = null;
+    for (const e of es) {
+      const l = e.l; if (!l) { a = null; continue; }
+      if (a && Math.abs(a.y - l.y) < l.s * .9 && (l.x0 > a.x1 + l.s || a.x0 > l.x1 + l.s)) saltos++;
+      if (l.f.some((f, i) => i && f.x0 - l.f[i - 1].x1 > l.s * 2.5 && f.x0 - l.f[0].x0 > l.s * 8 && l.f[i - 1].x1 - l.f[0].x0 > l.s * 8)) huecos++;
+      a = l;
+    }
+    return saltos >= 2 || huecos >= 3;
   }
 
   // ---------- 3. tamaños de letra: cuerpo y títulos ----------
@@ -160,31 +191,29 @@
     return fs;
   }
 
-  function bloquesPagina(pag, ls, ctx, opts) {
-    const bl = [];
+  function bloquesPagina(pag, entradas, ctx) {
+    const bl = [], opts = ctx.opts;
     const yAnt = {v: null};
-    const flu = flujo(ls, pag.w);
-    // tablas y flujo en orden vertical
-    const elems = flu.map(e => ({y: e.y, e}));
-    for (const t of ctx.tablas) elems.push({y: t.y0 + 1e-3, t});
-    for (const im of ctx.imgs) elems.push({y: im.y0, im});
-    elems.sort((a, b) => a.y - b.y);
-    let pdist = ctx.dist;                                // distancia normal entre líneas del cuerpo
-    for (const el of elems) {
-      if (el.t) {
-        const t = el.t;
+    const pdist = ctx.dist;                              // distancia normal entre líneas del cuerpo
+    // ¿la primera palabra de esta línea cabía al final de la anterior? Entonces el salto fue a propósito
+    const cabia = (a, l, R = a.R) => { const f = l.f[0], palabra = f.t.trim().split(/\s+/)[0].length + 1; return a.x1 + (f.x1 - f.x0) * palabra / Math.max(1, f.t.length) < R - l.s; };
+    for (const el of entradas) {
+      if (el.obj && el.obj.tabla) {
+        const t = el.obj.tabla;
         bl.push({tipo: 'tabla', x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, filas: t.filas.map(f => f.map(c => c.t)), spans: t.filas.map(f => f.map(c => c.span)), conLineas: t.conLineas,
           lim: t.lim, rs: t.filas.map(f => f.map(c => c.rs || 1)), ids: t.filas.map(f => f.map(c => c.ids))}); yAnt.v = null; continue;
       }
-      if (el.im) { bl.push({tipo: 'img', x0: el.im.x0, y0: el.im.y0, x1: el.im.x1, y1: el.im.y1, archivo: el.im.archivo || null}); yAnt.v = null; continue; }
-      for (const l of el.e.lineas) {
+      if (el.obj) { const im = el.obj.img; bl.push({tipo: 'img', x0: im.x0, y0: im.y0, x1: im.x1, y1: im.y1, archivo: im.archivo || null}); yAnt.v = null; continue; }
+      {
+        const l = el.l;
         const texto = textoLinea(l), niv = ctx.nivel(l.s);
         const prev = bl[bl.length - 1];
         const gap = yAnt.v === null ? Infinity : l.y - yAnt.v;
         const nuevaLinea = fs => fs.map((x, k) => k === 0 ? {...x, nl: true} : x);
         if (niv && texto.length <= 160 && !(opts.soloTitulosCortos && /[.]$/.test(texto) && texto.length > 80)) {
-          if (prev && prev.tipo === 'h' && prev.nivel === niv && gap < l.s * 1.7) { prev.frags.push(...nuevaLinea(l.f)); prev.y1 = l.y; }
-          else bl.push({tipo: 'h', nivel: niv, x0: l.x0, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: l.f.map(x => ({...x})), s: l.s});
+          // dos líneas grandes son el mismo título solo si la primera no tenía sitio para seguir (y la segunda no es un apartado numerado)
+          if (prev && prev.tipo === 'h' && prev.nivel === niv && gap > 0 && gap < l.s * 1.7 && prev.col === l.col && !/^\d{1,3}[.)]\s/.test(texto) && !cabia(prev.ult, l, l.Rc)) { prev.frags.push(...nuevaLinea(l.f)); prev.y1 = l.y; prev.ult = l; }
+          else bl.push({tipo: 'h', nivel: niv, x0: l.x0, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: l.f.map(x => ({...x})), s: l.s, col: l.col, ult: l});
           yAnt.v = l.y; continue;
         }
         const mc = marcaDe(texto);
@@ -192,16 +221,17 @@
           const fs = sinMarca(l, mc.largo);
           if (fs.length) {
             const xt = fs[0].x0;
-            bl.push({tipo: 'li', orig: texto.slice(0, mc.largo).trim(), marca: mc.tipo === 'b' ? 'b' : mc.valor, mtipo: mc.tipo, x0: l.x0, xt, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: fs, s: l.s});
+            bl.push({tipo: 'li', col: l.col, ult: l, orig: texto.slice(0, mc.largo).trim(), marca: mc.tipo === 'b' ? 'b' : mc.valor, mtipo: mc.tipo, x0: l.x0, xt, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: fs, s: l.s});
             yAnt.v = l.y; continue;
           }
         }
         // ¿continúa el bloque anterior?
         const normal = pdist || l.s * 1.5;
-        const sigue = prev && (prev.tipo === 'p' || prev.tipo === 'li') && Math.abs(prev.s - l.s) < 1 && gap <= normal * 1.35 &&
+        const sigue = prev && (prev.tipo === 'p' || prev.tipo === 'li') && Math.abs(prev.s - l.s) < 1 && gap <= normal * 1.35 && gap > 0 && prev.col === l.col &&
+          !(/[.!?:]["»”)]?$/.test(textoLinea(prev.ult)) && cabia(prev.ult, l)) &&
           (prev.tipo === 'li' ? l.x0 >= prev.xt - l.s * .8 : l.x0 - (prev.xl === undefined ? prev.x0 : prev.xl) < l.s * 1.6);
-        if (sigue) { prev.frags.push(...nuevaLinea(l.f)); prev.y1 = l.y; prev.x1 = Math.max(prev.x1, l.x1); prev.xl = l.x0; }
-        else bl.push({tipo: 'p', x0: l.x0, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: l.f.map(x => ({...x})), s: l.s, xl: l.x0});
+        if (sigue) { prev.frags.push(...nuevaLinea(l.f)); prev.y1 = l.y; prev.x1 = Math.max(prev.x1, l.x1); prev.xl = l.x0; prev.ult = l; }
+        else bl.push({tipo: 'p', x0: l.x0, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: l.f.map(x => ({...x})), s: l.s, xl: l.x0, col: l.col, ult: l});
         yAnt.v = l.y;
       }
     }
@@ -221,7 +251,11 @@
       if (!o.tablas || typeof TAB === 'undefined') return {tablas: [], usados: new Set()};
       return TAB.detectar(lsPag[k].f, p.segs || [], p.w);
     });
-    const lineasPag = paginas.map((p, k) => lineas(lsPag[k].f.filter(x => !tabs[k].usados.has(x.id))));
+    const infos = paginas.map(() => ({}));
+    const ordenPag = paginas.map((p, k) => ordenar([...lsPag[k].f.filter(x => !tabs[k].usados.has(x.id)),
+      ...tabs[k].tablas.map(t => ({caja: true, tabla: t, x0: t.x0, x1: t.x1, y0: t.y0, y1: t.y1})),
+      ...(p.imgs || []).map(im => ({caja: true, img: im, x0: im.x0, x1: im.x1, y0: im.y0, y1: im.y1}))], infos[k]));
+    const lineasPag = ordenPag.map(es => es.filter(e => e.l).map(e => e.l));
     const tm = tamanos(lineasPag), cuerpo = tm.cuerpo;
     const quitar = o.encabezados ? repetidos(paginas, lineasPag, cuerpo) : paginas.map(() => new Set());
     // distancia normal entre líneas del cuerpo (mediana de las separaciones menores de 2,5 veces el tamaño)
@@ -229,11 +263,11 @@
     lineasPag.forEach((ls, k) => { const q = ls.filter(l => !quitar[k].has(l) && Math.abs(l.s - cuerpo) < 1); for (let i = 1; i < q.length; i++) { const d = q[i].y - q[i - 1].y; if (d > 0 && d < q[i].s * 2.6) ds.push(d); } });
     const dist = mediana(ds) || cuerpo * 1.4;
     const res = paginas.map((p, k) => {
-      const ls = lineasPag[k].filter(l => !quitar[k].has(l));
-      const ctx = {tablas: tabs[k].tablas, imgs: p.imgs || [], nivel: tm.nivel, dist};
-      const res1 = {n: p.n, w: p.w, h: p.h, bloques: bloquesPagina(p, ls, ctx, o)};
+      const es = ordenPag[k].filter(e => !e.l || !quitar[k].has(e.l));
+      const ctx = {opts: o, nivel: tm.nivel, dist};
+      const res1 = {n: p.n, w: p.w, h: p.h, bloques: bloquesPagina(p, es, ctx), columnas: !!infos[k].columnas, lateral: !!infos[k].lateral, dudoso: ordenDudoso(es)};
       if (o.porPaginas) {
-        res1.fuera = lineasPag[k].filter(l => quitar[k].has(l)); res1.columnas = flujo(ls, p.w).some(e => e.banda);
+        res1.fuera = lineasPag[k].filter(l => quitar[k].has(l));
         const porId = new Map(lsPag[k].f.map(f => [f.id, f]));
         for (const b of res1.bloques) if (b.tipo === 'tabla') b.celdas = b.ids.map(f => f.map(c => c.map(id => porId.get(id))));
       }
@@ -251,19 +285,27 @@
   };
 
   // ---------- 6. texto de un párrafo ----------
-  function unir(frags, md) {
+  // conservar = Set de palabras del documento (PDF a Word): un guion de fin de línea solo se quita si la palabra unida aparece entera en otro sitio
+  function unir(frags, md, conservar) {
     // devuelve [{t, b, i, url}] ya con los espacios y los guiones de fin de línea resueltos
-    const out = []; let acum = '';
+    const out = []; let acum = '', blando = false; out.unidas = []; out.guardadas = [];
     for (const x of frags) {
       let t = x.t.replace(/\u00AD/g, '');
       const prev = out[out.length - 1];
       if (prev) {
         if (x.nl) {
-          if (/\p{L}-$/u.test(acum) && MIN.test(t.trimStart()) && !/\s$/.test(acum)) { out.guiones = (out.guiones || 0) + 1; prev.t = prev.t.replace(/-$/, ''); acum = acum.replace(/-$/, ''); t = t.trimStart(); }
-          else if (!/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
+          const partida = /\p{L}-$/u.test(acum) && MIN.test(t.trimStart()) && !/\s$/.test(acum);
+          if (partida || (blando && MIN.test(t.trimStart()))) {
+            const palabra = /[\p{L}-]*$/u.exec(acum.replace(/-$/, ''))[0] + /^[\p{L}]*/u.exec(t.trimStart())[0];
+            t = t.trimStart();
+            const silaba = /^(\p{L}{1,2}|[cs]i[óo]n(es)?|mente|mientos?|dad(es)?)(?![\p{L}-])/u.test(t);   // «-ción», «-do», «-mente»: partición de sílaba segura
+            if (partida && !blando && conservar && !silaba && !conservar.has(palabra.toLowerCase())) { const r = /[\p{L}-]*-$/u.exec(acum)[0] + /^[\p{L}]*/u.exec(t)[0]; out.guardadas.push(r); }
+            else { if (partida) { prev.t = prev.t.replace(/-$/, ''); acum = acum.replace(/-$/, ''); } out.unidas.push(palabra); out.guiones = (out.guiones || 0) + 1; }
+          } else if (!/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
         } else if (x.x0 - prev.x1 > x.s * .15 && !/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
       }
-      acum += t; out.push({t, b: !!x.b, i: !!x.i, url: x.url || null, x1: x.x1, s: x.s, c: x.c, fam: x.fam});
+      blando = /\u00AD\s*$/.test(x.t);
+      acum += t; out.push({t, b: !!x.b, i: !!x.i, url: x.url || null, x1: x.x1, s: x.va ? x.sb : x.s, c: x.c, fam: x.fam, va: x.va});
     }
     return out;
   }
@@ -379,6 +421,12 @@
       if ((rot || s < 3) && !op.todo) continue;                                   // «todo» (PDF a Word): nada se descarta
       const f = fuente(it.fontName);
       frags.push({t: it.str.replace(/\u0000/g, '\ufffd'), x0: m[4], x1: m[4] + it.width * (vp.scale || 1), y: m[5], s, b: f.b, i: f.i, fam: f.fam, ...(rot ? {rot: true} : {})});
+    }
+    // negrita «falsa»: el mismo texto dibujado dos veces casi en el mismo sitio. Se queda uno, en negrita
+    const puestos = new Map();
+    for (let i = 0; i < frags.length; i++) {
+      const f = frags[i], cerca = (puestos.get(f.t) || []).find(g => Math.abs(g.x0 - f.x0) < Math.max(.8, f.s * .12) && Math.abs(g.y - f.y) < Math.max(.8, f.s * .12));
+      if (cerca) { cerca.b = true; frags.splice(i, 1); i--; } else (puestos.get(f.t) || puestos.set(f.t, []).get(f.t)).push(f);
     }
     // trazos rectos e imágenes
     const segs = [], imgs = [];
