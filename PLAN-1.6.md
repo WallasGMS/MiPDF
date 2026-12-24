@@ -522,12 +522,12 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 #### T12 · PDF a Word (beta, se dice en la interfaz)
 - Usa `docx` (MIT, ~500 KB) y los detectores de T9 y T11.
 - Modo **«Editable»** (por defecto): párrafos reconstruidos, títulos como estilos Título 1–3, negrita/cursiva/tamaño/color, alineación, listas reales, tablas reales, imágenes en su sitio (en línea), un salto de sección por página con el tamaño de cada página, y encabezados y pies repetidos como encabezado/pie de Word.
-- Modo **«Igual que el PDF»**: cada bloque en un cuadro de texto con posición absoluta sobre la página (se ve casi idéntico, pero es más incómodo de editar).
+- Modo **«Igual que el PDF»** (NO sale en la 1.7.0, ver «Pendiente»): cada bloque en un cuadro de texto con posición absoluta sobre la página (se ve casi idéntico, pero es más incómodo de editar).
 - PDF escaneado → OCR antes (botón).
 - **Aceptación**: `texto.pdf` → .docx que docx-preview (T10) vuelve a mostrar con el mismo orden, títulos y tabla; se abre sin reparación en Google Docs/LibreOffice (prueba manual); 30 páginas en < 15 s. Nota honesta: 7–8. Si Opus no le da ≥ 8,5, se publica con la etiqueta «beta» y un texto de límites en el diálogo: «Los diseños complejos (columnas, cuadros, formularios) pueden cambiar».
 
 **Hecho (T12)** (rama `convertir-1.7`)
-- «PDF a Word (beta)» en Ctrl+K (`word.js`, `word-nucleo.js`; carga perezosa). Modos «Editable» (por defecto) e «Igual que el PDF»; páginas: una, todas o rango.
+- «PDF a Word (beta)» en Ctrl+K (`word.js`, `word-nucleo.js`; carga perezosa). Solo el modo «Editable» (el núcleo `WN.igual` sigue en `word-nucleo.js` y en `word-prueba`, sin ninguna ruta de usuario); páginas: una, todas o rango.
 - **Sin la biblioteca `docx`**: el .docx se escribe a mano con JSZip, como el .pptx. Motivos: ninguna dependencia nueva (0 bytes; la biblioteca habría añadido cientos de KB), control de cada carácter (es la prueba de integridad), y los marcos de posición fija, las secciones y los encabezados por página salen directos. Los cuadros del modo «Igual que el PDF» son marcos de párrafo (`w:framePr`) sobre la página dibujada sin texto.
 - Editable: títulos 1–3, párrafos (saltos de línea intencionados incluidos), negrita, cursiva, tamaño, familia, color aproximado, alineación, listas reales con su misma marca, tablas reales con combinadas, imágenes en línea con su proporción (una sola copia en el zip), una sección por página con su tamaño, encabezado y pie por página con su texto exacto, enlaces solo http, https y mailto.
 - El texto girado, los campos rellenos y los cuadros de texto pasan como texto, con aviso. Antes de guardar se muestran los avisos, y una comprobación cuenta las letras de cada página: si no coinciden, lo dice. Escaneado → botón de OCR; sin permiso de copiar → no deja; con contraseña → avisa.
@@ -538,7 +538,17 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - La comprobación de texto ignora espacios y guiones: no detecta una palabra mal separada ni el orden. Las columnas quedan una detrás de otra; los recuadros, fondos y dibujos no se copian en «Editable».
 - El color se toma de la página dibujada (aproximado); el texto claro sobre fondo oscuro queda en negro. La fuente es Arial, Times New Roman o Courier New: los saltos de línea pueden variar.
 - Las imágenes de página completa no se copian. Los sellos y otras anotaciones gráficas tampoco. Imágenes CMYK pueden verse con otros colores.
-- Las palabras partidas con guion al final de línea se unen (se dice cuántas).
+- Guion al final de línea: se quita si la palabra aparece entera en otro sitio del documento, si el segundo trozo es claramente media palabra («-ción», «-do», «-mente») o si es un guion blando; si no se puede saber, se conserva («franco-alemán», pero también algún «cientí-ficos»). El aviso lista ambas. Markdown sigue uniendo siempre.
+- Columnas: se detectan por la franja vertical vacía y el solape de los bloques; cada columna se lee entera, los recuadros laterales van al final y, si el orden queda dudoso, se avisa. Dos bloques de dos líneas uno al lado del otro (firmas) se leen línea a línea sin aviso.
+- El texto que no se veía (invisible, del color del fondo o tapado) pasa a Word y se avisa; la capa de OCR sobre una imagen no avisa.
+- Sin hacer: aviso de caja de color que no se copia y de viñetas dibujadas.
+
+**Pendiente para recuperar «Igual que el PDF»**
+- Un marco por celda o bloque: `WN.igual` y `MDX.trozos` juntan celdas vecinas (1,8 % de los trozos quedan a más de 12 pt de su sitio).
+- Los campos de formulario se dibujan dos veces (en el fondo y en el marco).
+- Se pierde el color (texto blanco sobre azul).
+- Ajustar el ancho del texto al del PDF (otra fuente).
+- Verlo en Word real (docx-preview no coloca los marcos).
 
 #### T13 · PDF a PDF/A (PDF/A-2b, el más compatible)
 - Pasos (`pdfa.js`):

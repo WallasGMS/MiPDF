@@ -111,6 +111,17 @@ async function generarWord(out, guardar) {
     p.drawRectangle({x: 55, y: 400, width: 300, height: 20, color: rgb(.1, .1, .4)}); T(p, 'Cabecera clara sobre azul.', 66, 406, 11, k.f, {color: rgb(1, 1, 1)});
     guardar('word-fiel.pdf', await k.d.save()); }
 
+  { // capa de OCR: texto invisible encima de una imagen con «tinta» (aquí, rayas). No debe avisar de texto oculto
+    const k = await nuevo(), p = k.d.addPage([595, 842]), w = 300, h = 20;
+    const rayas = png(w, h, [0, 0, 0]);                  // se rehace con columnas alternas
+    const crudo = Buffer.concat(Array(h).fill(Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({length: w}, (_, x) => (x >> 1) % 2 ? [20, 20, 20] : [250, 250, 250]).flat())])));
+    const idat = zlib.deflateSync(crudo), i = rayas.indexOf('IDAT'), largo = Buffer.alloc(4); largo.writeUInt32BE(idat.length);
+    const crc = b => { let c, x = 0xffffffff; for (const v of b) { c = (x ^ v) & 255; for (let n = 0; n < 8; n++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; x = c ^ (x >>> 8); } return (x ^ 0xffffffff) >>> 0; };
+    const c = Buffer.alloc(4); c.writeUInt32BE(crc(Buffer.concat([Buffer.from('IDAT'), idat])));
+    const img = await k.d.embedPng(Buffer.concat([rayas.subarray(0, i - 4), largo, Buffer.from('IDAT'), idat, c, rayas.subarray(rayas.indexOf('IEND') - 4)]));
+    p.drawImage(img, {x: 55, y: 695, width: 300, height: 20}); T(p, 'palabras reconocidas del escaneo', 60, 700, 11, k.f, {opacity: 0});
+    guardar('word-capa-ocr.pdf', await k.d.save()); }
+
   { // 30 páginas con de todo un poco, para medir el tiempo
     const k = await nuevo(), img = await k.d.embedPng(png(40, 30, [200, 90, 30]));
     for (let n = 1; n <= 30; n++) {

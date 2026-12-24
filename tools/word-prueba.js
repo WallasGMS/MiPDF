@@ -103,8 +103,9 @@ async function convertir(doc, modo, imagenes = []) {
       const r = await convertir(await abre(f), 'editable'), w = await escrito(r.bytes), o = orden(textoDe(w.doc)), md = orden(MDX.aMarkdown(MDX.analizar(r.pags.map(p => ({...p})), {}), {}));
       const tablas = (w.doc.match(/<w:tbl>/g) || []).length, seguro = r.avisos.some(a => /una columna detrás de otra|va al final/.test(a)), duda = r.avisos.some(a => /mezclado/.test(a));
       console.log(`${f}: ${o.n} palabras, ${o.saltos} saltos en Word, ${md.saltos} en Markdown${tablas ? ', ' + tablas + ' tablas' : ''}${duda ? ', aviso de duda' : ''}`);
-      ok(o.n === o.max && o.saltos <= (/izq/.test(f) ? 1 : 0) && md.saltos <= (/izq/.test(f) ? 1 : 0) && !tablas, `${f}: orden de lectura`);
+      ok(o.n === o.max && o.saltos <= (/izq/.test(f) ? 1 : 0) && md.saltos <= (/izq/.test(f) ? 1 : 0) && (!tablas || /flota/.test(f)), `${f}: orden de lectura`);
       ok(seguro && !duda, `${f}: aviso de columnas`);
+      if (!/lateral|flota|parrafos|html/.test(f)) ok((w.doc.match(/<w:br\/>/g) || []).length <= 3, `${f}: sin saltos de línea dentro de las columnas (${(w.doc.match(/<w:br\/>/g) || []).length})`);
     } }
   { const r = await convertir(await abre('word-fiel.pdf'), 'editable'), w = await escrito(r.bytes), t = textoDe(w.doc);
     ok((w.doc.match(/<w:pStyle w:val="Ttulo\d"\/>/g) || []).length === 2, 'título y apartado numerado, separados');

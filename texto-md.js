@@ -110,7 +110,13 @@
       }
       vacia(); for (const a of aparte) region(a, nivel + 1);
     };
-    region(items, 0);
+    // un recuadro con borde (tabla de una sola columna) al lado del texto, con el texto rodeándolo: va al final, sin partir los párrafos
+    const texto = items.filter(x => !x.caja), ancho = texto.length ? Math.max(...texto.map(x => x.x1)) - Math.min(...texto.map(x => x.x0)) : 0;
+    const flota = items.filter(b => b.tabla && b.tabla.filas.every(f => f.length === 1) && b.x1 - b.x0 < ancho * .5 &&
+      texto.filter(f => f.y > b.y0 && f.y < b.y1 && (f.x1 <= b.x0 + 1 || f.x0 >= b.x1 - 1)).length >= 3);
+    if (flota.length) info.columnas = info.lateral = true;
+    region(items.filter(x => !flota.includes(x)), 0);
+    for (const b of flota) out.push({y: b.y0, obj: b});
     return out;
   }
   // ¿queda dudoso el orden? líneas seguidas que saltan de lado casi a la misma altura, o varias líneas con un hueco enorme en medio

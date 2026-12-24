@@ -77,6 +77,24 @@ const CONTRASTE = sel => `(()=>{const e=document.querySelector('${sel}'), l=c=>{
     const e = /<wp:extent cx="(\d+)" cy="(\d+)"/.exec(doc); ok(e && Math.abs(e[1] / e[2] - 1.5) < .02 && Math.abs(e[1] / 12700 - 150) < 2, 'proporción y tamaño de la imagen: ' + (e && [e[1] / 12700, e[2] / 12700]));
     ok(doc.indexOf('<pic:pic>') < doc.indexOf('Entre las dos') && doc.lastIndexOf('<pic:pic>') > doc.indexOf('Entre las dos'), 'cada imagen en su sitio');
   });
+  console.log('imágenes en cada página, texto que no se veía y columnas de HTML');
+  out = limpia(path.join(trabajo, 'logo'));
+  await conApp('word-logo.pdf', out, async a => {
+    await a.abre(); await a.convierte(); await a.guarda(); const g = docx(out), z = await JSZip.loadAsync(g.bytes), doc = await z.file('word/document.xml').async('string');
+    const porPag = doc.split(/(?<=<\/w:sectPr>(?:(?!<\/w:p>)[\s\S])*<\/w:p>)/).slice(0, 3).map(x => (x.match(/<pic:pic>/g) || []).length), medios = Object.keys(z.files).filter(x => /word\/media\//.test(x)).length;
+    ok(porPag.join() === '1,3,1' && medios === 2 && !(await comprobar(g.bytes)).problemas.length, `logo en todas las páginas: ${porPag} imágenes por página, ${medios} en el zip`);
+    const md = await a.ev(`(async()=>{const d=await pdfjsLib.getDocument({data:bytes.slice()}).promise; const m=[]; for(let i=1;i<=3;i++){const x=await MDX.modelo(await d.getPage(i),pdfjsLib); x.n=i; m.push(x)}
+      await cvImagenes(d,bytes,[0,1,2],m,()=>false); return MDX.aMarkdown(MDX.analizar(m,{}),{carpetaImg:'imagenes'})})()`);
+    ok((md.match(/!\[/g) || []).length >= 5, 'Markdown: también en cada página (' + (md.match(/!\[/g) || []).length + ')');
+  });
+  await conApp('word-fiel.pdf', limpia(path.join(trabajo, 'fiel')), async a => {
+    await a.abre(); await a.convierte(); const t = await a.ev(`${a.$('wd-avisos')}.textContent`);
+    ok(/no se veía/.test(t) && /secreto en blanco/.test(t) && /clave tapada/.test(t) && !/no se veía[^.]*(Cabecera|Negrita|Informe)/.test(t), 'avisa del texto invisible y del tapado: ' + t.slice(0, 200));
+    ok(/franco-alemán/.test(t) && /información/.test(t), 'lista las palabras unidas y las que conservan el guion');
+  });
+  await conApp('word-capa-ocr.pdf', limpia(path.join(trabajo, 'capa')), async a => {
+    await a.abre(); await a.convierte(); ok(!/no se veía/.test(await a.ev(`${a.$('wd-avisos')}.textContent`)), 'capa de OCR sobre una imagen: sin alarma');
+  });
   console.log('sin copiar, escaneado, contraseña, cambio de documento, cancelar y 300 páginas');
   await conApp('restringido.pdf', limpia(path.join(trabajo, 'r')), async a => {
     await a.ev('wordCmd(); 1'); await sleep(1500);
