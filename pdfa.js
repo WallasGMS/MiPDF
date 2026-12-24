@@ -117,6 +117,28 @@ const PDFA = (() => {
     }
     return o;
   }
+  const NO_SE_VE = 1 | 2 | 32;                            // Invisible, Hidden, NoView
+  const FILTROS = new Set(['FlateDecode', 'DCTDecode', 'CCITTFaxDecode', 'JBIG2Decode', 'JPXDecode', 'RunLengthDecode', 'ASCIIHexDecode', 'ASCII85Decode', 'LZWDecode']);
+  const FILTROS_LINEA = new Set(['Fl', 'FlateDecode', 'AHx', 'ASCIIHexDecode', 'A85', 'ASCII85Decode', 'RL', 'RunLengthDecode', 'CCF', 'CCITTFaxDecode', 'DCT', 'DCTDecode']);
+  // un operando de un content stream con un entero o un nombre fuera de los límites (6.1.13)
+  const fueraDeLimite = t => {
+    if (t.length < 10) return false;
+    const sin = t.replace(/\((?:\\[\s\S]|[^\\()])*\)/g, ' ').replace(/<[0-9a-fA-F\s]*>/g, ' ');
+    if ((sin.match(/\/[^\s\/\[\]<>()]+/g) || []).some(n => n.length > 128)) return true;
+    return (sin.replace(/\/[^\s\/\[\]<>()]+/g, ' ').match(/[-+]?\d*\.?\d+/g) || []).some(n => n.includes('.') ? Math.abs(+n) > 3.403e38 : Math.abs(+n) > 2147483647);
+  };
+  // ¿qué tiene de malo este perfil ICC? Solo se aceptan los de gris y RGB bien formados.
+  function perfilMalo(b, n) {
+    const s = (a, z) => String.fromCharCode(...b.subarray(a, z));
+    if (b.length < 132 || s(36, 40) !== 'acsp' || (b[8] !== 2 && b[8] !== 4)) return 'perfil ICC dañado o no admitido';
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tam = v.getUint32(0), cuantas = v.getUint32(128), color = s(16, 20);
+    if (tam > b.length || tam < 132 || 132 + cuantas * 12 > b.length) return 'perfil ICC dañado';
+    for (let i = 0; i < cuantas; i++) if (v.getUint32(136 + i * 12) + v.getUint32(140 + i * 12) > b.length) return 'perfil ICC dañado';
+    if (!['scnr', 'mntr', 'prtr', 'spac'].includes(s(12, 16))) return 'perfil ICC de una clase no admitida';
+    if (color === 'CMYK') return 'usa CMYK con perfil, que Mi PDF no sabe comprobar';
+    if (!(color === 'GRAY' && n === 1) && !(color === 'RGB ' && n === 3)) return `perfil ICC que Mi PDF no sabe comprobar (${color.trim()})`;
+    return '';
+  }
   const hexMal = h => /[^0-9a-fA-F\s]/.test(h) || h.replace(/\s/g, '').length % 2 === 1;
   const utf8 = n => { try { new TextDecoder('utf-8', {fatal: true}).decode(Uint8Array.from(n.asString().slice(1).replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), c => c.charCodeAt(0))); return true; } catch { return false; } };
   const decNom = t => t.slice(1).replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
@@ -136,7 +158,7 @@ const PDFA = (() => {
     const separaciones = new Map();
 
     const espacio = (cs, res, pag, via = 'imagen', hondo = 0) => {   // ¿este espacio de color vale?
-      const o = cx.lookup(cs); if (hondo > 8 || !o) return;
+      const o = cx.lookup(cs); if (hondo > 8 || !o) return falla('color', pag, 'un espacio de color que no se puede leer', via);
       if (o instanceof U.PDFName) {
         const n = nom(o);
         if (n === 'DeviceCMYK' || n === 'CMYK') { if (!(de(cx, dic(de(cx, res, 'ColorSpace')), 'DefaultCMYK'))) falla('color', pag, 'usa CMYK sin perfil (DeviceCMYK)', via); return; }
@@ -148,7 +170,7 @@ const PDFA = (() => {
       const a = arr(o), t = nom(cx.lookup(a[0]));
       if (t === 'ICCBased') {
         const s = cx.lookup(a[1]);
-        try { const b = U.datos(s); if (b.length < 128 || b[8] > 4) falla('color', pag, 'perfil ICC no admitido', via); else if (latin1(b.subarray(16, 20)) === 'CMYK') falla('color', pag, 'usa CMYK con perfil, que Mi PDF no sabe comprobar', via); } catch { falla('color', pag, 'perfil ICC ilegible', via); }
+        try { const m = perfilMalo(U.datos(s), num(de(cx, dic(s), 'N'))); if (m) falla('color', pag, m, via); } catch { falla('color', pag, 'perfil ICC ilegible', via); }
       } else if (t === 'Indexed' || t === 'I') espacio(a[1], res, pag, via, hondo + 1);
       else if (t === 'Pattern') { if (a[1]) espacio(a[1], res, pag, via, hondo + 1); }
       else if (t === 'Separation') {
@@ -157,7 +179,8 @@ const PDFA = (() => {
         if (separaciones.has(nombre) && separaciones.get(nombre) !== forma) falla('color', pag, `la tinta «${nombre}» está definida de dos maneras`, via); else separaciones.set(nombre, forma);
         espacio(a[2], res, pag, via, hondo + 1);
       } else if (t === 'DeviceN') falla('color', pag, 'usa un espacio de color DeviceN, que Mi PDF no sabe comprobar', via);
-      else if (t !== 'CalGray' && t !== 'CalRGB' && t !== 'Lab') falla('color', pag, `espacio de color desconocido (${t})`, via);
+      else if (t === 'CalGray' || t === 'CalRGB' || t === 'Lab') { if (arr(de(cx, dic(cx.lookup(a[1])), 'WhitePoint')).length !== 3) falla('color', pag, `espacio de color ${t} mal formado`, via); }
+      else falla('color', pag, `espacio de color desconocido (${t})`, via);
     };
 
     const estadoGrafico = (g, res, pag, via) => {
@@ -168,7 +191,8 @@ const PDFA = (() => {
       quita(g, 'HT', 'estado', pag, 'Se quitaron ajustes de semitono (HT)');
       const ri = de(cx, g, 'RI'); if (ri && !INTENTOS.has(nom(ri))) arregla('estado', pag, 'Se quitó una intención de color no admitida', () => g.delete(N('RI')));
       const bm = de(cx, g, 'BM'); if (bm) for (const m of (bm instanceof U.PDFArray ? arr(bm).map(x => cx.lookup(x)) : [bm])) if (!FUSION.has(nom(m))) falla('transparencia', pag, 'modo de fusión no admitido', via);
-      const sm = dic(de(cx, g, 'SMask')); if (sm) { quita(sm, 'TR', 'estado', pag, 'Se quitaron funciones de transferencia (TR)'); if (sm.get(N('G'))) formulario(sm.get(N('G')), res, pag, via); }
+      const sm = dic(de(cx, g, 'SMask')); if (sm) { quita(sm, 'TR', 'estado', pag, 'Se quitaron funciones de transferencia (TR)'); if (!['Alpha', 'Luminosity'].includes(nom(de(cx, sm, 'S'))) || !sm.get(N('G'))) falla('transparencia', pag, 'una máscara de transparencia mal formada', via); else formulario(sm.get(N('G')), res, pag, via); }
+      else { const v = de(cx, g, 'SMask'); if (v && nom(v) !== 'None') falla('transparencia', pag, 'una máscara de transparencia que no sé comprobar', via); }
       const f = arr(de(cx, g, 'Font')); if (f.length) falla('contenido', pag, 'fija la fuente desde el estado gráfico, que Mi PDF no sabe comprobar', via);
     };
 
@@ -178,7 +202,10 @@ const PDFA = (() => {
       quita(d, 'OPI', 'imagenes', pag, 'Se quitó información OPI');
       const i = de(cx, d, 'Intent'); if (i && !INTENTOS.has(nom(i))) arregla('imagenes', pag, 'Se quitó una intención de color no admitida', () => d.delete(N('Intent')));
       if (filtros(cx, d).includes('JPXDecode')) falla('imagenes', pag, 'lleva una imagen JPEG 2000, que Mi PDF no sabe comprobar', via);
-      if (String(de(cx, d, 'ImageMask')) !== 'true' && d.get(N('ColorSpace'))) espacio(d.get(N('ColorSpace')), res, pag, via);
+      if (String(de(cx, d, 'ImageMask')) !== 'true') {
+        if (!d.get(N('ColorSpace'))) { if (!filtros(cx, d).includes('JPXDecode')) falla('imagenes', pag, 'una imagen sin espacio de color', via); } else espacio(d.get(N('ColorSpace')), res, pag, via);
+        if (![1, 2, 4, 8, 16].includes(num(de(cx, d, 'BitsPerComponent')))) falla('imagenes', pag, 'una imagen con una profundidad de color no admitida', via);
+      }
       const sm = dic(de(cx, d, 'SMask')); if (sm) imagen(sm, res, pag, via);
     };
 
@@ -186,7 +213,9 @@ const PDFA = (() => {
       const s = cx.lookup(ref); if (!(s instanceof U.PDFStream)) return falla('contenido', pag, 'nombra un objeto que no existe', via);
       const d = s.dict, st = nom(de(cx, d, 'Subtype'));
       if (st === 'Image') return imagen(d, resPadre, pag, via);
-      if (st === 'PS') return falla('xobjects', pag, 'lleva un XObject PostScript', via);
+      if (st !== 'Form') return falla('xobjects', pag, st === 'PS' ? 'lleva un XObject PostScript' : 'lleva un objeto gráfico que no sé comprobar', via);
+      // un formulario sin recursos propios usa los de quien lo llama: se le copian
+      if (!d.get(N('Resources')) && resPadre && arreglar) { d.set(N('Resources'), resPadre); cambios.add('Se copiaron los recursos heredados a cada página o formulario'); }
       quita(d, 'PS', 'xobjects', pag, 'Se quitó PostScript incrustado');
       if (nom(de(cx, d, 'Subtype2')) === 'PS') arregla('xobjects', pag, 'Se quitó PostScript incrustado', () => d.delete(N('Subtype2')));
       quita(d, 'OPI', 'xobjects', pag, 'Se quitó información OPI');
@@ -204,7 +233,8 @@ const PDFA = (() => {
       const recurso = (k, t) => { const d = cat2(k), r = d && d.get(N(decNom(t))); if (!r) falla('contenido', pag, `nombra un recurso que no está en la página (${decNom(t)})`, via); return r; };
       const pila = []; let e = {fuente: null, tr: 0}, q = 0;
       const muestra = (bytes) => {
-        const f = e.fuente; if (!f) return;
+        if (bytes.length > 32767) falla('limites', pag, 'una cadena de más de 32.767 bytes', via);
+        const f = e.fuente; if (!f) { if (bytes.length) falla('fuentes', pag, 'hay texto sin una fuente que se pueda reconocer', via); return; }
         let u = fuentes.get(f); if (!u) fuentes.set(f, u = {codigos: new Map(), visibles: new Map()});
         const dos = nom(de(cx, f, 'Subtype')) === 'Type0';
         for (let i = 0; i < bytes.length; i += dos ? 2 : 1) { const c = dos ? (bytes[i] << 8 | (bytes[i + 1] || 0)) : bytes[i]; (u.codigos.get(c) || u.codigos.set(c, new Set()).get(c)).add(pag + '|' + via); }
@@ -214,6 +244,7 @@ const PDFA = (() => {
         const a = o.a;
         if (!OPERADORES.has(o.op)) { falla('contenido', pag, `operador no admitido (${o.op.slice(0, 12)})`, via); continue; }
         if (a.some(t => (t[0] === '<' && t[1] !== '<' && hexMal(t.slice(1, -1))) || (t[0] === '[' && (t.replace(/\((?:\\[\s\S]|[^\\()])*\)/g, '').match(/<[^<>]*>/g) || []).some(h => hexMal(h.slice(1, -1)))))) falla('limites', pag, 'una cadena hexadecimal mal formada', via);
+        if (a.some(fueraDeLimite)) falla('limites', pag, 'un número o un nombre fuera de los límites de la norma', via);
         switch (o.op) {
           case 'q': pila.push({...e}); if (++q > 28) falla('limites', pag, 'más de 28 niveles de q anidados', via); break;
           case 'Q': e = pila.pop() || e; q = Math.max(0, q - 1); break;
@@ -227,19 +258,22 @@ const PDFA = (() => {
           case 'ri': if (!INTENTOS.has(decNom(a[0] || '/'))) falla('contenido', pag, 'intención de color no admitida', via); break;
           case 'gs': estadoGrafico(dic(cx.lookup(recurso('ExtGState', a[0] || '/'))), res, pag, via); break;
           case 'Do': { const r = recurso('XObject', a[0] || '/'); if (r) formulario(r, res, pag, via); break; }
-          case 'sh': { const r = recurso('Shading', a[0] || '/'), d = dic(cx.lookup(r)); if (d) espacio(d.get(N('ColorSpace')), res, pag, via); break; }
+          case 'sh': { const r = recurso('Shading', a[0] || '/'), d = dic(cx.lookup(r)); if (d) espacio(d.get(N('ColorSpace')), res, pag, via); else falla('contenido', pag, 'un degradado que no se puede leer', via); break; }
           case 'scn': case 'SCN': {
             const u = a[a.length - 1]; if (!u || u[0] !== '/') break;
-            const r = recurso('Pattern', u), p = cx.lookup(r), d = dic(p); if (!d) break;
-            if (num(de(cx, d, 'PatternType')) === 1) contenido(p, dic(de(cx, d, 'Resources')), pag, via);
-            else { const sh = dic(de(cx, d, 'Shading')); if (sh) espacio(sh.get(N('ColorSpace')), res, pag, via); const g = dic(de(cx, d, 'ExtGState')); if (g) estadoGrafico(g, res, pag, via); }
+            const r = recurso('Pattern', u), p = cx.lookup(r), d = dic(p), tipo = d && num(de(cx, d, 'PatternType'));
+            if (tipo === 1 && p instanceof U.PDFStream) contenido(p, dic(de(cx, d, 'Resources')), pag, via);
+            else if (tipo === 2 && dic(de(cx, d, 'Shading'))) { espacio(dic(de(cx, d, 'Shading')).get(N('ColorSpace')), res, pag, via); const g = dic(de(cx, d, 'ExtGState')); if (g) estadoGrafico(g, res, pag, via); }
+            else falla('contenido', pag, 'un patrón que no sé comprobar', via);
             break;
           }
           case 'BI': {
             const v = {}; for (let i = 0; i + 1 < o.dict.length; i += 2) v[decNom(o.dict[i])] = o.dict[i + 1];
             if (/true/.test(v.I || v.Interpolate || '')) falla('imagenes', pag, 'imagen en línea con interpolación', via);
-            if (/LZW/.test(v.F || v.Filter || '')) falla('filtros', pag, 'imagen en línea comprimida con LZW', via);
-            const cs = v.CS || v.ColorSpace; if (cs) { if (cs[0] === '/') espacio(N(decNom(cs)), res, pag, via); else if (/CMYK/.test(cs)) falla('color', pag, 'imagen en línea en CMYK', via); }
+            if (((v.F || v.Filter || '').match(/\/[^\/\s\[\]]+/g) || []).some(f => !FILTROS_LINEA.has(decNom(f)))) falla('filtros', pag, 'imagen en línea comprimida de una forma no admitida (LZW u otra)', via);
+            if (o.dict.some(fueraDeLimite)) falla('limites', pag, 'un número fuera de los límites de la norma', via);
+            const intento = v.Intent; if (intento && !INTENTOS.has(decNom(intento))) falla('contenido', pag, 'intención de color no admitida', via);
+            const cs = v.CS || v.ColorSpace; if (cs) { if (cs[0] === '/') espacio(N(decNom(cs)), res, pag, via); else if (!/^\[\s*\/(I|Indexed)\s*\/(G|RGB|DeviceGray|DeviceRGB)\b/.test(cs)) falla('color', pag, 'imagen en línea con un espacio de color no admitido', via); }
             break;
           }
         }
@@ -251,29 +285,52 @@ const PDFA = (() => {
       const st = nom(de(cx, f, 'Subtype')), base = nom(de(cx, f, 'BaseFont')) || st || '?';
       const donde = m => [...m].map(x => x.split('|'));
       const enVisibles = (regla, msg) => { for (const [pag, via] of u.visibles.values()) falla(regla, pag, msg, via); };
+      const enTodas = (regla, msg) => { for (const m of u.codigos.values()) for (const x of m) { const [pag, via] = x.split('|'); falla(regla, +pag, msg, via); } };
+      const malo = (regla, c, msg) => { for (const [pag, via] of donde(u.codigos.get(c))) falla(regla, +pag, msg, via); };
+      // diccionarios de fuente: claves obligatorias (también si el texto es invisible)
+      const sinTipo = d => { if (nom(de(cx, d, 'Type')) !== 'Font') { if (arreglar) { d.set(N('Type'), N('Font')); cambios.add('Se completaron diccionarios de fuente sin /Type'); } else enTodas('fuentes', `la fuente «${base}» no lleva /Type /Font`); } };
+      sinTipo(f);
+      if (!['Type0', 'Type1', 'MMType1', 'TrueType', 'Type3'].includes(st)) return enTodas('fuentes', `la fuente «${base}» es de un tipo desconocido`);
+      if (st !== 'Type3' && !(f.get(N('BaseFont')) && de(cx, f, 'BaseFont') instanceof U.PDFName)) enTodas('fuentes', 'una fuente no tiene nombre (BaseFont)');
+      if (st === 'Type0') {
+        const h = dic(cx.lookup(arr(de(cx, f, 'DescendantFonts'))[0]));
+        if (!h || !['CIDFontType0', 'CIDFontType2'].includes(nom(de(cx, h, 'Subtype'))) || !dic(de(cx, h, 'CIDSystemInfo')) || !(de(cx, h, 'BaseFont') instanceof U.PDFName)) return enTodas('cid', `la fuente compuesta «${base}» está incompleta`);
+        sinTipo(h);
+      }
       if (st === 'Type3') {
         const res = dic(de(cx, f, 'Resources')), cp = dic(de(cx, f, 'CharProcs'));
         if (cp) for (const [, r] of cp.entries()) { const s = cx.lookup(r); for (const [pag, via] of u.visibles.values()) contenido(s, res, pag, via); }
+        if (!u.visibles.size) return;
+        // anchos: el de /Widths debe ser el que declara el dibujo de cada carácter (d0 o d1)
+        const enc = dic(de(cx, f, 'Encoding')), nombres = new Map(), W = arr(de(cx, f, 'Widths')).map(x => num(cx.lookup(x))), ini = num(de(cx, f, 'FirstChar')), k = num(cx.lookup(arr(de(cx, f, 'FontMatrix'))[0]));
+        let c0 = 0; for (const x of arr(enc && de(cx, enc, 'Differences')).map(x => cx.lookup(x))) if (x instanceof U.PDFName) nombres.set(c0++, x); else c0 = num(x);
+        if (!cp || ini === null || !k) return enVisibles('anchos', `no sé comprobar los anchos de la fuente «${base}» (Type 3)`);
+        for (const c of u.codigos.keys()) {
+          const g = nombres.get(c), s = g && cx.lookup(cp.get(g));
+          let ancho = null; try { const op = csOps(latin1(U.datos(s))).find(o => o.op === 'd0' || o.op === 'd1'); if (op) ancho = +op.a[0]; } catch {}
+          if (ancho === null || !Number.isFinite(ancho)) malo('anchos', c, `no sé comprobar un carácter de la fuente «${base}» (Type 3)`);
+          else if (Math.abs((ancho - (W[c - ini] ?? 0)) * k * 1000) > 1) malo('anchos', c, `los anchos de la fuente «${base}» no coinciden con los que declara el PDF`);
+        }
         return;
       }
       const bf = f.get(N('BaseFont')); if (bf instanceof U.PDFName && !utf8(bf)) enVisibles('limites', 'el nombre de una fuente no está en UTF-8');
       if (!u.visibles.size) return;                        // solo texto invisible (modo 3): la norma no exige incrustar
-      if (st !== 'Type0') { const ini = num(de(cx, f, 'FirstChar')), fin = num(de(cx, f, 'LastChar')); if (ini === null || fin === null || arr(de(cx, f, 'Widths')).length !== fin - ini + 1) enVisibles('anchos', `la fuente «${base}» no declara bien sus anchos`); }
       const d = st === 'Type0' ? dic(cx.lookup(arr(de(cx, f, 'DescendantFonts'))[0])) : f, fd = dic(de(cx, d, 'FontDescriptor'));
       const f2 = de(cx, fd, 'FontFile2'), f3 = de(cx, fd, 'FontFile3'), f1 = de(cx, fd, 'FontFile');
       if (!f1 && !f2 && !f3) return enVisibles('fuentes', `la fuente «${base}» no está incrustada`);
+      if (st !== 'Type0') { const ini = num(de(cx, f, 'FirstChar')), fin = num(de(cx, f, 'LastChar')); if (ini === null || fin === null || arr(de(cx, f, 'Widths')).length !== fin - ini + 1) enVisibles('anchos', `la fuente «${base}» no declara bien sus anchos`); }
       if (fd.get(N('CharSet'))) arregla('fuentes', 0, 'Se quitó la lista de caracteres de una fuente (CharSet)', () => fd.delete(N('CharSet')));
       if (fd.get(N('CIDSet'))) arregla('fuentes', 0, 'Se quitó la lista de caracteres de una fuente (CIDSet)', () => fd.delete(N('CIDSet')));
       const sf = f2 || (f3 && nom(de(cx, f3.dict, 'Subtype')) === 'OpenType' ? f3 : null);
       if (!sf) return enVisibles('anchos', `no sé comprobar la fuente «${base}» (Type 1 o CFF)`);
       let t; try { t = sfnt(U.datos(sf)); } catch { return enVisibles('anchos', `no sé leer la fuente «${base}»`); }
-      const malo = (regla, c, msg) => { for (const [pag, via] of donde(u.codigos.get(c))) falla(regla, +pag, msg, via); };
       if (st === 'Type0') {
         const enc = nom(de(cx, f, 'Encoding'));
         if (enc !== 'Identity-H' && enc !== 'Identity-V') return enVisibles('cid', `no sé comprobar la codificación de la fuente «${base}»`);
         const tipo = nom(de(cx, d, 'Subtype'));
         let mapa = null;
-        if (tipo === 'CIDFontType2') {
+        if (tipo !== 'CIDFontType2') return enVisibles('anchos', `no sé comprobar la fuente «${base}» (CFF)`);
+        {
           const m = de(cx, d, 'CIDToGIDMap');
           if (!m) arregla('cid', 0, 'Se añadió CIDToGIDMap a las fuentes compuestas', () => d.set(N('CIDToGIDMap'), N('Identity')));
           else if (m instanceof U.PDFStream) mapa = U.datos(m);
@@ -344,6 +401,9 @@ const PDFA = (() => {
       const caja = p.getMediaBox(), w = Math.abs(caja.width), h = Math.abs(caja.height);
       if (w < 3 || h < 3 || w > 14400 || h > 14400) falla('limites', pag, 'tamaño de página fuera de los límites de la norma');
       quita(nodo, 'PresSteps', 'documento', pag, 'Se quitaron pasos de presentación');
+      // recursos (y tamaño y giro) heredados del árbol de páginas: cada página debe llevar los suyos
+      if (!nodo.get(N('Resources')) && nodo.Resources() && nodo.Contents()) arregla('contenido', pag, 'Se copiaron los recursos heredados a cada página o formulario', () => nodo.set(N('Resources'), nodo.Resources()));
+      if (arreglar) for (const k of ['MediaBox', 'CropBox', 'Rotate']) { if (nodo.get(N(k))) continue; const v = nodo.getInheritableAttribute(N(k)); if (v) nodo.set(N(k), v); }
       const res = nodo.Resources() || cx.obj({}), g = dic(de(cx, nodo, 'Group'));
       if (g && g.get(N('CS'))) espacio(g.get(N('CS')), res, pag);
       const cont = nodo.Contents(), partes = cont instanceof U.PDFArray ? arr(cont).map(x => cx.lookup(x)) : cont ? [cont] : [];
@@ -361,19 +421,21 @@ const PDFA = (() => {
         if (arr(de(cx, a, 'IC')).length === 4) arregla('anotaciones', pag, 'Se quitó el color CMYK de una anotación', () => a.delete(N('IC')));
         if (st === 'Popup') continue;
         const flags = num(de(cx, a, 'F')) || 0;
-        if (flags & (1 | 2 | 32) && !(flags & 4)) { if (st !== 'Widget') { fuera('anotaciones', 'Se quitaron anotaciones que estaban ocultas'); continue; } }
-        let quiero = (flags | 4) & ~(1 | 2 | 32 | 256);
+        if (flags & NO_SE_VE) { fuera('anotaciones', 'Se quitaron anotaciones que estaban ocultas'); continue; }   // nunca se hace visible lo oculto
+        let quiero = (flags | 4) & ~256;
         if (st === 'Text') quiero |= 8 | 16;
         if (quiero !== flags || !a.get(N('F'))) arregla('anotaciones', pag, 'Se corrigieron las marcas (flags) de las anotaciones', () => a.set(N('F'), cx.obj(quiero)));
         const ap = dic(de(cx, a, 'AP'));
         if (ap) { quita(ap, 'R', 'anotaciones', pag, 'Se quitaron apariencias alternativas'); quita(ap, 'D', 'anotaciones', pag, 'Se quitaron apariencias alternativas'); }
         const r = arr(de(cx, a, 'Rect')).map(x => num(cx.lookup(x))), nulo = r.length === 4 && (r[0] === r[2] || r[1] === r[3]);
+        if (r.length !== 4) { fuera('anotaciones', 'Se quitaron anotaciones dañadas'); continue; }
         const n = ap && ap.get(N('N'));
         if (!n) { if (st !== 'Link' && !nulo) falla('anotaciones', pag, `una anotación (${st}) no tiene apariencia`, 'anot'); continue; }
         const v = cx.lookup(n);
         const esBoton = st === 'Widget' && campoDe(a) === 'Btn';
         if (v instanceof U.PDFStream) { if (esBoton) falla('anotaciones', pag, 'un botón con la apariencia mal formada', 'anot'); else formulario(n, res, pag, 'anot'); }
         else if (v instanceof U.PDFDict) { if (!esBoton) falla('anotaciones', pag, 'una anotación con la apariencia mal formada', 'anot'); for (const [, s] of v.entries()) formulario(s, res, pag, 'anot'); }
+        else falla('anotaciones', pag, 'una anotación con la apariencia mal formada', 'anot');
       }
     });
     function campoDe(a) { for (let d = a, i = 0; d && i < 20; d = dic(de(cx, d, 'Parent')), i++) { const t = nom(de(cx, d, 'FT')); if (t) return t; } return null; }
@@ -383,8 +445,8 @@ const PDFA = (() => {
     // ----- todos los objetos que quedan colgando del documento: acciones, filtros, adjuntos, metadatos sueltos, límites -----
     const alc = alcanzables(U, cx);
     const accionMala = o => {
-      const d = dic(cx.lookup(o)); if (!d) return null;
-      const s = nom(de(cx, d, 'S')); if (!s) return null;
+      const d = dic(cx.lookup(o)); if (!d) return null;                 // una matriz es un destino, no una acción
+      const s = nom(de(cx, d, 'S')); if (!s) return d.get(N('O')) ? null : 'desconocida';   // /O: atributos de estructura, que no son acciones
       if (!ACCIONES.has(s) || (s === 'Named' && !NOMBRADAS.has(nom(de(cx, d, 'N'))))) return s;
       const nx = d.get(N('Next')); if (nx) { const v = cx.lookup(nx); for (const x of v instanceof U.PDFArray ? arr(v) : [nx]) { const m = accionMala(x); if (m) return m; } }
       return null;
@@ -409,6 +471,7 @@ const PDFA = (() => {
         if (d.get(N('F')) || d.get(N('FFilter')) || d.get(N('FDecodeParms'))) { if (nom(de(cx, d, 'Type')) !== 'Annot') falla('filtros', 0, 'hay datos guardados en un archivo externo'); }
         const fs = filtros(cx, d);
         if (fs.includes('Crypt')) falla('filtros', 0, 'hay un filtro de cifrado');
+        else if (fs.some(f => !FILTROS.has(f))) falla('filtros', 0, 'hay datos comprimidos de una forma que no sé comprobar');
         if (fs.includes('LZWDecode')) {
           if (fs.length === 1 && o instanceof U.PDFRawStream) arregla('filtros', 0, 'Se recomprimieron datos LZW', () => {
             const dp = dic(de(cx, d, 'DecodeParms')), crudo = U.datos(o);   // el predictor (DecodeParms) sigue valiendo con Flate
@@ -555,6 +618,54 @@ ${s('pdf:Keywords', i.Keywords)}${s('pdf:Producer', i.Producer)}${s('xmp:Creator
 
   // op = {csOps, fontkit, fuente: bytes de NotoSans, imagenes: Map(pag -> {jpg | flate (RGB) + ancho y alto, caja:{x,y,w,h}, anots:bool, textos:[{s, m:[a,b,c,d,e,f], w}]}), quitarFirmas}
   // -> {ok, bytes?, pendientes, hallazgos, cambios, informe, redibujadas, firmas}
+  // Fuera todo lo que no se ve en pantalla, ANTES de redibujar nada. De un campo sin ninguna casilla visible se borra también el valor:
+  // los diccionarios quitados se vacían, así que aunque algo más los señale (estructura, orden de cálculo) no queda dentro lo que decían.
+  function quitarOcultas(U, doc, cambios) {
+    const {N, de, dic, num, arr} = U, cx = doc.context, fuera = new Set();
+    const capas = dic(de(cx, doc.catalog, 'OCProperties')), apagadas = new Set(arr(capas && de(cx, dic(de(cx, capas, 'D')), 'OFF')).map(x => cx.lookup(x)));
+    for (const p of doc.getPages()) {
+      const an = p.node.Annots(); if (!an) continue;
+      for (let k = an.size() - 1; k >= 0; k--) {
+        const a = dic(cx.lookup(an.get(k))); if (!a) continue;
+        const oc = de(cx, a, 'OC');
+        if ((num(de(cx, a, 'F')) || 0) & NO_SE_VE || (oc && apagadas.has(oc))) { an.remove(k); fuera.add(a); }
+      }
+    }
+    if (!fuera.size) return;
+    for (const p of doc.getPages()) {                     // las ventanas emergentes de lo quitado
+      const an = p.node.Annots(); if (!an) continue;
+      for (let k = an.size() - 1; k >= 0; k--) { const a = dic(cx.lookup(an.get(k))), m = a && a.get(N('Parent')) && dic(cx.lookup(a.get(N('Parent')))); if (m && fuera.has(m) && U.nom(de(cx, a, 'Subtype')) === 'Popup') { an.remove(k); fuera.add(a); } }
+    }
+    const acro = dic(de(cx, doc.catalog, 'AcroForm')), muertos = new Set(); let campos = 0;
+    // un nodo del árbol de campos muere si es una casilla quitada o si todos sus hijos mueren
+    const poda = (a, hondo) => {
+      for (let i = a.size() - 1; i >= 0; i--) {
+        const d = dic(cx.lookup(a.get(i))); if (!d) continue;
+        const hijos = de(cx, d, 'Kids'); let muere = fuera.has(d);
+        if (hijos && hondo < 30 && hijos.size()) { poda(hijos, hondo + 1); muere = !hijos.size(); }
+        if (muere) { a.remove(i); muertos.add(d); if (d.get(N('V')) || d.get(N('T'))) campos++; }
+      }
+    };
+    const lista = acro && de(cx, acro, 'Fields'); if (lista) poda(lista, 0);
+    const co = acro && de(cx, acro, 'CO'); if (co) for (let i = co.size() - 1; i >= 0; i--) if (muertos.has(dic(cx.lookup(co.get(i))))) co.remove(i);
+    for (const d of new Set([...fuera, ...muertos])) for (const k of d.keys()) d.delete(k);
+    cambios.add(`${fuera.size === 1 ? 'Se quitó 1 anotación o campo oculto' : `Se quitaron ${fuera.size} anotaciones o campos ocultos`} (no se veían en pantalla)${campos ? '; el valor de los campos ocultos se borró del archivo' : ''}`);
+  }
+  // cuántos scripts y archivos adjuntos lleva el documento (para decirlo)
+  function recuento(U, cx) {
+    const js = new Set(), adj = new Set(), vistos = new Set();
+    const mira = (o, h) => {
+      if (o instanceof U.PDFRef || h > 40) return;
+      if (o instanceof U.PDFArray) { for (const x of o.asArray()) mira(x, h + 1); return; }
+      const d = U.dic(o); if (!d || vistos.has(d)) return; vistos.add(d);
+      if (U.nom(U.de(cx, d, 'S')) === 'JavaScript' && d.get(U.N('JS'))) js.add(d);
+      if (d.get(U.N('EF'))) adj.add(d);
+      for (const [, v] of d.entries()) mira(v, h + 1);
+    };
+    for (const o of alcanzables(U, cx).values()) mira(o, 0);
+    return {js: js.size, adj: adj.size};
+  }
+
   async function convertir(L, bytes, op) {
     const U = utiles(L), {N, nom, de, dic} = U;
     const doc = await L.PDFDocument.load(bytes, {updateMetadata: false, ignoreEncryption: true}), cx = doc.context, cambios = new Set();
@@ -562,6 +673,14 @@ ${s('pdf:Keywords', i.Keywords)}${s('pdf:Producer', i.Producer)}${s('xmp:Creator
     const nf = firmas(L, doc);
     if (nf && !op.quitarFirmas) return {ok: false, firmas: nf, hallazgos: [{regla: 'firmas', pag: 0, msg: 'el PDF está firmado', via: 'no'}], cambios: [], pendientes: [], informe: []};
     doc.registerFontkit(op.fontkit);
+    const antes = recuento(U, cx);
+    // XFA: se detecta aquí porque pdf-lib lo borra por su cuenta al abrir el formulario
+    const acro0 = dic(de(cx, doc.catalog, 'AcroForm'));
+    if (acro0 && acro0.get(N('XFA'))) { acro0.delete(N('XFA')); cambios.add('Se quitó el formulario XFA (queda el formulario normal, que puede no ser igual)'); }
+    quitarOcultas(U, doc, cambios);
+    // lo que se veía en pantalla pero no se imprimía: PDF/A obliga a la marca de imprimir, así que ahora también se imprime
+    let sinImprimir = 0; for (const p of doc.getPages()) { const an = p.node.Annots(); if (an) for (const x of an.asArray()) { const a = dic(cx.lookup(x)); if (a && !['Popup', 'Link'].includes(nom(de(cx, a, 'Subtype'))) && !((U.num(de(cx, a, 'F')) || 0) & 4)) sinImprimir++; } }
+    if (sinImprimir) cambios.add(`${sinImprimir === 1 ? '1 anotación o campo se veía pero no se imprimía: en la copia sí se imprime' : `${sinImprimir} anotaciones o campos se veían pero no se imprimían: en la copia sí se imprimen`}`);
     let noto = null; const fuente = async () => noto || (noto = await doc.embedFont(op.fuente, {subset: true}));
     if (nf) {
       for (const [, o] of cx.enumerateIndirectObjects()) { const d = dic(o); if (d && nom(de(cx, d, 'FT')) === 'Sig') d.delete(N('V')); }
@@ -569,7 +688,7 @@ ${s('pdf:Keywords', i.Keywords)}${s('pdf:Producer', i.Producer)}${s('xmp:Creator
       cambios.add(`Se quitó ${nf === 1 ? 'la firma digital' : nf + ' firmas digitales'}: al convertir dejaba de valer`);
     }
     // páginas que la persona aceptó convertir en imagen
-    let sinLetra = 0;
+    let sinLetra = 0, comentarios = 0;
     for (const [pag, im] of op.imagenes || []) {
       const p = doc.getPage(pag - 1), f = await fuente();
       const ref = im.jpg ? (await doc.embedJpg(im.jpg)).ref : cx.register(L.PDFRawStream.of(cx.obj({Type: 'XObject', Subtype: 'Image', Width: im.ancho, Height: im.alto, BitsPerComponent: 8, ColorSpace: 'DeviceRGB', Filter: 'FlateDecode', Length: im.flate.length}), im.flate));
@@ -587,16 +706,21 @@ ${s('pdf:Keywords', i.Keywords)}${s('pdf:Producer', i.Producer)}${s('xmp:Creator
       p.node.set(N('Resources'), res); p.node.delete(N('Group'));
       if (im.anots) {                                     // las anotaciones ya van dibujadas en la imagen: quedan solo los enlaces
         const an = p.node.Annots();
-        if (an) for (let k = an.size() - 1; k >= 0; k--) { const a = dic(cx.lookup(an.get(k))); if (!a || nom(de(cx, a, 'Subtype')) !== 'Link') { if (a) a.set(N('MiPDFFuera'), cx.obj(true)); an.remove(k); } }
+        if (an) for (let k = an.size() - 1; k >= 0; k--) { const a = dic(cx.lookup(an.get(k))), st = a && nom(de(cx, a, 'Subtype')); if (st !== 'Link') { if (a) { a.set(N('MiPDFFuera'), cx.obj(true)); if (!['Widget', 'Popup'].includes(st) && U.texto(de(cx, a, 'Contents')).trim()) comentarios++; } an.remove(k); } }
       }
       cambios.add(`Página ${pag}: convertida en imagen con el texto invisible debajo`);
     }
+    if (comentarios) cambios.add(`${comentarios === 1 ? '1 comentario quedó dibujado' : `${comentarios} comentarios quedaron dibujados`} en las páginas convertidas en imagen: su texto ya no se puede abrir ni buscar`);
     if (sinLetra) cambios.add(`${sinLetra} caracteres no se pudieron escribir en la capa de texto de las páginas convertidas en imagen`);
     podaCampos(U, doc, cambios);
     const redibujadas = await campos(L, doc, await fuente(), cambios);
     await doc.flush();                                    // escribe las fuentes incrustadas antes de revisarlas
     const fijo = recorrer(L, doc, true, op.csOps);
-    for (const c of fijo.cambios) cambios.add(c);
+    for (const c of fijo.cambios) if (!/JavaScript|archivos adjuntos|XFA/.test(c)) cambios.add(c);
+    if (antes.js) cambios.add(`Se quitó JavaScript (${antes.js === 1 ? '1 script' : antes.js + ' scripts'})`);
+    else for (const c of fijo.cambios) if (/JavaScript/.test(c)) cambios.add(c);
+    if (antes.adj) cambios.add(`${antes.adj === 1 ? 'Se quitó 1 archivo adjunto' : `Se quitaron ${antes.adj} archivos adjuntos`} (no puedo comprobar que sean PDF/A)`);
+    else for (const c of fijo.cambios) if (/archivos adjuntos/.test(c)) cambios.add(c);
     const pendientes = fijo.hallazgos;
     if (pendientes.length) return {ok: false, firmas: nf, pendientes, hallazgos: pendientes, cambios: [...cambios], informe: informe(pendientes), redibujadas};
     // lo que se añade
@@ -655,7 +779,7 @@ async function pdfaImagen(doc, pag, anots) {
   } finally { cv.width = cv.height = 0; pg.cleanup(); }
 }
 // parte de la página que se ve distinta (0 a 1): grises promediados en cuadros de 3×3, para que no cuente el suavizado de los bordes
-async function pdfaDifiere(a, b, pag) {
+async function pdfaDifiere(a, b, pag, margen = 2) {
   const pinta = async doc => {
     const pg = await doc.getPage(pag), v1 = pg.getViewport({scale: 1}), k = Math.min(1.5, Math.sqrt(2e6 / (v1.width * v1.height))), vp = pg.getViewport({scale: k}), cv = document.createElement('canvas');
     cv.width = Math.max(3, Math.round(vp.width)); cv.height = Math.max(3, Math.round(vp.height));
@@ -663,14 +787,21 @@ async function pdfaDifiere(a, b, pag) {
     const d = cx.getImageData(0, 0, cv.width, cv.height), r = {w: cv.width, h: cv.height, d: d.data}; cv.width = cv.height = 0; pg.cleanup(); return r;
   };
   const x = await pinta(a), y = await pinta(b);
-  if (Math.abs(x.w - y.w) > 1 || Math.abs(x.h - y.h) > 1) return 1;
+  if (Math.abs(x.w - y.w) > 1 || Math.abs(x.h - y.h) > 1) return {parte: 1, nuevo: true};
   const w = Math.min(x.w, y.w), h = Math.min(x.h, y.h); let mal = 0, n = 0;
   for (let j = 0; j + 3 <= h; j += 3) for (let i = 0; i + 3 <= w; i += 3, n++) {
     let r = 0, g = 0, bl = 0;
     for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) { const p = ((j + dy) * x.w + i + dx) * 4, q = ((j + dy) * y.w + i + dx) * 4; r += x.d[p] - y.d[q]; g += x.d[p + 1] - y.d[q + 1]; bl += x.d[p + 2] - y.d[q + 2]; }
     if (Math.max(Math.abs(r), Math.abs(g), Math.abs(bl)) / 9 > 32) mal++;
   }
-  return n ? mal / n : 0;
+  return {parte: n ? mal / n : 0, nuevo: pdfaAparece(x, y, w, h, margen) || pdfaAparece(y, x, w, h, margen)};
+}
+// ¿hay cuadros de 12×12 con tinta en «b» donde «a» (con un margen alrededor) es de un solo color? Dos o más bastan: es algo que no estaba.
+function pdfaAparece(a, b, w, h, margen) {
+  const rango = (p, x0, y0, x1, y1) => { let min = 255, max = 0; for (let j = Math.max(0, y0); j < Math.min(h, y1); j++) for (let i = Math.max(0, x0); i < Math.min(w, x1); i++) { const k = (j * p.w + i) * 4, l = p.d[k] * .3 + p.d[k + 1] * .59 + p.d[k + 2] * .11; if (l < min) min = l; if (l > max) max = l; } return max - min; };
+  let n = 0;
+  for (let j = 0; j + 12 <= h; j += 12) for (let i = 0; i + 12 <= w; i += 12) if (rango(b, i, j, i + 12, j + 12) > 60 && rango(a, i - margen, j - margen, i + 12 + margen, j + 12 + margen) < 20 && ++n >= 2) return true;
+  return false;
 }
 
 const paPags = l => { const u = [...new Set(l)].sort((a, b) => a - b); return u.slice(0, 12).join(', ') + (u.length > 12 ? `… (${u.length} páginas)` : ''); };
@@ -690,7 +821,7 @@ async function pdfaDialogo() {
 
   const cuerpo = box => {
     campos(box, `<div id="pa-opt">
-        <p class="note">Crea una copia en PDF/A-2b, el formato para archivar. Tu archivo no se toca. Mi PDF revisa el resultado, requisito por requisito; es una comprobación propia, no una certificación.</p>
+        <p class="note">En beta. Crea una copia en PDF/A-2b, el formato para archivar. Tu archivo no se toca. Mi PDF revisa el resultado, requisito por requisito; es una comprobación propia, no una certificación.</p>
         <p class="note">Se quita lo que PDF/A no permite: JavaScript, acciones automáticas, archivos adjuntos y multimedia.${cvProtegido() ? ' La copia no llevará contraseña ni restricciones.' : ''}</p>
         ${nFirmas ? '<label class="rad"><input type="checkbox" id="pa-firma">El PDF está firmado. Entiendo que la firma dejará de valer en la copia</label>' : ''}
         <label class="rad" id="pa-img-l" hidden><input type="checkbox" id="pa-img"><span id="pa-img-t"></span></label>
@@ -738,7 +869,12 @@ async function pdfaDialogo() {
       if ([...nuevas].every(([p, a]) => imagenes.has(p) && imagenes.get(p).anots === a)) break;        // convertirlas en imagen no lo ha arreglado
       if (!preguntadas.size) {                            // primera vez: se pregunta antes de perder nada
         preguntadas = nuevas;
-        $('pa-img-t').textContent = `Convertir en imagen la página ${paPags([...nuevas.keys()])}. Se ve igual, pero el texto deja de ser editable, pesa más y sus campos dejan de rellenarse.`;
+        // peso aproximado, probando hasta tres de esas páginas; y los comentarios que se perderían como texto
+        const lista = [...nuevas], muestra = [...new Set([0, lista.length >> 1, lista.length - 1])]; let suma = 0, comentarios = 0;
+        if (!await trabajo('Calculando cuánto pesará', muestra.length, async q => { const [p, a] = lista[muestra[q]], im = await pdfaImagen(doc0, p, a); suma += (im.jpg || im.flate).length + 1500; })) { preguntadas = new Map(); return false; }
+        for (const [p, a] of lista) if (a) comentarios += (await (await doc0.getPage(p)).getAnnotations()).filter(x => !['Link', 'Widget', 'Popup'].includes(x.subtype) && ((x.contentsObj && x.contentsObj.str) || '').trim()).length;
+        const peso = bytes0.length + suma / muestra.length * lista.length;
+        $('pa-img-t').textContent = `Convertir en imagen la página ${paPags([...nuevas.keys()])}. Se ve igual, pero el texto deja de ser editable y sus campos dejan de rellenarse. La copia pesará unos ${fmtBytes(Math.round(peso))} (ahora pesa ${fmtBytes(bytes0.length)}).${comentarios ? ` El texto de ${comentarios === 1 ? '1 comentario' : comentarios + ' comentarios'} dejará de poder abrirse.` : ''}`;
         $('pa-img-l').hidden = false; $('pa-por').hidden = false;
         $('pa-por').innerHTML = [...new Set(r.pendientes.map(h => h.msg))].slice(0, 12).map(m => `<li>${esc(m)} (página ${esc(paPags(r.pendientes.filter(h => h.msg === m).map(h => h.pag)))})</li>`).join('');
         $('pa-img').focus();
@@ -752,8 +888,9 @@ async function pdfaDialogo() {
       const nuevo = await pdfjsLib.getDocument({data: r.bytes.slice(), isEvalSupported: false}).promise;
       try {
         if (!await trabajo('Comparando cómo se ve cada página', doc0.numPages, async q => {
-          const pag = q + 1, d = await pdfaDifiere(doc0, nuevo, pag);
-          if (d > (imagenes.has(pag) || r.redibujadas.has(pag) ? .03 : .002)) distintas.push(pag);
+          const pag = q + 1, im = imagenes.has(pag), red = r.redibujadas.has(pag), d = await pdfaDifiere(doc0, nuevo, pag, red ? 6 : 2);
+          // en una página pasada a imagen el suavizado cambia en mucho texto: se admite más, y lo que aparece o desaparece se mira aparte
+          if (d.nuevo || d.parte > (im ? .12 : red ? .03 : .002)) distintas.push(pag);
         })) return false;
       } finally { nuevo.destroy(); }
     }
@@ -766,6 +903,6 @@ async function pdfaDialogo() {
     if (!r.ok) return {verbo: 'Cerrar', ok: async () => {}, info: 'No se ha guardado nada.'};
     return {verbo: 'Guardar', ok: guardar, info: 'Revisa el informe y guarda la copia.'};
   };
-  dialogo({titulo: 'PDF a PDF/A', verbo: 'Convertir', ancho: 620, cancelar: () => { abortar = true; }, cuerpo, ok: convertir});
+  dialogo({titulo: 'PDF a PDF/A (beta)', verbo: 'Convertir', ancho: 620, cancelar: () => { abortar = true; }, cuerpo, ok: convertir});
   ($('pa-firma') || $('tok')).focus();                  // Intro convierte (o marca la firma), no cancela
 }
