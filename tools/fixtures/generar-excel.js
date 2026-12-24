@@ -170,6 +170,44 @@ module.exports = async function generarExcel(out, guardar) {
     info.set(N('Producer'), N('Foo')); info.set(N('Title'), PL.PDFNumber.of(3)); info.set(N('ModDate'), PL.PDFNumber.of(3)); info.set(N('Creator'), N('Bar'));
     guardar('info-rara.pdf', await k.d.save()); }
 
+  { // NO UNIR: dos tablas sin líneas separadas por un título (normal o en negrita) o un párrafo; la segunda es ambigua por sí sola
+    const k = await nuevo(), col = (p, filas, y) => tabla(p, k, filas, { y, anchos: [170, 110], estilo: 'nada', der: [1] });
+    const g = [['Pieza', 'Grosor'], ['Arandela', ['0.5', .5]], ['Placa', ['2.75', 2.75]], ['Viga', ['12.5', 12.5]]];
+    const h = [['Municipio', 'Habitantes'], ['Cobán', '1.234'], ['Jalapa', '12.500'], ['Sololá', '3.780']];
+    const f = [['Pedido', 'Entrega'], ['A', ['25/01/2025', D('2025-01-25')]], ['B', ['13/02/2025', D('2025-02-13')]], ['C', ['28/02/2025', D('2025-02-28')]]];
+    const e = [['Envío', 'Salida'], ['X', '03/04/2025'], ['Y', '05/06/2025'], ['Z', '07/08/2025']];
+    let p = pag(k); col(p, g, 790); p.drawText('Población por zonas', { x: 55, y: 694, size: 10, font: k.f }); col(p, h, 690);
+    col(p, f, 560); p.drawText('US shipments', { x: 55, y: 464, size: 10, font: k.fb }); col(p, e, 460);
+    p = pag(k); col(p, g, 790); p.drawText('Las cifras siguientes proceden de otra oficina y usan su propio formato.', { x: 55, y: 694, size: 10, font: k.f }); col(p, h, 690);
+    await pon('xl-nounir.pdf', k, [verdad(g), verdad(h), verdad(f), verdad(e), verdad(g), verdad(h)]); }
+
+  { // lo mismo sin cabecera en la segunda: pueden quedar juntas, pero la prueba de una parte no convierte la otra
+    const k = await nuevo(), p = pag(k);
+    const t = [['Pieza', 'Grosor'], ['Arandela', ['0.5', .5]], ['Placa', ['2.75', 2.75]], ['Viga', ['12.5', 12.5]], ['Zona norte', ''], ['Cobán', '1.234'], ['Jalapa', '12.500'], ['Sololá', '3.780']];
+    tabla(p, k, t, { y: 790, anchos: [170, 110], estilo: 'nada', der: [1] });
+    await pon('xl-tramos.pdf', k, [verdad(t)]); }
+
+  { // una fila que solo tiene el importe (y el total final) se queda en su fila; las minúsculas no funden filas
+    const k = await nuevo(), p = pag(k), o = { anchos: [160, 90, 90], estilo: 'nada', der: [1, 2], alto: 14 };
+    const a = [['Cuenta', 'Debe', 'Haber'], ['Caja', ['1,200.00', 1200], ['300.00', 300]], ['Bancos', ['7,056.86', 7056.86], ['10.00', 10]], ['', '', ['2,296.44', 2296.44]], ['Clientes', ['55.50', 55.5], ['1.25', 1.25]], ['', ['8,312.36', 8312.36], '']];
+    tabla(p, k, a, { y: 790, ...o });
+    const m = [['fruta', 'cajas', 'precio'], ['manzana', ['4', 4], ['2.50', 2.5]], ['pera', '', ''], ['uva', ['6', 6], ['3.75', 3.75]], ['gasto', ['1', 1], ['9.10', 9.1]], ['personal', '', ''], ['kiwi', ['2', 2], ['1.10', 1.1]]];
+    tabla(p, k, m, { y: 600, anchos: [160, 90, 90], estilo: 'nada', der: [1, 2], alto: 14 });
+    await pon('xl-sueltas.pdf', k, [verdad(a), verdad(m)]); }
+
+  { // secciones reales en negrita dentro de una tabla: se conservan
+    const k = await nuevo(), p = pag(k);
+    const s = [['Concepto', 'Enero', 'Febrero'], [['', 'Ingresos'], '', ''], ['Ventas', ['100.50', 100.5], ['120.25', 120.25]], ['Rentas', ['20.00', 20], ['25.00', 25]], [['', 'Gastos'], '', ''], ['Sueldos', ['80.00', 80], ['90.00', 90]], ['Luz', ['5.25', 5.25], ['6.75', 6.75]]];
+    tabla(p, k, s, { y: 790, anchos: [180, 90, 90], estilo: 'nada', der: [1, 2] });
+    for (const [t, r] of [['Ingresos', 1], ['Gastos', 4]]) p.drawText(t, { x: 55, y: 790 - r * 20 - 14, size: 10, font: k.fb });
+    await pon('xl-negritas.pdf', k, [verdad(s)]); }
+
+  { // dos tablas de solo texto en páginas seguidas: no se puede saber; se unen, se avisa y se pueden separar
+    const k = await nuevo(), filas = [['Animal', 'Voz']]; for (let i = 1; i <= 28; i++) filas.push(['animal ' + i, 'sonido ' + i]);
+    tabla(pag(k), k, filas, { y: 780, anchos: [200, 100], alto: 24 });
+    tabla(pag(k), k, [['Silla', 'roja'], ['Mesa', 'azul'], ['Banco', 'verde']], { y: 780, anchos: [200, 100], alto: 24, cab: 0 });
+    guardar('xl-union.pdf', await k.d.save()); }
+
   // tabla.pdf (la crea generar.js): la verdad de sus tres tablas
   const base = [['Producto', 'Unidades', 'Precio', 'Total'], ['Lápiz', 10, 1.2, 12], ['Cuaderno', 5, 3.5, 17.5], ['Goma', 8, .75, 6]];
   V['tabla.pdf'] = { tablas: [base, base, [['Encabezado combinado (2 columnas)', null], ['Izquierda', 'Derecha']]] };

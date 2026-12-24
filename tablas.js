@@ -116,6 +116,14 @@
 
   const CORTADA = /(?:(?<![\p{L}\d])(?:de|del|la|el|los|las|y|e|o|u|con|para|por|en|al|of|the|and|for)|[,\-/(&])$/u;   // la frase no puede acabar ahí
 
+  // ¿es un número, un importe o una fecha? Una línea suelta así es un dato de su propia fila: nunca se pega a la de arriba
+  const MONEDA = '(?:US\\$|\\$|€|£|¥|Q\\.?|GTQ|USD|EUR|S/\\.?|R\\$|MX\\$|MXN)?';
+  const NUMERO = new RegExp(`^[\\s(+\\-−]*${MONEDA}[\\s(+\\-−]*\\d[\\d.,\\s]*[-−]?\\s*%?\\s*${MONEDA}\\s*\\)?$`);
+  const FECHA = /^(\d{1,4}([/.-])\d{1,2}\2\d{1,4}|\d{1,2}([ -]|\s+de\s+)\p{L}{3,}\.?([ -]|\s+de(l)?\s+)\d{2,4}|\p{L}{3,}\.?\s+\d{1,2},\s*\d{4})(\s+\d{1,2}:\d{2}(:\d{2})?)?$/u;
+  const esDato = t => NUMERO.test(t.trim()) || FECHA.test(t.trim());
+  const SIN_VALOR = /^([-—–]+|n\/?[ad]\.?)$/i, NOTA = /^(\*|nota\b|obs\.|observaci[óo]n)/i;
+  TAB.esDato = esDato;
+
   // ---------- tablas sin líneas: filas con varias celdas cuyas columnas se alinean ----------
   function sinLineas(frags, libres, ancho) {
     const f = frags.filter(x => libres.has(x.id) && x.t.trim()).sort((a, b) => a.y - b.y || a.x0 - b.x0), filas = [];
@@ -131,11 +139,13 @@
     // una línea suelta pegada a la fila de arriba y dentro del ancho de una sola de sus celdas es texto partido: se une.
     // En la primera columna una línea suelta puede ser una sección o un total: allí se exige además una señal de que la frase continúa.
     const pasos = filas.slice(1).map((r, k) => [filas[k], r]).filter(([a, b]) => a.n >= 2 && b.n >= 2 && b.y - a.y < b.s * 4).map(([a, b]) => b.y - a.y), paso = med(pasos);
-    const sigue = (antes, despues, hueco) => CORTADA.test(antes) || /^[\p{Ll}(]/u.test(despues) || (paso > 0 && hueco < paso * .8);
+    // La minúscula inicial solo vale como señal si el resto de la primera columna empieza en mayúscula
+    const primeras = filas.filter(r => r.n >= 2).map(r => celdaTexto(r.celdas[0].f)).filter(t => /^\p{L}/u.test(t)), mayus = primeras.length > 1 && primeras.filter(t => /^\p{Lu}/u.test(t)).length >= primeras.length * .8;
+    const sigue = (antes, despues, hueco) => CORTADA.test(antes) || despues.startsWith('(') || (mayus && /^\p{Ll}/u.test(despues)) || (paso > 0 && hueco < paso * .8);
     for (let k = 1; k < filas.length; k++) {
       const a = filas[k - 1], b = filas[k]; if (a.n < 2 || b.n !== 1 || b.y - (a.fin || a.y) > b.s * 1.35) continue;
       const c = b.celdas[0], d = a.celdas.findIndex(q => c.x0 >= q.x0 - 2 && c.x0 <= q.x0 + 3 && c.x1 < (a.celdas[a.celdas.indexOf(q) + 1] || {x0: Infinity}).x0);
-      if (d < 0) continue;
+      if (d < 0 || esDato(celdaTexto(c.f))) continue;
       if (d === 0 && !sigue(celdaTexto(a.celdas[0].f), celdaTexto(c.f), b.y - (a.fin || a.y))) continue;
       const q = a.celdas[d]; q.f.push(...c.f); q.x1 = Math.max(q.x1, c.x1); a.f.push(...c.f); a.fin = b.y; filas.splice(k, 1); k--;
     }
@@ -146,15 +156,26 @@
       // una o dos filas de una sola celda (sección, nota) no cortan la tabla si lo de arriba y lo de abajo comparten columnas
       const cerca = k => k < filas.length && filas[k].y - (filas[k - 1].fin || filas[k - 1].y) <= Math.max(filas[k - 1].s, filas[k].s) * 3;
       let j = i;
+      const suelto = r => celdaTexto(r.celdas[0].f);
       for (;;) {
-        let k = j + 1; while (k - j <= 2 && cerca(k) && filas[k].n === 1) k++;
+        let k = j + 1, rotulos = 0; while (cerca(k) && filas[k].n === 1 && (esDato(suelto(filas[k])) || rotulos++ < 2)) k++;
         if (!cerca(k) || filas[k].n < 2) break;
         if (k > j + 1) {
           const arriba = filas.slice(i, j + 1).flatMap(r => r.celdas), x0 = Math.min(...arriba.map(q => q.x0)), x1 = Math.max(...arriba.map(q => q.x1)), s = filas[k].s;
+          // Ante la duda, no unir: lo que sigue parece una cabecera (ni un solo dato), o la línea suelta es un párrafo o cruza varias columnas
+          if (filas[k].celdas.every(c => { const t = celdaTexto(c.f); return /^(19|20)\d\d$/.test(t) || !(esDato(t) || SIN_VALOR.test(t)); })) break;
+          const modelo = filas.slice(i, j + 1).reduce((m, r) => r.n > m.n ? r : m);
+          if (filas.slice(j + 1, k).some(r => { const t = suelto(r), c = r.celdas[0]; if (esDato(t) || NOTA.test(t)) return false; const p = t.split(/\s+/).length; return p >= 8 || (p >= 4 && t.endsWith('.')) || modelo.celdas.filter(q => c.x0 < q.x1 && c.x1 > q.x0).length >= 2; })) break;
           const igual = filas.slice(i, j + 1).some(r => r.n === filas[k].n && Math.abs(r.celdas[0].x0 - filas[k].celdas[0].x0) < s * 2);   // cabecera a la izquierda, cifras a la derecha
           if ((!igual && filas[k].celdas.filter(c => arriba.some(q => c.x0 < q.x1 + s && c.x1 > q.x0 - s)).length < 2) || filas.slice(j + 1, k).some(r => r.celdas[0].x0 < x0 - s * 2 || r.celdas[0].x0 > x1)) break;
         }
         j = k;
+      }
+      // un total final con solo el importe: entra si cae justo bajo una columna de cifras
+      while (cerca(j + 1) && filas[j + 1].n === 1 && esDato(suelto(filas[j + 1]))) {
+        const c = filas[j + 1].celdas[0], s = filas[j + 1].s;
+        if (filas[j + 1].y - (filas[j].fin || filas[j].y) > s * 2.4 || !filas.slice(i, j + 1).some(r => r.celdas.some(q => esDato(celdaTexto(q.f)) && (Math.abs(q.x1 - c.x1) < s || Math.abs(q.x0 - c.x0) < s)))) break;
+        j++;
       }
       const bloque = filas.slice(i, j + 1), multi = bloque.filter(r => r.n >= 2); i = j + 1;
       // columnas: racimos por solapamiento horizontal de las filas con más celdas (un título que abarca varias no las junta)

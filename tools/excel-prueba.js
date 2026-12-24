@@ -41,16 +41,21 @@ function puntua(wb, esperadas) {
 
 (async () => {
   const V = JSON.parse(fs.readFileSync(path.join(dir, 'excel-verdad.json'), 'utf8'));
-  let sumaB = 0, sumaT = 0;
+  let sumaB = 0, sumaT = 0; const callados = [];          // números o fechas distintos de lo esperado en una tabla SIN ningún aviso
   for (const [f, e] of Object.entries(V)) {
     const t0 = Date.now(), r = await convertir(f, e.opciones), p = puntua(r.wb, e.tablas);
     sumaB += p.bien; sumaT += p.total;
     console.log(`${f.padEnd(20)} ${p.pct.toFixed(1).padStart(6)} %  (${p.bien}/${p.total} celdas, ${e.tablas.length} tablas, ${Date.now() - t0} ms)`);
     for (const x of p.fallos) console.log('    ' + x);
+    (r.wb ? r.wb.worksheets : []).forEach((ws, h) => ws.eachRow({includeEmpty: false}, (row, i) => row.eachCell((c, j) => {
+      const v = leida(c), q = e.tablas[h] && e.tablas[h][i - 1] ? e.tablas[h][i - 1][j - 1] ?? null : null;
+      if ((typeof v === 'number' || (v && v.d)) && !igual(q, v) && !r.tipadas[h].tipada.avisos.length) callados.push(`${f} hoja ${h + 1} ${c.address}: ${JSON.stringify(v)} en vez de ${JSON.stringify(q)}`);
+    })));
     ok(p.pct >= (f === 'tabla.pdf' ? 90 : 100) && r.tipadas.length === e.tablas.length, `${f}: ${p.pct.toFixed(1)} %, ${r.tipadas.length} tablas de ${e.tablas.length}`);
     if (r.wb) r.wb.eachSheet(ws => ws.eachRow(row => row.eachCell(c => { if (c.formula || (c.value && c.value.formula)) ok(false, f + ': hay una fórmula'); })));
     for (const x of r.tipadas) for (const a of x.tipada.avisos) console.log('    aviso: ' + a);
   }
+  ok(!callados.length, 'ningún número ni fecha cambiado sin aviso: ' + callados.slice(0, 5).join('; '));
   console.log(`TOTAL: ${(sumaB / sumaT * 100).toFixed(2)} % (${sumaB}/${sumaT} celdas)`);
 
   // ambigüedad: nada se convierte sin pruebas; con la opción del usuario, sí
@@ -95,6 +100,22 @@ function puntua(wb, esperadas) {
     const ind = [];
     ['Introducción', 'Método', 'Resultados', 'Cierre'].forEach((x, i) => ind.push(fr(x + ' .............', 50, 100 + i * 18), fr(String(i * 4 + 1), 300, 100 + i * 18)));
     ok(XN.pagina({w: 600, h: 800, frags: ind, segs: []}, 1).length === 0, 'un índice de capítulos no es una tabla');
+  }
+
+  { // revisión 18
+    const c = t => ({t, span: 1, rs: 1}), base = (pag, f) => ({pag, ph: 800, pw: 600, y0: pag === 1 ? 500 : 50, y1: pag === 1 ? 700 : 200, x0: 50, x1: 300, lim: [50, 200, 300], conLineas: true, titulo: '', sueltas: 0, uid: pag, filas: f.map(x => x.map(c))});
+    const a = base(1, [['Fruta', 'Color'], ['Uva', 'verde'], ['Kiwi', 'café']]), b = () => base(2, [['Perro', 'grande'], ['Gato', 'chico']]);
+    const u = XN.unir([a, b()]);
+    ok(u.length === 1 && /se ha unido a la anterior/.test(XN.tipar(u[0]).avisos.join()), 'dos tablas de solo texto en páginas seguidas: unidas CON aviso');
+    ok(XN.unir([a, {...b(), aparte: true}]).length === 2, '«Separar» las deja aparte');
+    const n = XN.unir([base(1, [['Pieza', 'Grosor'], ['a', '0.5'], ['b', '12.5']]), base(2, [['c', '1.234'], ['d', '3.780']])]);
+    const q = XN.tipar(n[0]);
+    ok(n.length === 1 && q.filas[3][1].tipo === 'texto' && /miles o decimales/.test(q.avisos.join()), 'la prueba decimal de una página no convierte la siguiente');
+    const fr = (t, x0, y) => ({t, x0, x1: x0 + t.length * 5, y, s: 10});
+    const m = XN.manual([fr('Caja', 10, 20), fr('5.00', 80, 20), fr('2,296.44', 80, 32)], {x0: 0, y0: 0, x1: 130, y1: 60}, [0, 60, 130]);
+    ok(m.length === 2 && m[1][1].t === '2,296.44', 'a mano: un importe suelto queda en su fila');
+    for (const s of ['1', '2,296.44', 'Q 12.50', '(250.00)', '15 %', '12/03/2024', '3 de abril de 2024', '- 4']) ok(TAB.esDato(s), `«${s}» es un dato`);
+    for (const s of ['Sur', 'de Oriente', '2 cajas', 'Norte 5']) ok(!TAB.esDato(s), `«${s}» no es un dato`);
   }
 
   // nombres de hoja

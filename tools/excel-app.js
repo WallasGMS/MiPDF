@@ -118,12 +118,23 @@ const libro = async dir => { const f = fs.readdirSync(dir).find(x => /\.xlsx$/.t
     ok(await estado() === ini, 'Ctrl+Z vuelve a las tres tablas');
     await a.tecla('.xl-lin.v[data-i="2"]', 'Delete'); ok(await estado() !== ini, 'quitar una columna cambia la tabla');
     await a.ev(`${a.$('xl-undo')}.click(); 1`); ok(await estado() === ini && await a.ev("!!document.querySelector('dialog#dtool[open]')"), '«Deshacer» la recupera y el diálogo sigue abierto');
+    ok(await a.ev("document.activeElement.id") === 'xl-nueva', 'al deshacer el último paso el foco queda en un botón');
   });
   await conApp(path.join(fx, 'xl-en.pdf'), limpia(path.join(trabajo, 'av')), async a => {
     await a.abre(); await a.busca(); await a.foto('xl-avisos.png');
     const t = await a.ev(`${a.$('xl-avisos')}.textContent`);
     ok(/día\/mes o mes\/día/.test(t) && /miles o decimales/.test(t), 'avisos de las dos tablas a la vez');
     ok(await a.ev("document.querySelectorAll('.xl-ojo').length") === 2 && /antes de guardar/.test(await a.ev(`${a.$('xl-navisos')}.textContent`)), 'marca en la lista y contador antes de guardar');
+  });
+  await conApp(path.join(fx, 'xl-union.pdf'), limpia(path.join(trabajo, 'un')), async a => {
+    await a.abre(); await a.busca();
+    const hojas = () => a.ev(`${a.$('xl-sum')}.textContent`);
+    ok(/^1 tabla /.test(await hojas()) && await a.ev("!!document.querySelector('.xl-sep')"), 'unión dudosa: aviso con botón «Separar» antes de guardar');
+    ok(!/\(p\. \d\) \(p\. \d\)/.test(await a.ev(`${a.$('xl-avisos')}.textContent`)), 'sin «(p. 1) (p. 1)» repetido');
+    await a.foto('xl-union.png');
+    await a.ev("document.querySelector('.xl-sep').click(); 1"); await sleep(300);
+    ok(/^2 tablas /.test(await hojas()), '«Separar» deja dos tablas');
+    await a.ev(`${a.$('xl-undo')}.click(); 1`); ok(/^1 tabla /.test(await hojas()), 'y se puede deshacer');
   });
   await conApp(path.join(fx, 'info-rara.pdf'), limpia(path.join(trabajo, 'i')), async a => {
     ok(await a.ev("!!pdf && pdf.numPages") === 1, '/Producer que no es texto: el PDF abre');

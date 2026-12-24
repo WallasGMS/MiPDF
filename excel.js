@@ -52,6 +52,7 @@ async function excelDialogo() {
     tablas = p.tablas; sel = tablas.find(t => t.uid === p.sel) || null; $('xl-undo').disabled = !pasos.length;
     if (sel && sel.pag !== modelo().n) { pag = pags.findIndex(m => m.n === sel.pag); dibujaPagina(); } else capa();
     lista(); previa();
+    if (!pasos.length) $('xl-nueva').focus();          // «Deshacer» se apaga: el foco no debe caer a la nada
   };
   const nombreDe = (u, i) => u.titulo || `Tabla ${i + 1} (p. ${u.pag})`;
   const modelo = () => pags[pag];
@@ -65,7 +66,8 @@ async function excelDialogo() {
   // los avisos de TODAS las tablas que se guardarán, no solo los de la elegida
   function avisos(u) {
     const op = opciones(), todos = u.flatMap((q, i) => XN.tipar(q, op).avisos.map(a => ({q, i, a})));
-    $('xl-avisos').innerHTML = todos.map(x => `<li>${u.length > 1 ? `<b>${esc(nombreDe(x.q, x.i))}</b> (p. ${x.q.pag}): ` : ''}${esc(x.a)}</li>`).join('');
+    $('xl-avisos').innerHTML = todos.map(x => `<li>${u.length > 1 ? `<b>${esc(nombreDe(x.q, x.i))}</b>${x.q.titulo ? ` (p. ${x.q.pag})` : ''}: ` : ''}${esc(x.a)}${(x.q.dudas || []).filter(d => x.a.startsWith(`La página ${d.pag} se ha unido`)).map(d => ` <button type="button" class="btn xl-sep" data-u="${d.uid}">Separar</button>`).join('')}</li>`).join('');
+    for (const b of $('xl-avisos').querySelectorAll('.xl-sep')) b.onclick = () => { anota(); const t = tablas.find(x => x.uid === +b.dataset.u); t.aparte = true; sel = t; const k = pags.findIndex(m => m.n === t.pag); if (k !== pag) { pag = k; dibujaPagina(); } else capa(); lista(); previa(); $('xl-undo').focus(); };
     $('xl-navisos').textContent = todos.length ? `⚠ ${todos.length === 1 ? '1 aviso: léelo' : todos.length + ' avisos: léelos'} antes de guardar.` : '';
     for (const b of $('xl-lista').querySelectorAll('.xl-ver')) {
       const t = tablas.find(x => x.uid === +b.dataset.u), hay = todos.some(x => x.q.partes.includes(t));

@@ -13,6 +13,7 @@ async function cvPermiso() {
   return '';
 }
 const cvProtegido = () => !!(cif || soloLectura || claveLect !== undefined);
+const CV_ROTAS = ' ⚠ Hay letras que el PDF no permite leer (salen como «\ufffd»): compáralas con el original.';
 const cvAvisoProt = ext => cvProtegido() ? ` El .${ext} no lleva contraseña ni restricciones, aunque el PDF las tenga.` : '';
 const cvF = (z, n, d, o = {}) => z.file(n, d, {createFolders: false, ...o});
 const cvPausa = () => new Promise(r => setTimeout(r));
@@ -116,7 +117,7 @@ async function convertirTextoDialogo() {
     const texto = md ? MDX.aMarkdown(an, {carpetaImg: 'imagenes', separarPaginas: o.separarPaginas, altImagen: 'Imagen'}) : MDX.aTexto(an, {separarPaginas: o.separarPaginas});
     resultado = {formato, texto, imagenes};
     const nb = k => an.reduce((s, p) => s + p.bloques.filter(b => b.tipo === k).length, 0);
-    $('cv-sum').textContent = `${idx.length === 1 ? '1 página' : idx.length + ' páginas'} · ${cvPalabras(texto).toLocaleString('es')} palabras · ${nb('h')} títulos · ${nb('li')} elementos de lista · ${nb('tabla')} tablas${conImg ? ' · ' + (imagenes.length === 1 ? '1 imagen' : imagenes.length + ' imágenes') : ''}`;
+    $('cv-sum').textContent = `${idx.length === 1 ? '1 página' : idx.length + ' páginas'} · ${cvPalabras(texto).toLocaleString('es')} palabras · ${nb('h')} títulos · ${nb('li')} elementos de lista · ${nb('tabla')} tablas${conImg ? ' · ' + (imagenes.length === 1 ? '1 imagen' : imagenes.length + ' imágenes') : ''}` + (texto.includes('\ufffd') ? '.' + CV_ROTAS : '');
     $('cv-pre').value = texto.length > 12000 ? texto.slice(0, 12000) + '\n\n… (la vista previa muestra el principio; el archivo lleva todo)' : texto;
     $('cv-opt').hidden = true; $('cv-res').hidden = false;
     $('cv-cop').onclick = async () => { toast(await cvCopiar(resultado.texto) ? 'Texto copiado' : 'No se pudo copiar. Guarda el archivo.'); };
@@ -316,7 +317,7 @@ async function convertirPptxDialogo() {
       doc0 = pdf; bytes0 = bytes;
       const editable = document.querySelector('input[name=pp-m]:checked').value === 'txt', conNotas = $('pp-not').checked;
       await cargarScriptUnaVez('lib/jszip.min.js', () => typeof JSZip !== 'undefined');
-      const diapos = []; let dd = null, W = 0, H = 0;
+      const diapos = []; let rotas = false; let dd = null, W = 0, H = 0;
       const cv = document.createElement('canvas');
       try {
         if (editable) { const t = await tarea({titulo: 'Quitando el texto de las páginas', total: 1, unidad: 'Paso', paso: async () => { dd = await extSinTexto(idx); }}); if (t.error) throw t.error; if (t.cancelado) return false; }
@@ -340,6 +341,7 @@ async function convertirPptxDialogo() {
             let notas = '', cajas = '';
             if (conNotas || editable) {
               const m = await MDX.modelo(pg, pdfjsLib, {sinTrazos: !editable}); m.n = i + 1;
+              rotas ||= m.frags.some(f => f.t.includes('\ufffd'));
               if (conNotas) notas = MDX.textoPagina(m);
               if (editable) {
                 const an = MDX.analizar([m], {encabezados: false, enlaces: false})[0];
@@ -357,7 +359,7 @@ async function convertirPptxDialogo() {
       if (pdf !== doc0 || bytes !== bytes0) return 'El documento cambió mientras tanto. Vuelve a empezar.';
       const g = await cvGuardar([{sufijo: 'convertido', ext: 'pptx', data: datos}], {sufijo: 'convertido', ext: 'pptx'});
       if (g.error) return g.error; if (!g.n) return false;
-      toast(`Presentación guardada «${g.name}» (${diapos.length === 1 ? '1 diapositiva' : diapos.length + ' diapositivas'}, ${fmtBytes(datos.length)}).` + cvAvisoProt('pptx'));
+      toast(`Presentación guardada «${g.name}» (${diapos.length === 1 ? '1 diapositiva' : diapos.length + ' diapositivas'}, ${fmtBytes(datos.length)}).` + (rotas ? CV_ROTAS : '') + cvAvisoProt('pptx'));
     }});
 }
 const cargarScriptUnaVez = async (src, listo) => { if (!listo()) await cargarScript(src); };

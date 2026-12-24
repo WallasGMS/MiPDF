@@ -56,7 +56,7 @@
     }
     for (let i = 1; i < filas.length; i++) {
       const llenas = filas[i].c.map((c, k) => c.length ? k : -1).filter(k => k >= 0);
-      if (llenas.length === 1 && llenas[0] > 0 && filas[i].y - filas[i - 1].y <= filas[i].s * 1.35 && filas[i - 1].c[llenas[0]].length) { filas[i - 1].c[llenas[0]].push(...filas[i].c[llenas[0]]); filas[i - 1].y = filas[i].y; filas.splice(i, 1); i--; }
+      if (llenas.length === 1 && llenas[0] > 0 && !TAB.esDato(TAB.celdaTexto(filas[i].c[llenas[0]])) && filas[i].y - filas[i - 1].y <= filas[i].s * 1.35 && filas[i - 1].c[llenas[0]].length) { filas[i - 1].c[llenas[0]].push(...filas[i].c[llenas[0]]); filas[i - 1].y = filas[i].y; filas.splice(i, 1); i--; }
     }
     return filas.map(f => f.c.map(c => ({t: TAB.celdaTexto(c), span: 1, rs: 1})));
   };
@@ -79,15 +79,21 @@
     const out = [];
     for (const t of tablas) {
       const a = out[out.length - 1], n = t.filas[0].length;
-      const misma = a && t.pag === a.ultima + 1 && a.filas[0].length === n && a.lim.every((x, i) => Math.abs(x - t.lim[i]) < (t.conLineas && a.conLineas ? 4 : 30));
+      const misma = a && !t.aparte && t.pag === a.ultima + 1 && a.filas[0].length === n && a.lim.every((x, i) => Math.abs(x - t.lim[i]) < (t.conLineas && a.conLineas ? 4 : 30));
       const repetida = misma && textoFila(t.filas[0]) === textoFila(a.filas[0]) && t.filas[0].some(c => /\p{L}/u.test(c.t));
       const seguida = misma && a.uy1 > a.ph * .7 && t.y0 < t.ph * .25 && !t.titulo && !cabeceraPropia(a, t);
       // solo la primera tabla de su página puede continuar la última de la anterior
       if (misma && (repetida || seguida) && !out.some(q => q !== a && q.ultima === t.pag)) {
         let k = repetida ? 1 : 0;                        // cabeceras de varias filas: se quitan todas las que coincidan
         while (k && k < 4 && k < t.filas.length && k < a.filas.length && textoFila(t.filas[k]) === textoFila(a.filas[k]) && t.filas[k].every(c => !c.t || !parece(c.t) || /^(19|20)\d\d$/.test(c.t))) k++;
+        if (!repetida) {                                 // unión sin cabecera repetida: sus cifras no sirven de prueba a las otras
+          a.cortes.push(a.filas.length);
+          const cifras = f => f.filas.slice(XN.cabeceras(f.filas)).flatMap(r => r.map((c, i) => c.t && parece(c.t) ? i : -1));
+          const antes = new Set(cifras(a));
+          if (!cifras(t).some(i => i >= 0 && antes.has(i))) a.dudas.push({pag: t.pag, uid: t.uid});
+        }
         a.filas.push(...t.filas.slice(k)); a.ultima = t.pag; a.uy1 = t.y1; a.partes.push(t); a.sueltas = (a.sueltas || 0) + (t.sueltas || 0); if (repetida) a.repetidas++;
-      } else out.push({...t, filas: [...t.filas], ultima: t.pag, uy1: t.y1, repetidas: 0, partes: [t]});
+      } else out.push({...t, filas: [...t.filas], ultima: t.pag, uy1: t.y1, repetidas: 0, partes: [t], cortes: [], dudas: []});
     }
     return out;
   };
@@ -195,33 +201,33 @@
   XN.tipar = (tabla, op = {}) => {
     const cab = XN.cabeceras(tabla.filas), n = Math.max(...tabla.filas.map(f => f.length)), avisos = [];
     const filas = tabla.filas.map(f => f.map(c => ({t: c.t, v: c.t || null, tipo: c.t ? 'texto' : 'vacia', fmt: null, span: c.span, rs: c.rs || 1})));
+    // Tramos: en una tabla sin líneas, una fila con un solo rótulo puede separar dos tablas. La prueba del formato de un tramo no vale para otro.
+    const tramo = []; let tr = 0;
+    tabla.filas.forEach((f, r) => { const llenas = f.filter(c => c.t); if ((tabla.cortes || []).includes(r) || (!tabla.conLineas && n > 1 && llenas.length === 1 && !parece(llenas[0].t))) tr++; tramo.push(tr); });
     for (let k = 0; k < n; k++) {
       const titulo = tabla.filas.slice(0, cab).map(f => f[k] ? f[k].t : '').join(' ').trim(), nombre = titulo ? `«${titulo.slice(0, 30)}»` : `${k + 1}`;
-      const celdas = filas.slice(cab).map(f => f[k]).filter(c => c && c.t && c.span === 1);
+      const todas = filas.slice(cab).map(f => f[k]).filter(c => c && c.t && c.span === 1), cuantas = q => q === 1 ? '1 valor' : q + ' valores';
+      const codigo = RE_CODIGO.test(titulo) || todas.some(c => /^0\d+$/.test(c.t));
+      let dudosas = 0, malas = 0, ejF = '', mezcla = false, ajenas = 0, dudosos = 0, ej = '', largos = 0, codigos = 0, otros = 0, conMas = 0;
+      for (let g = 0; g <= tr; g++) {
+      const celdas = filas.slice(cab).filter((f, r) => tramo[r + cab] === g).map(f => f[k]).filter(c => c && c.t && c.span === 1);
       const fechas = celdas.map(c => [c, XN.leerFecha(c.t)]).filter(x => x[1]);
       const nums = celdas.filter(c => !XN.leerFecha(c.t)).map(c => [c, XN.leerNumero(c.t)]).filter(x => x[1]);
-      const cuantas = q => q === 1 ? '1 valor' : q + ' valores';
       // fechas
       if (fechas.length && op.fechas !== 'texto') {
         const vistos = new Set(fechas.map(x => x[1].orden).filter(o => o === 'dmy' || o === 'mdy'));
         const orden = op.fechas === 'dmy' || op.fechas === 'mdy' ? op.fechas : vistos.size === 1 ? [...vistos][0] : null;
-        let dudosas = 0, malas = 0, ej = '';
         for (const [c, r] of fechas) {
           const x = XN.aFecha(r, orden);
-          if (x) { c.v = x.v; c.fmt = x.fmt; c.tipo = 'fecha'; } else if (!orden && r.orden !== 'ymd' && !(vistos.size < 2 && r.orden)) { dudosas++; ej ||= c.t; } else malas++;
+          if (x) { c.v = x.v; c.fmt = x.fmt; c.tipo = 'fecha'; } else if (!orden && r.orden !== 'ymd' && !(vistos.size < 2 && r.orden)) { dudosas++; ejF ||= c.t; mezcla ||= vistos.size > 1; } else malas++;
         }
-        if (dudosas) avisos.push(`Columna ${nombre}: ${cuantas(dudosas)} como ${ej} pueden ser día/mes o mes/día${vistos.size > 1 ? ' (en la columna hay de los dos)' : ''}: como texto. Si sabes el orden, elígelo en «Fechas».`);
-        if (malas) avisos.push(`Columna ${nombre}: ${cuantas(malas)} con forma de fecha no válida (o anterior a 1900), como texto.`);
       }
-      const ajenas = celdas.filter(c => RE_OTRA_MONEDA.test(c.t)).length;
-      if (ajenas) avisos.push(`Columna ${nombre}: ${cuantas(ajenas)} en una moneda que no se convierte (£, S/, R$, MXN…), como texto.`);
+      ajenas += celdas.filter(c => RE_OTRA_MONEDA.test(c.t)).length;
       // números
       if (nums.length && op.numeros !== 'texto') {
         const vistos = new Set(nums.map(x => x[1].dec).filter(Boolean));
         const dec = op.numeros === 'punto' ? '.' : op.numeros === 'coma' ? ',' : vistos.size === 1 ? [...vistos][0] : null;
         const simple = r => !r.dec && !r.dudoso && !r.grupo && !r.cur && !r.pct && !r.paren;
-        const codigo = RE_CODIGO.test(titulo) || nums.some(([, r]) => /^0\d/.test(r.txt) && simple(r));
-        let dudosos = 0, ej = '', largos = 0, codigos = 0, otros = 0, conMas = 0;
         for (const [c, r] of nums) {
           if (RE_VERSION.test(titulo) && !r.cur && !r.pct) { codigos++; continue; }
           if (simple(r) && (codigo || /^0\d/.test(r.txt))) { codigos++; continue; }
@@ -232,12 +238,16 @@
           const x = XN.aNumero(r, dec || r.dec || '.');
           if (x) { c.v = x.v; c.fmt = x.fmt; c.tipo = 'num'; } else if (r.txt.replace(/\D/g, '').length > 15) largos++; else otros++;
         }
-        if (dudosos) avisos.push(`Columna ${nombre}: ${cuantas(dudosos)} como ${ej} pueden ser miles o decimales: como texto. Elige «Punto» o «Coma» en «Decimales».`);
-        if (conMas) avisos.push(`Columna ${nombre}: ${cuantas(conMas)} con «+» delante, como texto.`);
-        if (codigos) avisos.push(`Columna ${nombre}: parece un código, teléfono, identificador o numeración; como texto, para no perder ceros ni cifras (${cuantas(codigos)}).`);
-        if (largos) avisos.push(`Columna ${nombre}: ${cuantas(largos)} con demasiadas cifras, como texto (Excel redondearía).`);
-        if (otros) avisos.push(`Columna ${nombre}: como texto lo que no encaja con el resto de la columna (${cuantas(otros)}).`);
       }
+      }
+      if (dudosas) avisos.push(`Columna ${nombre}: ${cuantas(dudosas)} como ${ejF} pueden ser día/mes o mes/día${mezcla ? ' (en la columna hay de los dos)' : ''}: como texto. Si sabes el orden, elígelo en «Fechas».`);
+      if (malas) avisos.push(`Columna ${nombre}: ${cuantas(malas)} con forma de fecha no válida (o anterior a 1900), como texto.`);
+      if (ajenas) avisos.push(`Columna ${nombre}: ${cuantas(ajenas)} en una moneda que no se convierte (£, S/, R$, MXN…), como texto.`);
+      if (dudosos) avisos.push(`Columna ${nombre}: ${cuantas(dudosos)} como ${ej} pueden ser miles o decimales: como texto. Elige «Punto» o «Coma» en «Decimales».`);
+      if (conMas) avisos.push(`Columna ${nombre}: ${cuantas(conMas)} con «+» delante, como texto.`);
+      if (codigos) avisos.push(`Columna ${nombre}: parece un código, teléfono, identificador o numeración; como texto, para no perder ceros ni cifras (${cuantas(codigos)}).`);
+      if (largos) avisos.push(`Columna ${nombre}: ${cuantas(largos)} con demasiadas cifras, como texto (Excel redondearía).`);
+      if (otros) avisos.push(`Columna ${nombre}: como texto lo que no encaja con el resto de la columna (${cuantas(otros)}).`);
     }
     for (const f of filas) for (const c of f) {
       if (c.tipo === 'texto' && /^[=+\-@\t\r]/.test(c.v)) c.fmt = '@';          // nunca es una fórmula: texto, y sigue siéndolo si se edita
@@ -245,6 +255,7 @@
     const rotas = filas.flat().filter(c => /\ufffd/.test(c.t)).length;
     if (rotas) avisos.unshift(`${rotas === 1 ? '1 celda tiene' : rotas + ' celdas tienen'} letras que el PDF no permite leer (se ven como «\ufffd»): compáralas con el original.`);
     if (tabla.sueltas) avisos.unshift(`${tabla.sueltas === 1 ? '1 línea junto a la tabla no se incluye' : tabla.sueltas + ' líneas junto a la tabla no se incluyen'}: compruébalo en la página.`);
+    for (const d of tabla.dudas || []) avisos.unshift(`La página ${d.pag} se ha unido a la anterior porque tiene las mismas columnas. Si es otra tabla, sepárala.`);
     return {filas, cab, avisos};
   };
 
