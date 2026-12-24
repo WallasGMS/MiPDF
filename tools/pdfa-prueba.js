@@ -50,6 +50,68 @@ async function convertir(bytes) {
   }
   console.log(resumen.join('\n'));
 
+  // ---------- ronda 23 ----------
+  const buenos23 = {};
+  const guarda = (nombre, b) => { if (sal) fs.writeFileSync(path.join(sal, nombre), b); };
+  {   // lo oculto no se ve ni queda dentro del archivo
+    const {ocultos, restos} = require('./fixtures/pdfa-ocultos'), b = await ocultos(), antes = await restos(b), r = await convertir(b);
+    ok(antes.length === 5 && r.ok && !r.raster, 'ocultos: el original los lleva y la copia sale sin pasar a imagen: ' + antes.length + ' ' + r.pendientes.map(h => h.msg));
+    const quedan = await restos(r.bytes), d = await L.PDFDocument.load(r.bytes), campos = d.getForm().getFields().map(x => x.getName()).sort();
+    ok(!quedan.length, 'ocultos: ni un dato oculto en ningún objeto: ' + quedan);
+    ok(campos.join() === 'doble,visible' && d.getForm().getTextField('doble').getText() === 'Dato a la vista' && d.getPage(0).node.Annots().size() === 2, 'ocultos: quedan los campos visibles: ' + campos);
+    ok(r.cambios.some(c => /ocultos .*se borró/.test(c)), 'ocultos: el informe lo cuenta: ' + r.cambios.join(' | '));
+    guarda('r23-ocultos.pdf', r.bytes);
+  }
+  const nuevoDoc = async () => { const d = await L.PDFDocument.create(); d.registerFontkit(fontkit); const f = await d.embedFont(fuente, {subset: true}), p = d.addPage([400, 400]); p.drawText('Texto bueno', {x: 30, y: 300, size: 14, font: f}); return {d, f, p, cx: d.context, N: s => L.PDFName.of(s)}; };
+  {   // recursos, tamaño y giro heredados del árbol de páginas
+    const {d, p, N} = await nuevoDoc(), padre = d.context.lookup(p.node.get(N('Parent')));
+    await d.flush(); for (const k of ['Resources', 'MediaBox']) { padre.set(N(k), p.node.get(N(k))); p.node.delete(N(k)); }
+    padre.set(N('Rotate'), d.context.obj(90));
+    const b = await d.save({useObjectStreams: false}), v = await PDFA.comprobar(L, b, csOps), r = await convertir(b);
+    ok(v.hallazgos.some(h => /hereda/.test(h.msg) || h.regla === 'contenido'), 'heredados: el original se rechaza por ello');
+    const n = r.ok && (await L.PDFDocument.load(r.bytes)).getPage(0).node;
+    ok(r.ok && !r.raster && ['Resources', 'MediaBox', 'Rotate'].every(k => n.get(N(k))), 'heredados: se copian a la página: ' + r.pendientes.map(h => h.msg));
+    guarda('r23-heredados.pdf', r.bytes);
+  }
+  {   // formulario XObject que usa la letra de la página
+    const {d, cx, p, N} = await nuevoDoc(); await d.flush(); const k = p.node.Resources().lookup(N('Font')).keys()[0];
+    p.node.setXObject(N('Her'), cx.register(cx.flateStream(`BT ${k} 9 Tf 10 10 Td <0001> Tj ET`, {Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 100, 100]})));
+    p.node.addContentStream(cx.register(cx.flateStream('/Her Do')));
+    const r = await convertir(await d.save()); ok(r.ok && !r.raster, 'formulario sin recursos propios: se le copian: ' + r.pendientes.map(h => h.msg)); guarda('r23-formulario.pdf', r.bytes);
+  }
+  const perfil = (cx, b, n) => cx.register(cx.flateStream(b, {N: n}));
+  const conICC = async (bytesIcc, n) => { const {d, cx, p, N} = await nuevoDoc(); await d.flush(); p.node.Resources().set(N('ColorSpace'), cx.obj({CS1: ['ICCBased', perfil(cx, bytesIcc, n)]})); p.node.addContentStream(cx.register(cx.flateStream(`/CS1 cs ${Array(n).fill('.5').join(' ')} sc 10 10 50 50 re f`))); return d.save(); };
+  const icc2 = PDFA.icc(), lab = Uint8Array.from(icc2); lab.set(Buffer.from('Lab '), 16);
+  for (const [nombre, b, n] of [['Lab', lab, 3], ['cortado', icc2.subarray(0, 200), 3], ['sin firma', Uint8Array.from(icc2, (v, i) => i === 36 ? 0 : v), 3], ['N equivocado', icc2, 1]]) {
+    const r = await convertir(await conICC(b, n)); ok(r.raster === 1, `perfil ICC ${nombre}: no se da por bueno (pasa a imagen): ${r.raster}`);
+  }
+  { const r = await convertir(await conICC(icc2, 3)); ok(r.ok && !r.raster, 'perfil ICC RGB bueno: pasa tal cual'); guarda('r23-icc.pdf', r.bytes); }
+  {   // fuente sin /Type: se completa
+    const {d, cx, N} = await nuevoDoc(); await d.flush(); for (const [, o] of cx.enumerateIndirectObjects()) if (o.get && String(o.get(N('Type'))) === '/Font') o.delete(N('Type'));
+    const r = await convertir(await d.save()); ok(r.ok && !r.raster && r.cambios.some(c => /sin \/Type/.test(c)), 'fuente sin /Type: se completa: ' + r.pendientes.map(h => h.msg)); guarda('r23-sintipo.pdf', r.bytes);
+  }
+  const type3 = async (ancho, d1) => { const {d, cx, p, N} = await nuevoDoc(); await d.flush();
+    const glifo = cx.register(cx.flateStream(`${d1} 0 0 0 ${d1 === 750 ? 750 : d1} 750 d1 0 0 700 700 re f`));
+    p.node.setFontDictionary(N('T3'), cx.register(cx.obj({Type: 'Font', Subtype: 'Type3', FontBBox: [0, 0, 750, 750], FontMatrix: [.001, 0, 0, .001, 0, 0], CharProcs: {cuadro: glifo}, Encoding: {Type: 'Encoding', Differences: [65, 'cuadro']}, FirstChar: 65, LastChar: 65, Widths: [ancho], Resources: {}})));
+    p.node.addContentStream(cx.register(cx.flateStream('BT /T3 20 Tf 30 30 Td (A) Tj ET'))); return d.save(); };
+  { const bien = await convertir(await type3(750, 750)), mal = await convertir(await type3(300, 750)); ok(bien.ok && !bien.raster && mal.raster === 1, `Type 3: ancho bueno pasa (${bien.raster}), falso no (${mal.raster}) ${bien.pendientes.map(h => h.msg)}`); guarda('r23-type3.pdf', bien.bytes); }
+  for (const [nombre, contenido] of [['entero enorme', '10 10 99999999999 5 re f'], ['entero enorme en TJ', 'BT [99999999999] TJ ET'], ['espacio de color inexistente', '/Nada cs 1 sc'], ['texto sin fuente', 'BT 10 10 Td (hola) Tj ET']]) {
+    const {d, cx, p} = await nuevoDoc(); p.node.addContentStream(cx.register(cx.flateStream(contenido)));
+    const r = await convertir(await d.save()); ok(r.raster === 1, `${nombre}: no se da por bueno (${r.raster}, ${r.ok})`);
+  }
+  {   // XFA: se quita y se dice; adjuntos y scripts contados; comentarios perdidos al pasar a imagen
+    const {d, cx, p, N} = await nuevoDoc(); const form = d.getForm(), t = form.createTextField('a'); t.addToPage(p, {x: 10, y: 10, width: 50, height: 20});
+    form.acroForm.dict.set(N('XFA'), L.PDFString.of('<xdp/>'));
+    d.catalog.set(N('Names'), cx.obj({JavaScript: {Names: [L.PDFString.of('a'), cx.register(cx.obj({S: 'JavaScript', JS: L.PDFString.of('1')})), L.PDFString.of('b'), cx.register(cx.obj({S: 'JavaScript', JS: L.PDFString.of('2')}))]}}));
+    for (const n of ['u', 'd', 't']) await d.attach(new Uint8Array([1]), n + '.bin');
+    p.drawRectangle({x: 200, y: 200, width: 20, height: 20, color: L.cmyk(0, 1, 0, 0)});
+    p.node.addAnnot(cx.register(cx.obj({Type: 'Annot', Subtype: 'Text', Rect: [300, 300, 320, 320], F: 4, Contents: L.PDFString.of('Revisar esto')})));
+    const r = await convertir(await d.save({updateFieldAppearances: false})), c = r.cambios.join(' | ');
+    ok(r.ok && /XFA/.test(c) && /2 scripts/.test(c) && /3 archivos adjuntos/.test(c) && /1 comentario/.test(c), 'informe: XFA, scripts, adjuntos y comentarios: ' + c); guarda('r23-informe.pdf', r.bytes);
+  }
+  { const d = await L.PDFDocument.create(), p = d.addPage([300, 300]); p.drawText('x', {font: await d.embedFont(L.StandardFonts.Helvetica)});
+    const v = await PDFA.comprobar(L, await d.save(), csOps), m = v.hallazgos.filter(h => h.regla === 'fuentes' || h.regla === 'anchos'); ok(m.length === 1 && m[0].regla === 'fuentes', 'fuente sin incrustar: un solo mensaje: ' + m.map(h => h.msg)); }
+
   // ---------- casos malos que DEBEN fallar ----------
   const d0 = await L.PDFDocument.create(); d0.registerFontkit(fontkit);
   const noto = await d0.embedFont(fuente, {subset: true}), p0 = d0.addPage([400, 400]); p0.drawText('Texto bueno con letra incrustada', {x: 30, y: 300, size: 14, font: noto}); d0.setTitle('Prueba');

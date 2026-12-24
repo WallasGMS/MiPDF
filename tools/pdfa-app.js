@@ -35,6 +35,7 @@ async function conApp(pdf, salida, fn) {
 }
 // contraste de texto y fondo de un elemento
 const CONTRASTE = sel => `(()=>{const e=document.querySelector('${sel}'), l=c=>{const [r,g,b]=c.match(/[\\d.]+/g).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});return .2126*r+.7152*g+.0722*b}; let f=e; while(f && /rgba?\\(0, 0, 0, 0\\)|transparent/.test(getComputedStyle(f).backgroundColor)) f=f.parentElement; const a=l(getComputedStyle(e).color), b=l(getComputedStyle(f||document.body).backgroundColor); return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)})()`;
+const {restos} = require('./fixtures/pdfa-ocultos');
 const sale = d => fs.readdirSync(d).filter(x => /\.pdf$/.test(x)).map(x => ({nombre: x, bytes: fs.readFileSync(path.join(d, x))}))[0];
 
 // de tres en tres: cada caso abre su propia app
@@ -61,6 +62,27 @@ const porTandas = async (lista, fn) => { for (let i = 0; i < lista.length; i += 
     await a.pulsa(); await sleep(800);
     const g = sale(out); ok(g && g.nombre === 'pdfa-prohibido-pdfa.pdf' && (await PDFA.comprobar(L, g.bytes, csOps)).ok, 'guardado y vuelve a comprobarse: ' + (g && g.nombre));
     ok(await a.ev("!document.querySelector('dialog#dtool[open]')"), 'el diálogo se cierra');
+  });
+  console.log('campos ocultos (ronda 23) y comparación de aspecto');
+  let out23 = limpia(path.join(trabajo, 'oc'));
+  await conApp('pdfa-ocultos.pdf', out23, async a => {
+    await a.abre(); await a.pulsa(); const t = await a.ev(`${a.$('pa-res')}.textContent`);
+    ok(/comprobado por Mi PDF/.test(t) && /Las páginas se ven igual/.test(t) && /ocultos/.test(t) && /se borró/.test(t), 'ocultos: se ve igual y el informe lo dice');
+    await a.pulsa(); await sleep(800); const g = sale(out23); const quedan = g ? await restos(g.bytes) : ['(sin archivo)'];
+    ok(g && !quedan.length, 'ocultos: ningún valor oculto en los bytes descomprimidos de la copia: ' + quedan);
+    if (g) fs.copyFileSync(path.join(out23, g.nombre), path.join(vera, 'ocultos.pdf'));
+    // el aviso de aspecto: algo pequeño que aparece donde no había nada debe saltar; la misma página, no
+    const r = await a.ev(`(async()=>{const d=await PDFLib.PDFDocument.load(bytes.slice()); const p=d.getPage(0); p.drawText('9999',{x:420,y:300,size:9}); const b=await pdfjsLib.getDocument({data:await d.save({updateFieldAppearances:false})}).promise;
+      const x=await pdfaDifiere(pdf,b,1), y=await pdfaDifiere(pdf,pdf,1); return [x.nuevo, x.parte<.002, y.nuevo, y.parte]})()`);
+    ok(r[0] === true && r[1] === true && r[2] === false && r[3] === 0, 'algo nuevo avisa aunque sea muy poca superficie: ' + JSON.stringify(r));
+  });
+  out23 = limpia(path.join(trabajo, 'denso'));
+  await conApp('pdfa-denso.pdf', out23, async a => {
+    await a.abre(); await a.pulsa(); const q = await a.ev(`${a.$('pa-img-t')}.textContent`);
+    ok(/pesará unos \d/.test(q) && /ahora pesa/.test(q) && /1 comentario/.test(q), 'pregunta: peso aproximado y comentarios: ' + q);
+    await a.ev(`${a.$('pa-img')}.click(); 1`); await a.pulsa(); const s = await a.ev(`${a.$('pa-sum')}.textContent`); ok(/se ven igual/.test(s), 'texto muy denso en imagen: sin falsa alarma: ' + s);
+    const est = +/unos ([\d.,]+)/.exec(q)[1].replace(',', '.') * (/unos [\d.,]+ MB/.test(q) ? 1048576 : 1024), real = await a.ev('1') && +(/· ([\d.,]+) (KB|MB)/.exec(s) || [0, '0'])[1].replace(',', '.') * (/MB\./.test(s) ? 1048576 : 1024);
+    ok(real > 0 && est / real > .5 && est / real < 2, `la estimación se parece al peso real: ${Math.round(est / 1024)} KB estimados, ${Math.round(real / 1024)} KB`);
   });
   // casos con páginas que hay que convertir en imagen
   await porTandas([['texto.pdf', 10], ['form.pdf', 2], ['pdfa-cmyk.pdf', 3], ['girado.pdf', 4], ['mixto.pdf', 3], ['anotado.pdf', 2], ['imagenes.pdf', 16], ['patrones.pdf', 1], ['word-fiel.pdf', 1]], async ([pdf, pags]) => {

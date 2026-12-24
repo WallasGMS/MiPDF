@@ -3,6 +3,7 @@
 const fs = require('fs'), path = require('path');
 const L = require(path.join(__dirname, '..', '..', 'lib', 'pdf-lib.min.js')), fontkit = require(path.join(__dirname, '..', '..', 'lib', 'fontkit.umd.min.js'));
 module.exports = async function generarPdfa(out, guardar) {
+  guardar('pdfa-ocultos.pdf', await require('./pdfa-ocultos').ocultos());
   const nuevo = async () => { const d = await L.PDFDocument.create(); d.registerFontkit(fontkit); return {d, f: await d.embedFont(fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'fonts', 'NotoSans-Regular.ttf')), {subset: true}), N: s => L.PDFName.of(s)}; };
   { // con letra incrustada y todo lo que hay que quitar: JavaScript, AA, adjunto, acción Launch, XMP ajeno, transparencia (se queda), título y autor
     const {d, f, N} = await nuevo(), cx = d.context, p = d.addPage([595, 842]);
@@ -25,6 +26,11 @@ module.exports = async function generarPdfa(out, guardar) {
     const firma = cx.register(cx.obj({Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: L.PDFString.of('firma'), Rect: [0, 0, 0, 0], F: 132, V: cx.register(cx.obj({Type: 'Sig', Filter: 'Adobe.PPKLite', Contents: L.PDFHexString.of('00'), ByteRange: [0, 0, 0, 0]}))}));
     p.node.addAnnot(firma); form.acroForm.addField(firma);
     guardar('pdfa-firmado.pdf', await d.save()); }
+  { // texto muy denso sin incrustar (no debe dar falsa alarma al pasar a imagen) y un comentario que se perderá como texto
+    const d = await L.PDFDocument.create(), f = await d.embedFont(L.StandardFonts.TimesRoman), p = d.addPage([595, 842]);
+    for (let i = 0; i < 135; i++) p.drawText('mmmm wwww 0123456789 lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad minim veniam', {x: 20, y: 825 - i * 6, size: 6, font: f});
+    p.node.addAnnot(d.context.register(d.context.obj({Type: 'Annot', Subtype: 'Text', Rect: [560, 800, 580, 820], F: 4, Contents: L.PDFString.of('Comentario que se perderá')})));
+    guardar('pdfa-denso.pdf', await d.save()); }
   { // CMYK y una nota sin apariencia: esas páginas solo pueden pasar como imagen
     const {d, f} = await nuevo(), cx = d.context;
     let p = d.addPage([595, 842]); p.drawText('Página con color CMYK', {x: 60, y: 780, size: 16, font: f}); p.drawRectangle({x: 60, y: 600, width: 200, height: 100, color: L.cmyk(.1, .8, .9, 0)});

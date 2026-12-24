@@ -800,7 +800,8 @@ async function pdfaDifiere(a, b, pag, margen = 2) {
 function pdfaAparece(a, b, w, h, margen) {
   const rango = (p, x0, y0, x1, y1) => { let min = 255, max = 0; for (let j = Math.max(0, y0); j < Math.min(h, y1); j++) for (let i = Math.max(0, x0); i < Math.min(w, x1); i++) { const k = (j * p.w + i) * 4, l = p.d[k] * .3 + p.d[k + 1] * .59 + p.d[k + 2] * .11; if (l < min) min = l; if (l > max) max = l; } return max - min; };
   let n = 0;
-  for (let j = 0; j + 12 <= h; j += 12) for (let i = 0; i + 12 <= w; i += 12) if (rango(b, i, j, i + 12, j + 12) > 60 && rango(a, i - margen, j - margen, i + 12 + margen, j + 12 + margen) < 20 && ++n >= 2) return true;
+  // (sin las 2 filas y columnas del borde: ahí el redondeo del recorte deja restos de un punto que no son contenido)
+  for (let j = 2; j + 12 <= h - 2; j += 12) for (let i = 2; i + 12 <= w - 2; i += 12) if (rango(b, i, j, i + 12, j + 12) > 60 && rango(a, i - margen, j - margen, i + 12 + margen, j + 12 + margen) < 20 && ++n >= 2) return true;
   return false;
 }
 
