@@ -1,7 +1,7 @@
 'use strict';
 // PDF a PDF/A-2b (T13). Un solo recorrido del documento sirve para ARREGLAR y para COMPROBAR: al convertir se arregla lo que se puede; después se vuelve a
 // abrir el archivo escrito y se pasa el mismo recorrido sin arreglar nada. Solo si no queda ningún hallazgo se puede decir «PDF/A-2b comprobado por Mi PDF».
-// Lo que no se sabe comprobar cuenta como fallo. Las cláusulas son de ISO 19005-2 citadas de memoria; las marcadas «sin confirmar» no se dan por seguras.
+// Lo que no se sabe comprobar cuenta como fallo. Las cláusulas son de ISO 19005-2 citadas de memoria; tools/pdfa-prueba.js las contrasta con veraPDF cuando se le indica dónde está.
 // El núcleo (PDFA.convertir, PDFA.comprobar) usa pdf-lib y csOps (contenido.js) y también corre en node (tools/pdfa-prueba.js). La parte de pantalla está al final.
 const PDFA = (() => {
   const REGLAS = [
@@ -23,12 +23,12 @@ const PDFA = (() => {
     ['notdef', '6.2.11.8', 'Ningún carácter sin dibujo (.notdef)'],
     ['anotaciones', '6.3', 'Anotaciones con apariencia y marcas correctas'],
     ['formularios', '6.4', 'Formularios sin XFA ni NeedAppearances'],
-    ['firmas', 'sin confirmar', 'Firmas y permisos'],
+    ['firmas', '6.1.12', 'Firmas y permisos'],
     ['acciones', '6.5', 'Sin JavaScript ni acciones prohibidas'],
     ['metadatos', '6.6', 'Metadatos XMP (parte 2, nivel B) iguales a la información del documento'],
     ['adjuntos', '6.8', 'Sin archivos adjuntos'],
     ['capas', '6.9', 'Capas (contenido opcional)'],
-    ['documento', 'sin confirmar', 'Otras entradas del documento (presentaciones, requisitos)'],
+    ['documento', '6.10–6.11', 'Otras entradas del documento (presentaciones, requisitos)'],
   ];
 
   // ---------- perfil ICC v2 sRGB mínimo (matriz y curva), generado aquí: no se descarga nada ----------
@@ -117,6 +117,8 @@ const PDFA = (() => {
     }
     return o;
   }
+  const hexMal = h => /[^0-9a-fA-F\s]/.test(h) || h.replace(/\s/g, '').length % 2 === 1;
+  const utf8 = n => { try { new TextDecoder('utf-8', {fatal: true}).decode(Uint8Array.from(n.asString().slice(1).replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), c => c.charCodeAt(0))); return true; } catch { return false; } };
   const decNom = t => t.slice(1).replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
   const WIN = () => new TextDecoder('windows-1252'), MAC = () => new TextDecoder('macintosh');
 
@@ -146,11 +148,12 @@ const PDFA = (() => {
       const a = arr(o), t = nom(cx.lookup(a[0]));
       if (t === 'ICCBased') {
         const s = cx.lookup(a[1]);
-        try { const b = U.datos(s); if (b.length < 128 || b[8] > 4) falla('color', pag, 'perfil ICC no admitido', via); } catch { falla('color', pag, 'perfil ICC ilegible', via); }
+        try { const b = U.datos(s); if (b.length < 128 || b[8] > 4) falla('color', pag, 'perfil ICC no admitido', via); else if (latin1(b.subarray(16, 20)) === 'CMYK') falla('color', pag, 'usa CMYK con perfil, que Mi PDF no sabe comprobar', via); } catch { falla('color', pag, 'perfil ICC ilegible', via); }
       } else if (t === 'Indexed' || t === 'I') espacio(a[1], res, pag, via, hondo + 1);
       else if (t === 'Pattern') { if (a[1]) espacio(a[1], res, pag, via, hondo + 1); }
       else if (t === 'Separation') {
-        const nombre = nom(cx.lookup(a[1])), forma = String(cx.lookup(a[2])) + String(cx.lookup(a[3]) instanceof U.PDFStream ? latin1(cx.lookup(a[3]).getContents()) + cx.lookup(a[3]).dict : cx.lookup(a[3]));
+        const n1 = cx.lookup(a[1]); if (n1 instanceof U.PDFName && !utf8(n1)) falla('limites', pag, 'el nombre de una tinta no está en UTF-8', via);
+        const nombre = nom(n1), forma = String(cx.lookup(a[2])) + String(cx.lookup(a[3]) instanceof U.PDFStream ? latin1(cx.lookup(a[3]).getContents()) + cx.lookup(a[3]).dict : cx.lookup(a[3]));
         if (separaciones.has(nombre) && separaciones.get(nombre) !== forma) falla('color', pag, `la tinta «${nombre}» está definida de dos maneras`, via); else separaciones.set(nombre, forma);
         espacio(a[2], res, pag, via, hondo + 1);
       } else if (t === 'DeviceN') falla('color', pag, 'usa un espacio de color DeviceN, que Mi PDF no sabe comprobar', via);
@@ -210,6 +213,7 @@ const PDFA = (() => {
       for (const o of csOps(s)) {
         const a = o.a;
         if (!OPERADORES.has(o.op)) { falla('contenido', pag, `operador no admitido (${o.op.slice(0, 12)})`, via); continue; }
+        if (a.some(t => (t[0] === '<' && t[1] !== '<' && hexMal(t.slice(1, -1))) || (t[0] === '[' && (t.replace(/\((?:\\[\s\S]|[^\\()])*\)/g, '').match(/<[^<>]*>/g) || []).some(h => hexMal(h.slice(1, -1)))))) falla('limites', pag, 'una cadena hexadecimal mal formada', via);
         switch (o.op) {
           case 'q': pila.push({...e}); if (++q > 28) falla('limites', pag, 'más de 28 niveles de q anidados', via); break;
           case 'Q': e = pila.pop() || e; q = Math.max(0, q - 1); break;
@@ -252,7 +256,9 @@ const PDFA = (() => {
         if (cp) for (const [, r] of cp.entries()) { const s = cx.lookup(r); for (const [pag, via] of u.visibles.values()) contenido(s, res, pag, via); }
         return;
       }
+      const bf = f.get(N('BaseFont')); if (bf instanceof U.PDFName && !utf8(bf)) enVisibles('limites', 'el nombre de una fuente no está en UTF-8');
       if (!u.visibles.size) return;                        // solo texto invisible (modo 3): la norma no exige incrustar
+      if (st !== 'Type0') { const ini = num(de(cx, f, 'FirstChar')), fin = num(de(cx, f, 'LastChar')); if (ini === null || fin === null || arr(de(cx, f, 'Widths')).length !== fin - ini + 1) enVisibles('anchos', `la fuente «${base}» no declara bien sus anchos`); }
       const d = st === 'Type0' ? dic(cx.lookup(arr(de(cx, f, 'DescendantFonts'))[0])) : f, fd = dic(de(cx, d, 'FontDescriptor'));
       const f2 = de(cx, fd, 'FontFile2'), f3 = de(cx, fd, 'FontFile3'), f1 = de(cx, fd, 'FontFile');
       if (!f1 && !f2 && !f3) return enVisibles('fuentes', `la fuente «${base}» no está incrustada`);
@@ -284,6 +290,7 @@ const PDFA = (() => {
       if (st !== 'TrueType') return enVisibles('codificacion', `no sé comprobar la fuente «${base}» (${st} con fuente TrueType)`);
       const simbolica = !!((num(de(cx, fd, 'Flags')) || 0) & 4), enc = de(cx, f, 'Encoding'), en = nom(enc);
       let dec = null;
+      if (simbolica && t.cmaps.size > 1 && !t.cmaps.has('3,0')) return enVisibles('codificacion', `la fuente simbólica «${base}» no tiene la tabla de caracteres que pide la norma`);
       if (simbolica) { if (enc) return enVisibles('codificacion', `la fuente simbólica «${base}» declara una codificación`); }
       else if (en === 'WinAnsiEncoding') dec = WIN(); else if (en === 'MacRomanEncoding') dec = MAC();
       else return enVisibles('codificacion', `la fuente «${base}» usa una codificación que Mi PDF no sabe comprobar`);
@@ -318,7 +325,11 @@ const PDFA = (() => {
     const ocp = dic(de(cx, cat, 'OCProperties'));
     if (ocp) {
       const configs = [dic(de(cx, ocp, 'D')), ...arr(de(cx, ocp, 'Configs')).map(x => dic(cx.lookup(x)))].filter(Boolean), ocgs = arr(de(cx, ocp, 'OCGs'));
+      const usados = new Set();
       configs.forEach((c, i) => {
+        const nombre = U.texto(de(cx, c, 'Name'));
+        if (nombre && usados.has(nombre)) arregla('capas', 0, 'Se renombraron configuraciones de capas repetidas', () => c.set(N('Name'), L.PDFHexString.fromText(nombre + ' ' + (i + 1))));
+        usados.add(nombre);
         quita(c, 'AS', 'capas', 0, 'Se quitó el cambio automático de capas');
         if (!U.texto(de(cx, c, 'Name'))) arregla('capas', 0, 'Se puso nombre a la configuración de capas', () => c.set(N('Name'), L.PDFHexString.fromText(i ? 'Capas ' + i : 'Capas')));
         const o = de(cx, c, 'Order'); if (!o) return;
@@ -381,11 +392,14 @@ const PDFA = (() => {
     const hechos = new Set();
     const mira = (o, hondo) => {
       if (o instanceof U.PDFName) { if (o.asString().length > 128) falla('limites', 0, 'un nombre de más de 127 bytes'); return; }
+      if (o instanceof U.PDFHexString && hexMal(o.asString())) arregla('limites', 0, 'Se corrigieron cadenas hexadecimales mal formadas', () => { const h = o.asString().replace(/[^0-9a-fA-F]/g, ''); o.value = h.length % 2 ? h + '0' : h; });
+      if (o instanceof L.PDFNumber && Number.isInteger(o.asNumber()) && Math.abs(o.asNumber()) > 2147483647) falla('limites', 0, 'un número fuera de los límites de la norma');
       if (o instanceof U.PDFString || o instanceof U.PDFHexString) { if (o.asBytes().length > 32767) falla('limites', 0, 'una cadena de más de 32.767 bytes'); return; }
       if (o instanceof U.PDFRef || hondo > 60 || hechos.has(o)) return;
       if (o instanceof U.PDFArray) { for (const x of arr(o)) mira(x, hondo + 1); return; }
       const d = dic(o); if (!d) return; hechos.add(o);
       for (const k of d.keys()) if (k.asString().length > 128) falla('limites', 0, 'un nombre de más de 127 bytes');
+      if (d.get(N('FT'))) quita(d, 'A', 'formularios', 0, 'Se quitaron las acciones de los campos');
       quita(d, 'AA', 'acciones', 0, 'Se quitaron las acciones automáticas (AA)');
       quita(d, 'AF', 'adjuntos', 0, 'Se quitaron los archivos asociados');
       if (d !== cat && d.get(N('Metadata'))) arregla('metadatos', 0, 'Se quitaron metadatos sueltos de páginas o imágenes', () => d.delete(N('Metadata')));
@@ -539,7 +553,7 @@ ${s('pdf:Keywords', i.Keywords)}${s('pdf:Producer', i.Producer)}${s('xmp:Creator
     return tocadas;
   }
 
-  // op = {csOps, fontkit, fuente: bytes de NotoSans, imagenes: Map(pag -> {png|jpg, caja:{x,y,w,h}, anots:bool, textos:[{s, m:[a,b,c,d,e,f], w}]}), quitarFirmas}
+  // op = {csOps, fontkit, fuente: bytes de NotoSans, imagenes: Map(pag -> {jpg | flate (RGB) + ancho y alto, caja:{x,y,w,h}, anots:bool, textos:[{s, m:[a,b,c,d,e,f], w}]}), quitarFirmas}
   // -> {ok, bytes?, pendientes, hallazgos, cambios, informe, redibujadas, firmas}
   async function convertir(L, bytes, op) {
     const U = utiles(L), {N, nom, de, dic} = U;
@@ -557,8 +571,9 @@ ${s('pdf:Keywords', i.Keywords)}${s('pdf:Producer', i.Producer)}${s('xmp:Creator
     // páginas que la persona aceptó convertir en imagen
     let sinLetra = 0;
     for (const [pag, im] of op.imagenes || []) {
-      const p = doc.getPage(pag - 1), img = im.png ? await doc.embedPng(im.png) : await doc.embedJpg(im.jpg), f = await fuente();
-      const xo = cx.obj({Im0: img.ref}), res = cx.obj({XObject: xo, Font: cx.obj({F0: f.ref})});
+      const p = doc.getPage(pag - 1), f = await fuente();
+      const ref = im.jpg ? (await doc.embedJpg(im.jpg)).ref : cx.register(L.PDFRawStream.of(cx.obj({Type: 'XObject', Subtype: 'Image', Width: im.ancho, Height: im.alto, BitsPerComponent: 8, ColorSpace: 'DeviceRGB', Filter: 'FlateDecode', Length: im.flate.length}), im.flate));
+      const xo = cx.obj({Im0: ref}), res = cx.obj({XObject: xo, Font: cx.obj({F0: f.ref})});
       const c = im.caja, r = v => +v.toFixed(3);
       let s = `q ${r(c.w)} 0 0 ${r(c.h)} ${r(c.x)} ${r(c.y)} cm /Im0 Do Q\n`;
       const tiene = new Set(f.getCharacterSet());
@@ -629,10 +644,14 @@ async function pdfaImagen(doc, pag, anots) {
   const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(vp.width)); cv.height = Math.max(1, Math.round(vp.height));
   try {
     await pg.render({canvasContext: cv.getContext('2d'), viewport: vp, background: '#fff', annotationMode: anots ? pdfjsLib.AnnotationMode.ENABLE : pdfjsLib.AnnotationMode.DISABLE}).promise;
-    const bin = tipo => Uint8Array.from(atob(cv.toDataURL(tipo, .92).split(',')[1]), c => c.charCodeAt(0));
-    const png = bin('image/png'), jpg = png.length > 2e5 ? bin('image/jpeg') : null;
+    // sin pérdida y con el zlib del navegador (pdf-lib tarda ~150 ms por página en recomprimir un PNG); las páginas fotográficas, en JPEG
+    const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, rgb = new Uint8Array(cv.width * cv.height * 3);
+    for (let i = 0, j = 0; i < d.length; i += 4) { rgb[j++] = d[i]; rgb[j++] = d[i + 1]; rgb[j++] = d[i + 2]; }
+    const flate = new Uint8Array(await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+    const jpg = flate.length > 6e5 ? Uint8Array.from(atob(cv.toDataURL('image/jpeg', .92).split(',')[1]), c => c.charCodeAt(0)) : null;
+    const imagen = jpg && jpg.length * 1.5 < flate.length ? {jpg} : {flate, ancho: cv.width, alto: cv.height};
     const tc = await pg.getTextContent(), [x0, y0, x1, y1] = pg.view;
-    return {...(jpg && jpg.length * 1.5 < png.length ? {jpg} : {png}), anots, caja: {x: x0, y: y0, w: x1 - x0, h: y1 - y0}, textos: tc.items.filter(t => t.str && t.str.trim()).map(t => ({s: t.str, m: t.transform, w: t.width}))};
+    return {...imagen, anots, caja: {x: x0, y: y0, w: x1 - x0, h: y1 - y0}, textos: tc.items.filter(t => t.str && t.str.trim()).map(t => ({s: t.str, m: t.transform, w: t.width}))};
   } finally { cv.width = cv.height = 0; pg.cleanup(); }
 }
 // parte de la página que se ve distinta (0 a 1): grises promediados en cuadros de 3×3, para que no cuente el suavizado de los bordes
@@ -657,7 +676,7 @@ async function pdfaDifiere(a, b, pag) {
 const paPags = l => { const u = [...new Set(l)].sort((a, b) => a - b); return u.slice(0, 12).join(', ') + (u.length > 12 ? `… (${u.length} páginas)` : ''); };
 function paInforme(r) {
   const fila = x => { const porQue = [...new Set(x.fallos.map(f => f.msg))].map(m => { const p = x.fallos.filter(f => f.msg === m && f.pag).map(f => f.pag); return m + (p.length ? ` (página ${paPags(p)})` : ''); });
-    return `<li class="${x.ok ? 'pa-si' : 'pa-no'}"><b aria-hidden="true">${x.ok ? '✓' : '✗'}</b> <span class="sr">${x.ok ? 'Cumple: ' : 'No cumple: '}</span>${esc(x.texto)} <small>(${x.clausula === 'sin confirmar' ? 'cláusula sin confirmar' : 'cláusula ' + x.clausula})</small>${porQue.length ? '<br>' + porQue.map(esc).join('<br>') : ''}</li>`; };
+    return `<li class="${x.ok ? 'pa-si' : 'pa-no'}"><b aria-hidden="true">${x.ok ? '✓' : '✗'}</b> <span class="sr">${x.ok ? 'Cumple: ' : 'No cumple: '}</span>${esc(x.texto)} <small>(cláusula ${x.clausula})</small>${porQue.length ? '<br>' + porQue.map(esc).join('<br>') : ''}</li>`; };
   return [...r.informe].sort((a, b) => a.ok - b.ok).map(fila).join('');
 }
 
@@ -748,4 +767,5 @@ async function pdfaDialogo() {
     return {verbo: 'Guardar', ok: guardar, info: 'Revisa el informe y guarda la copia.'};
   };
   dialogo({titulo: 'PDF a PDF/A', verbo: 'Convertir', ancho: 620, cancelar: () => { abortar = true; }, cuerpo, ok: convertir});
+  ($('pa-firma') || $('tok')).focus();                  // Intro convierte (o marca la firma), no cancela
 }
