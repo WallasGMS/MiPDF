@@ -123,6 +123,12 @@
   const esDato = t => NUMERO.test(t.trim()) || FECHA.test(t.trim());
   const SIN_VALOR = /^([-—–]+|n\/?[ad]\.?)$/i, NOTA = /^(\*|nota\b|obs\.|observaci[óo]n)/i;
   TAB.esDato = esDato;
+  // ¿fila sin ningún dato? (los años sueltos valen como cabecera)
+  TAB.sinDatos = textos => textos.every(t => /^(19|20)\d\d$/.test(t) || !(esDato(t) || SIN_VALOR.test(t)));
+  // ¿la unión de dos líneas es clara? La frase quedaba cortada, sigue un paréntesis, o la línea va visiblemente más pegada que la que viene después
+  TAB.unionClara = (antes, despues, hueco, siguiente) => CORTADA.test(antes) || despues.startsWith('(') || hueco < siguiente * .85;
+  // filas que van tras un hueco claramente mayor que el paso normal de ESTA tabla: ys = [[primera línea base, última]]
+  TAB.saltos = ys => { const h = ys.slice(1).map((y, i) => y[0] - ys[i][1]), paso = med(h); return ys.map((y, i) => i > 0 && paso > 0 && h[i - 1] > paso * 1.45); };
 
   // ---------- tablas sin líneas: filas con varias celdas cuyas columnas se alinean ----------
   function sinLineas(frags, libres, ancho) {
@@ -145,8 +151,12 @@
     for (let k = 1; k < filas.length; k++) {
       const a = filas[k - 1], b = filas[k]; if (a.n < 2 || b.n !== 1 || b.y - (a.fin || a.y) > b.s * 1.35) continue;
       const c = b.celdas[0], d = a.celdas.findIndex(q => c.x0 >= q.x0 - 2 && c.x0 <= q.x0 + 3 && c.x1 < (a.celdas[a.celdas.indexOf(q) + 1] || {x0: Infinity}).x0);
-      if (d < 0 || esDato(celdaTexto(c.f))) continue;
+      if (d < 0 || esDato(celdaTexto(c.f)) || esDato(celdaTexto(a.celdas[d].f))) continue;   // ni un dato se pega, ni nada se pega a un dato
       if (d === 0 && !sigue(celdaTexto(a.celdas[0].f), celdaTexto(c.f), b.y - (a.fin || a.y))) continue;
+      const hueco = b.y - (a.fin || a.y); let m = k + 1;          // más líneas del mismo texto partido no cuentan como «lo que viene después»
+      while (filas[m] && filas[m].n === 1 && Math.abs(filas[m].y - filas[m - 1].y - hueco) < 1) m++;
+      const siguiente = filas[m] ? filas[m].y - filas[m - 1].y : filas[k - 2] ? a.y - (filas[k - 2].fin || filas[k - 2].y) : hueco;
+      if (!TAB.unionClara(celdaTexto(a.celdas[d].f), celdaTexto(c.f), hueco, siguiente)) a.debil = (a.debil || 0) + 1;
       const q = a.celdas[d]; q.f.push(...c.f); q.x1 = Math.max(q.x1, c.x1); a.f.push(...c.f); a.fin = b.y; filas.splice(k, 1); k--;
     }
     const tablas = [];
@@ -163,7 +173,7 @@
         if (k > j + 1) {
           const arriba = filas.slice(i, j + 1).flatMap(r => r.celdas), x0 = Math.min(...arriba.map(q => q.x0)), x1 = Math.max(...arriba.map(q => q.x1)), s = filas[k].s;
           // Ante la duda, no unir: lo que sigue parece una cabecera (ni un solo dato), o la línea suelta es un párrafo o cruza varias columnas
-          if (filas[k].celdas.every(c => { const t = celdaTexto(c.f); return /^(19|20)\d\d$/.test(t) || !(esDato(t) || SIN_VALOR.test(t)); })) break;
+          if (TAB.sinDatos(filas[k].celdas.map(c => celdaTexto(c.f)))) break;
           const modelo = filas.slice(i, j + 1).reduce((m, r) => r.n > m.n ? r : m);
           if (filas.slice(j + 1, k).some(r => { const t = suelto(r), c = r.celdas[0]; if (esDato(t) || NOTA.test(t)) return false; const p = t.split(/\s+/).length; return p >= 8 || (p >= 4 && t.endsWith('.')) || modelo.celdas.filter(q => c.x0 < q.x1 && c.x1 > q.x0).length >= 2; })) break;
           const igual = filas.slice(i, j + 1).some(r => r.n === filas[k].n && Math.abs(r.celdas[0].x0 - filas[k].celdas[0].x0) < s * 2);   // cabecera a la izquierda, cifras a la derecha
@@ -176,6 +186,12 @@
         const c = filas[j + 1].celdas[0], s = filas[j + 1].s;
         if (filas[j + 1].y - (filas[j].fin || filas[j].y) > s * 2.4 || !filas.slice(i, j + 1).some(r => r.celdas.some(q => esDato(celdaTexto(q.f)) && (Math.abs(q.x1 - c.x1) < s || Math.abs(q.x0 - c.x0) < s)))) break;
         j++;
+      }
+      // una fila sin datos tras filas con datos y un hueco mayor que el normal es la cabecera de otra tabla: aquí se corta
+      const saltos = TAB.saltos(filas.slice(i, j + 1).map(r => [r.y, r.fin || r.y]));
+      for (let r = 1, datos = false; i + r <= j; r++) {
+        datos ||= !TAB.sinDatos(filas[i + r - 1].celdas.map(c => celdaTexto(c.f)));
+        if (saltos[r] && datos && filas[i + r].n >= 2 && TAB.sinDatos(filas[i + r].celdas.map(c => celdaTexto(c.f)))) { j = i + r - 1; break; }
       }
       const bloque = filas.slice(i, j + 1), multi = bloque.filter(r => r.n >= 2); i = j + 1;
       // columnas: racimos por solapamiento horizontal de las filas con más celdas (un título que abarca varias no las junta)
@@ -217,7 +233,7 @@
       const lim = [cols[0].x0 - 3, ...cols.slice(1).map((c, k) => (cols[k].x1 + c.x0) / 2), cols[cols.length - 1].x1 + 3];
       tablas.push({x0: cols[0].x0, y0, x1: cols[cols.length - 1].x1, y1, conLineas: false, cols: cols.map(c => c.x0), lim, rows: bloque.map(r => r.y),
         ids: bloque.flatMap(r => r.f.map(x => x.id)),
-        filas: asign.map(q => q.v.map((c, k) => ({t: c ? celdaTexto(c.f) : '', ids: c ? c.f.map(x => x.id) : [], span: q.sp[k]})))});
+        filas: asign.map((q, r) => Object.assign(q.v.map((c, k) => ({t: c ? celdaTexto(c.f) : '', ids: c ? c.f.map(x => x.id) : [], span: q.sp[k]})), {salto: saltos[r], debil: bloque[r].debil || 0}))});
     }
     return tablas;
   }

@@ -13,7 +13,7 @@
     const libres = frags.filter(f => !usados.has(f.id) && f.t.trim());
     const buenas = tablas.filter(t => t.filas.length * t.filas[0].length > 1 && !indice(t, XN.tituloDe(libres, t)));
     const porId = new Map(frags.map(f => [f.id, f]));
-    return buenas.map(t => ({negrita: (i => i.length > 0 && i.every(id => porId.get(id) && porId.get(id).b))(t.filas[0].flatMap(c => c.ids || [])), sueltas: XN.sueltas(frags, t, buenas, XN.tituloDe(libres, t)), pag, pw: m.w, ph: m.h, x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, conLineas: t.conLineas, lim: [...t.lim], filas: t.filas.map(f => f.map(c => ({t: c.t, span: c.span, rs: c.rs || 1}))), titulo: XN.tituloDe(libres, t)}));
+    return buenas.map(t => ({negrita: (i => i.length > 0 && i.every(id => porId.get(id) && porId.get(id).b))(t.filas[0].flatMap(c => c.ids || [])), sueltas: XN.sueltas(frags, t, buenas, XN.tituloDe(libres, t)), pag, pw: m.w, ph: m.h, x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, conLineas: t.conLineas, lim: [...t.lim], filas: t.filas.map(f => Object.assign(f.map(c => ({t: c.t, span: c.span, rs: c.rs || 1})), {salto: f.salto, debil: f.debil || 0})), titulo: XN.tituloDe(libres, t)}));
   };
   // «Índice»: dos columnas, la segunda con números de página que solo crecen
   const indice = (t, titulo) => /^(índice|indice|contenidos?|tabla de contenidos?|sumario)$/i.test(titulo) && t.filas[0].length === 2
@@ -48,7 +48,7 @@
       const cy = f.y - f.s * .3; if (cy < r.y0 || cy > r.y1 || (f.x0 + f.x1) / 2 < L[0] - 1 || f.x0 > L[n] || f.x1 < L[0]) continue;
       trozos.push(...TAB.partir(f, L.slice(1, -1)));
     }
-    const bases = agrupa(trozos.map(f => f.y), 3), filas = bases.map(y => ({y, c: Array.from({length: n}, () => [])}));
+    const bases = agrupa(trozos.map(f => f.y), 3), filas = bases.map(y => ({y, y0: y, c: Array.from({length: n}, () => [])}));
     for (const f of trozos) {
       const fi = filas.reduce((m, x) => Math.abs(x.y - f.y) < Math.abs(m.y - f.y) ? x : m);
       const cx = (f.x0 + f.x1) / 2; let k = 0; while (k < n - 1 && cx >= L[k + 1]) k++;
@@ -56,9 +56,13 @@
     }
     for (let i = 1; i < filas.length; i++) {
       const llenas = filas[i].c.map((c, k) => c.length ? k : -1).filter(k => k >= 0);
-      if (llenas.length === 1 && llenas[0] > 0 && !TAB.esDato(TAB.celdaTexto(filas[i].c[llenas[0]])) && filas[i].y - filas[i - 1].y <= filas[i].s * 1.35 && filas[i - 1].c[llenas[0]].length) { filas[i - 1].c[llenas[0]].push(...filas[i].c[llenas[0]]); filas[i - 1].y = filas[i].y; filas.splice(i, 1); i--; }
+      if (llenas.length === 1 && llenas[0] > 0 && !TAB.esDato(TAB.celdaTexto(filas[i].c[llenas[0]])) && !TAB.esDato(TAB.celdaTexto(filas[i - 1].c[llenas[0]])) && filas[i].y - filas[i - 1].y <= filas[i].s * 1.35 && filas[i - 1].c[llenas[0]].length) {
+        const k = llenas[0], hueco = filas[i].y - filas[i - 1].y;
+        if (!TAB.unionClara(TAB.celdaTexto(filas[i - 1].c[k]), TAB.celdaTexto(filas[i].c[k]), hueco, filas[i + 1] ? filas[i + 1].y - filas[i].y : hueco)) filas[i - 1].debil = (filas[i - 1].debil || 0) + 1;
+        filas[i - 1].c[llenas[0]].push(...filas[i].c[llenas[0]]); filas[i - 1].y = filas[i].y; filas.splice(i, 1); i--; }
     }
-    return filas.map(f => f.c.map(c => ({t: TAB.celdaTexto(c), span: 1, rs: 1})));
+    const saltos = TAB.saltos(filas.map(f => [f.y0, f.y]));
+    return filas.map((f, i) => Object.assign(f.c.map(c => ({t: TAB.celdaTexto(c), span: 1, rs: 1})), {salto: saltos[i], debil: f.debil || 0}));
   };
   // bordes de columna de los trozos de un recuadro (huecos verticales que ningún texto cruza)
   XN.columnas = (frags, r) => {
@@ -203,7 +207,7 @@
     const filas = tabla.filas.map(f => f.map(c => ({t: c.t, v: c.t || null, tipo: c.t ? 'texto' : 'vacia', fmt: null, span: c.span, rs: c.rs || 1})));
     // Tramos: en una tabla sin líneas, una fila con un solo rótulo puede separar dos tablas. La prueba del formato de un tramo no vale para otro.
     const tramo = []; let tr = 0;
-    tabla.filas.forEach((f, r) => { const llenas = f.filter(c => c.t); if ((tabla.cortes || []).includes(r) || (!tabla.conLineas && n > 1 && llenas.length === 1 && !parece(llenas[0].t))) tr++; tramo.push(tr); });
+    tabla.filas.forEach((f, r) => { const llenas = f.filter(c => c.t); if (f.salto || (tabla.cortes || []).includes(r) || (!tabla.conLineas && n > 1 && llenas.length === 1 && !parece(llenas[0].t))) tr++; tramo.push(tr); });
     for (let k = 0; k < n; k++) {
       const titulo = tabla.filas.slice(0, cab).map(f => f[k] ? f[k].t : '').join(' ').trim(), nombre = titulo ? `«${titulo.slice(0, 30)}»` : `${k + 1}`;
       const todas = filas.slice(cab).map(f => f[k]).filter(c => c && c.t && c.span === 1), cuantas = q => q === 1 ? '1 valor' : q + ' valores';
@@ -255,6 +259,8 @@
     const rotas = filas.flat().filter(c => /\ufffd/.test(c.t)).length;
     if (rotas) avisos.unshift(`${rotas === 1 ? '1 celda tiene' : rotas + ' celdas tienen'} letras que el PDF no permite leer (se ven como «\ufffd»): compáralas con el original.`);
     if (tabla.sueltas) avisos.unshift(`${tabla.sueltas === 1 ? '1 línea junto a la tabla no se incluye' : tabla.sueltas + ' líneas junto a la tabla no se incluyen'}: compruébalo en la página.`);
+    const unidas = tabla.filas.reduce((a, f) => a + (f.debil || 0), 0);
+    if (unidas) avisos.unshift(`${unidas === 1 ? 'Se unió 1 línea' : `Se unieron ${unidas} líneas`} a la fila de arriba como texto partido: revísalas.`);
     for (const d of tabla.dudas || []) avisos.unshift(`La página ${d.pag} se ha unido a la anterior porque tiene las mismas columnas. Si es otra tabla, sepárala.`);
     return {filas, cab, avisos};
   };
