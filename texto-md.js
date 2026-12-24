@@ -422,7 +422,7 @@
       else if (fn === OPS.endPath) trazo = [];
       else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintJpegXObject) {
         const c = [pt(0, 0), pt(1, 0), pt(0, 1), pt(1, 1)], xs = c.map(q => q[0]), ys = c.map(q => q[1]);
-        const r = {x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys)};
+        const r = {x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), id: typeof (a && a[0]) === 'string' ? a[0] : i};
         const giro = Math.round(Math.atan2(c[1][1] - c[0][1], c[1][0] - c[0][0]) / (Math.PI / 2)) * 90; if (giro) r.rot = (giro + 360) % 360;
         if (r.x1 - r.x0 >= 12 && r.y1 - r.y0 >= 12) imgs.push(r);
       }

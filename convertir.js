@@ -151,7 +151,9 @@ async function cvImagenes(doc, bytes0, idx, pags, cancelado) {
   // colocar cada imagen donde está en la página: sirve si la página tiene tantas imágenes dibujadas como imágenes sacadas
   for (const p of pags) {
     const mias = out.filter(im => im.pag === p.n).sort((a, b) => a.n - b.n);
+    const ids = [...new Set(p.imgs.map(r2 => r2.id))];   // la misma imagen dibujada dos veces sale una sola vez
     if (mias.length === p.imgs.length) p.imgs.forEach((r2, q) => { r2.archivo = mias[q].nombre; });
+    else if (mias.length === ids.length) p.imgs.forEach(r2 => { r2.archivo = mias[ids.indexOf(r2.id)].nombre; });
     else p.imgs = [];
   }
   return out;
