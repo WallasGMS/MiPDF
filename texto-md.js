@@ -173,7 +173,8 @@
     for (const el of elems) {
       if (el.t) {
         const t = el.t;
-        bl.push({tipo: 'tabla', x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, filas: t.filas.map(f => f.map(c => c.t)), spans: t.filas.map(f => f.map(c => c.span)), conLineas: t.conLineas}); yAnt.v = null; continue;
+        bl.push({tipo: 'tabla', x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, filas: t.filas.map(f => f.map(c => c.t)), spans: t.filas.map(f => f.map(c => c.span)), conLineas: t.conLineas,
+          lim: t.lim, rs: t.filas.map(f => f.map(c => c.rs || 1)), ids: t.filas.map(f => f.map(c => c.ids))}); yAnt.v = null; continue;
       }
       if (el.im) { bl.push({tipo: 'img', x0: el.im.x0, y0: el.im.y0, x1: el.im.x1, y1: el.im.y1, archivo: el.im.archivo || null}); yAnt.v = null; continue; }
       for (const l of el.e.lineas) {
@@ -191,7 +192,7 @@
           const fs = sinMarca(l, mc.largo);
           if (fs.length) {
             const xt = fs[0].x0;
-            bl.push({tipo: 'li', marca: mc.tipo === 'b' ? 'b' : mc.valor, mtipo: mc.tipo, x0: l.x0, xt, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: fs, s: l.s});
+            bl.push({tipo: 'li', orig: texto.slice(0, mc.largo).trim(), marca: mc.tipo === 'b' ? 'b' : mc.valor, mtipo: mc.tipo, x0: l.x0, xt, y0: l.y - l.s, x1: l.x1, y1: l.y, frags: fs, s: l.s});
             yAnt.v = l.y; continue;
           }
         }
@@ -207,6 +208,7 @@
     return bl;
   }
 
+  // opts.porPaginas (PDF a Word): no se unen párrafos entre páginas y cada página devuelve sus líneas de encabezado y pie ('fuera')
   MDX.analizar = (paginas, opts = {}) => {
     const o = {encabezados: true, tablas: true, enlaces: true, ...opts};
     const lsPag = paginas.map(p => {
@@ -229,10 +231,16 @@
     const res = paginas.map((p, k) => {
       const ls = lineasPag[k].filter(l => !quitar[k].has(l));
       const ctx = {tablas: tabs[k].tablas, imgs: p.imgs || [], nivel: tm.nivel, dist};
-      return {n: p.n, w: p.w, h: p.h, bloques: bloquesPagina(p, ls, ctx, o)};
+      const res1 = {n: p.n, w: p.w, h: p.h, bloques: bloquesPagina(p, ls, ctx, o)};
+      if (o.porPaginas) {
+        res1.fuera = lineasPag[k].filter(l => quitar[k].has(l)); res1.columnas = flujo(ls, p.w).some(e => e.banda);
+        const porId = new Map(lsPag[k].f.map(f => [f.id, f]));
+        for (const b of res1.bloques) if (b.tipo === 'tabla') b.celdas = b.ids.map(f => f.map(c => c.map(id => porId.get(id))));
+      }
+      return res1;
     });
     // unir un párrafo cortado por el salto de página
-    for (let k = 1; k < res.length; k++) {
+    for (let k = 1; k < res.length && !o.porPaginas; k++) {
       const a = res[k - 1].bloques, b = res[k].bloques; const u = a[a.length - 1], v = b[0];
       if (u && v && u.tipo === 'p' && v.tipo === 'p' && !FIN_FRASE.test(u.frags[u.frags.length - 1].t) && MIN.test(v.frags[0].t.trim()) && Math.abs(u.s - v.s) < 1) {
         v.frags[0].nl = true; u.frags.push(...v.frags); u.y1 = v.y1; b.shift(); u.sigPag = true;
@@ -251,11 +259,11 @@
       const prev = out[out.length - 1];
       if (prev) {
         if (x.nl) {
-          if (/\p{L}-$/u.test(acum) && MIN.test(t.trimStart()) && !/\s$/.test(acum)) { prev.t = prev.t.replace(/-$/, ''); acum = acum.replace(/-$/, ''); t = t.trimStart(); }
+          if (/\p{L}-$/u.test(acum) && MIN.test(t.trimStart()) && !/\s$/.test(acum)) { out.guiones = (out.guiones || 0) + 1; prev.t = prev.t.replace(/-$/, ''); acum = acum.replace(/-$/, ''); t = t.trimStart(); }
           else if (!/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
         } else if (x.x0 - prev.x1 > x.s * .15 && !/\s$/.test(acum) && !/^\s/.test(t)) t = ' ' + t;
       }
-      acum += t; out.push({t, b: !!x.b, i: !!x.i, url: x.url || null, x1: x.x1});
+      acum += t; out.push({t, b: !!x.b, i: !!x.i, url: x.url || null, x1: x.x1, s: x.s, c: x.c, fam: x.fam});
     }
     return out;
   }
@@ -343,7 +351,7 @@
     const an = MDX.analizar([pag], {encabezados: false});
     return MDX.aTexto(an, {}).trim();
   };
-  MDX.inline = inline;
+  MDX.inline = inline; MDX.unir = unir; MDX.lineas = lineas; MDX.trozos = trozos;
 
 
   // ---------- 8. modelo de página desde pdf.js (el mismo código en la app y en las pruebas de Node) ----------
@@ -354,10 +362,11 @@
     const nombres = new Map();
     const fuente = id => {
       if (nombres.has(id)) return nombres.get(id);
-      let r = {b: false, i: false};
+      let r = {b: false, i: false, fam: ''};
       try {
         const f = page.commonObjs.has(id) ? page.commonObjs.get(id) : null, nm = String((f && (f.name || f.loadedName)) || '');
-        r = {b: EN_NEGRITA.test(nm) || !!(f && f.bold), i: EN_CURSIVA.test(nm) || !!(f && f.italic)};
+        r = {b: EN_NEGRITA.test(nm) || !!(f && f.bold), i: EN_CURSIVA.test(nm) || !!(f && f.italic),
+          fam: /courier|mono|consol/i.test(nm) ? 'mono' : /times|roman|georgia|garamond|(?<!sans[- ]?)serif/i.test(nm) ? 'serif' : ''};
       } catch {}
       nombres.set(id, r); return r;
     };
@@ -365,11 +374,11 @@
     for (const it of tc.items) {
       if (it.str === undefined || !it.str.trim()) continue;
       const m = lib.Util.transform(vp.transform, it.transform);
-      if (Math.abs(m[1]) > Math.abs(m[0]) * .2 || m[0] <= 0) continue;           // texto girado (marcas de agua en diagonal, rótulos laterales): no es texto de lectura
+      const rot = Math.abs(m[1]) > Math.abs(m[0]) * .2 || m[0] <= 0;             // texto girado (marcas de agua en diagonal, rótulos laterales): no es texto de lectura
       const s = Math.hypot(m[2], m[3]) || Math.hypot(m[0], m[1]);
-      if (s < 3) continue;
+      if ((rot || s < 3) && !op.todo) continue;                                   // «todo» (PDF a Word): nada se descarta
       const f = fuente(it.fontName);
-      frags.push({t: it.str.replace(/\u0000/g, '\ufffd'), x0: m[4], x1: m[4] + it.width * (vp.scale || 1), y: m[5], s, b: f.b, i: f.i});
+      frags.push({t: it.str.replace(/\u0000/g, '\ufffd'), x0: m[4], x1: m[4] + it.width * (vp.scale || 1), y: m[5], s, b: f.b, i: f.i, fam: f.fam, ...(rot ? {rot: true} : {})});
     }
     // trazos rectos e imágenes
     const segs = [], imgs = [];
@@ -414,12 +423,24 @@
       else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintJpegXObject) {
         const c = [pt(0, 0), pt(1, 0), pt(0, 1), pt(1, 1)], xs = c.map(q => q[0]), ys = c.map(q => q[1]);
         const r = {x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys)};
+        const giro = Math.round(Math.atan2(c[1][1] - c[0][1], c[1][0] - c[0][0]) / (Math.PI / 2)) * 90; if (giro) r.rot = (giro + 360) % 360;
         if (r.x1 - r.x0 >= 12 && r.y1 - r.y0 >= 12) imgs.push(r);
       }
     }
     const enlaces = [];
     try {
-      for (const an of await page.getAnnotations({intent: 'display'})) {
+      const notas = await page.getAnnotations({intent: 'display'});
+      if (op.todo) for (const an of notas) {             // campos rellenos y cuadros de texto: no están en el texto de la página y se perderían
+        if (an.hidden || (an.annotationFlags & 2) || !an.rect) continue;
+        let t = '';
+        if (an.subtype === 'FreeText') t = (an.contentsObj && an.contentsObj.str) || an.contents || '';
+        else if (an.subtype === 'Widget') t = an.checkBox ? (an.fieldValue && an.fieldValue !== 'Off' ? '\u2612' : '\u2610') : an.radioButton ? (an.fieldValue === an.buttonValue ? '\u2612' : '\u2610')
+          : an.fieldType === 'Tx' && !(an.fieldFlags & 8192) ? String(an.fieldValue || '') : an.fieldType === 'Ch' ? [].concat(an.fieldValue || []).join(', ') : '';
+        const r = vp.convertToViewportRectangle(an.rect), x0 = Math.min(r[0], r[2]), y0 = Math.min(r[1], r[3]), h = Math.abs(r[3] - r[1]), lineas = String(t).split(/\r\n|\r|\n/);
+        const s = Math.max(6, Math.min(12, h / lineas.length * .7));
+        lineas.forEach((l, k) => { if (l.trim()) frags.push({t: l, x0: x0 + 2, x1: Math.max(r[0], r[2]), y: y0 + Math.min(h, s * 1.2 * (k + 1)), s, b: false, i: false, fam: '', anot: true}); });
+      }
+      for (const an of notas) {
         const url = an.url || an.unsafeUrl; if (an.subtype !== 'Link' || !url || !/^(https?:|mailto:)/i.test(url)) continue;
         const r = vp.convertToViewportRectangle(an.rect); enlaces.push({x0: Math.min(r[0], r[2]), x1: Math.max(r[0], r[2]), y0: Math.min(r[1], r[3]), y1: Math.max(r[1], r[3]), url});
       }

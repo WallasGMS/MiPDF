@@ -63,7 +63,7 @@ async function comprobar(bytes) {
       const a = Object.fromEntries([...m[1].matchAll(/([A-Za-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
       if (!a.Id || !a.Type || !a.Target) { problemas.push(`${n}: relación incompleta`); continue; }
       if (visto.has(a.Id)) problemas.push(`${n}: Id repetido ${a.Id}`); visto.add(a.Id);
-      if (a.TargetMode === 'External') continue;
+      if (a.TargetMode === 'External') { if (!ids.has(n)) ids.set(n, new Map()); ids.get(n).set(a.Id, a.Target); continue; }
       const dest = resolver(dueno || '_rels/x', a.Target.startsWith('/') ? a.Target : (dueno ? a.Target : a.Target));
       const real = a.Target.startsWith('/') ? a.Target.slice(1) : resolver(dueno || 'x', a.Target);
       if (!nombres.includes(real)) problemas.push(`${n}: apunta a algo que no existe (${a.Target})`); void dest;
@@ -90,6 +90,23 @@ async function comprobar(bytes) {
       const idsF = [...texto[n].matchAll(/<p:cNvPr\s+id="(\d+)"/g)].map(x => x[1]);
       if (new Set(idsF).size !== idsF.length) problemas.push(`${n}: ids de forma repetidos`);
     }
+  }
+  // documento de Word
+  if (nombres.includes('word/document.xml')) {
+    const doc = texto['word/document.xml'];
+    res.secciones = (doc.match(/<w:sectPr[\s>]/g) || []).length;
+    if (!res.secciones || !/<\/w:sectPr><\/w:body>/.test(doc)) problemas.push('falta la sección final del documento');
+    for (const n of nombres.filter(x => x.endsWith('.rels'))) for (const m of texto[n].matchAll(/<Relationship\s+([^>]*?)\/?>/g)) {
+      if (!/TargetMode="External"/.test(m[1])) continue;
+      const destino = (/Target="([^"]*)"/.exec(m[1]) || [])[1] || '';
+      if (!/relationships\/hyperlink"/.test(m[1]) || !/^(https?:|mailto:)/i.test(destino)) problemas.push(`${n}: relación externa no permitida (${destino})`);
+    }
+    if (nombres.some(n => /vbaProject|\.bin$|embeddings\//i.test(n))) problemas.push('lleva macros u objetos incrustados');
+    const nums = new Set([...(texto['word/numbering.xml'] || '').matchAll(/<w:num w:numId="(\d+)"/g)].map(m => m[1]));
+    for (const m of doc.matchAll(/<w:numId w:val="(\d+)"/g)) if (!nums.has(m[1])) problemas.push('lista sin definir: ' + m[1]);
+    const estilos = new Set([...(texto['word/styles.xml'] || '').matchAll(/w:styleId="([^"]+)"/g)].map(m => m[1]));
+    for (const m of doc.matchAll(/<w:[pr]Style w:val="([^"]+)"/g)) if (!estilos.has(m[1])) problemas.push('estilo sin definir: ' + m[1]);
+    const ids = [...doc.matchAll(/<wp:docPr id="(\d+)"/g)].map(m => m[1]); if (new Set(ids).size !== ids.length) problemas.push('ids de imagen repetidos');
   }
   return res;
 }

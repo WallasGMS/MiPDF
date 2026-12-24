@@ -1,0 +1,110 @@
+'use strict';
+// «PDF a Word» (T12) sin app: node tools/word-prueba.js <carpeta del equipo de pruebas>. Convierte TODOS los PDF de la carpeta en los dos modos y compara,
+// página a página, el texto del PDF (leído aparte, con pdf.js) con el del .docx (cuerpo, listas, encabezados y pies). Además: paquete correcto, enlaces, imágenes, metadatos.
+const fs = require('fs'), path = require('path');
+const RAIZ = path.join(__dirname, '..');
+const lib = require(path.join(RAIZ, 'lib', 'pdf.min.js')); lib.GlobalWorkerOptions.workerSrc = path.join(RAIZ, 'lib', 'pdf.worker.min.js');
+const JSZip = require(path.join(RAIZ, 'lib', 'jszip.min.js'));
+global.TAB = require(path.join(RAIZ, 'tablas.js')); const MDX = global.MDX = require(path.join(RAIZ, 'texto-md.js')), WN = require(path.join(RAIZ, 'word-nucleo.js'));
+const {comprobar} = require('./ooxml-check');
+for (const k of ['warn', 'log']) { const f = console[k]; console[k] = (...a) => { if (!/fetchStandardFontData|TT: |^Warning/i.test(a.join(' '))) f(...a); }; }
+const dir = process.argv[2]; if (!dir) { console.error('Uso: node tools/word-prueba.js <carpeta del equipo de pruebas>'); process.exit(2); }
+let n = 0, mal = 0; const ok = (c, m) => { n++; if (!c) { mal++; process.exitCode = 1; console.log('FALLO: ' + m); } };
+
+const abre = f => lib.getDocument({data: new Uint8Array(fs.readFileSync(path.join(dir, f))), isEvalSupported: false}).promise;
+// lo que se VE en cada página, sin pasar por el código de la app
+async function esperado(doc) {
+  const out = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const p = await doc.getPage(i), vp = p.getViewport({scale: 1}), tc = await p.getTextContent(); const s = [];
+    for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const m = lib.Util.transform(vp.transform, it.transform), alto = Math.hypot(m[2], m[3]);
+      const girado = Math.abs(m[1]) > Math.abs(m[0]) * .2 || m[0] <= 0, cx = m[4] + it.width / 2, cy = m[5] - alto * .3;
+      if (girado || (cx > -1 && cx < vp.width + 1 && cy > -1 && cy < vp.height + 1)) s.push(it.str.replace(/\u0000/g, '\ufffd')); }
+    for (const a of await p.getAnnotations({intent: 'display'})) {
+      if (a.subtype === 'FreeText') s.push((a.contentsObj && a.contentsObj.str) || '');
+      if (a.subtype === 'Widget') s.push(a.checkBox || a.radioButton ? ((a.checkBox ? a.fieldValue && a.fieldValue !== 'Off' : a.fieldValue === a.buttonValue) ? '\u2612' : '\u2610') : a.fieldType === 'Tx' && !(a.fieldFlags & 8192) ? String(a.fieldValue || '') : a.fieldType === 'Ch' ? [].concat(a.fieldValue || []).join(', ') : '');
+    }
+    out.push(s.join(' '));
+  }
+  return out;
+}
+const sinXml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+const textoDe = x => [...x.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map(m => sinXml(m[1])).join(' ');
+// texto de cada sección del .docx, con las marcas de sus listas y su encabezado y pie
+async function escrito(bytes) {
+  const z = await JSZip.loadAsync(bytes), lee = async f => z.file(f) ? z.file(f).async('string') : '';
+  const doc = await lee('word/document.xml'), num = await lee('word/numbering.xml'), rels = await lee('word/_rels/document.xml.rels');
+  const destino = new Map([...rels.matchAll(/Id="(rId\d+)"[^>]*Target="([^"]+)"/g)].map(m => [m[1], sinXml(m[2])]));
+  const listas = new Map([...num.matchAll(/<w:abstractNum w:abstractNumId="(\d+)">([\s\S]*?)<\/w:abstractNum>/g)].map(m => [m[1], new Map([...m[2].matchAll(/<w:lvl w:ilvl="(\d+)"><w:start w:val="(\d+)"\/><w:numFmt w:val="(\w+)"\/><w:lvlText w:val="([^"]*)"/g)].map(l => [l[1], {sig: +l[2], fmt: l[3], texto: sinXml(l[4])}]))]));
+  const partes = doc.split(/<w:sectPr>/), secs = [];
+  for (let k = 1; k < partes.length; k++) {
+    const fin = partes[k].indexOf('</w:sectPr>'), sect = partes[k].slice(0, fin);
+    // lo que va antes del sectPr (incluido el párrafo que lo lleva) es de esta página
+    const antes = k === 1 ? partes[0] : partes[k - 1].slice(partes[k - 1].indexOf('</w:sectPr>') + 11);
+    const despues = k < partes.length - 1 ? partes[k].slice(fin + 11, partes[k].indexOf('</w:p>', fin) + 6) : '';
+    let cuerpo = antes + despues;
+    if (k > 1) { const prevFin = partes[k - 1].indexOf('</w:p>', partes[k - 1].indexOf('</w:sectPr>')); if (prevFin >= 0) cuerpo = partes[k - 1].slice(prevFin + 6) + despues; }
+    const marcas = [];
+    for (const m of cuerpo.matchAll(/<w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"\/>/g)) { const l = listas.get(m[2]).get(m[1]), v = l.sig++; marcas.push(l.fmt === 'bullet' ? l.texto : l.texto.replace(/%\d/, l.fmt === 'decimal' ? v : String.fromCharCode((l.fmt === 'upperLetter' ? 64 : 96) + v))); }
+    let extra = '';
+    for (const m of sect.matchAll(/<w:(header|footer)Reference [^>]*r:id="(rId\d+)"/g)) extra += ' ' + textoDe(await lee('word/' + destino.get(m[2])));
+    secs.push({texto: textoDe(cuerpo) + ' ' + marcas.join(' ') + extra, cuerpo, sect});
+  }
+  return {secs, doc, rels, z};
+}
+const letras = s => { const m = new Map(); for (const c of s.replace(/[\s\u00AD-]/g, '')) m.set(c, (m.get(c) || 0) + 1); return m; };
+const difiere = (a, b) => { const x = letras(a), y = letras(b), d = []; for (const c of new Set([...x.keys(), ...y.keys()])) if ((x.get(c) || 0) !== (y.get(c) || 0)) d.push(`${c}:${x.get(c) || 0}→${y.get(c) || 0}`); return d.slice(0, 8).join(' '); };
+
+async function convertir(doc, modo, imagenes = []) {
+  const modelos = [];
+  for (let i = 1; i <= doc.numPages; i++) { const m = await MDX.modelo(await doc.getPage(i), lib, {todo: true}); m.n = i; modelos.push(m); }
+  const pags = WN.preparar(modelos);
+  const r = modo === 'editable' ? await WN.editable(JSZip, pags, imagenes) : await WN.igual(JSZip, pags);
+  return {...r, pags, avisos: WN.avisos(pags, r.an, modo)};
+}
+
+(async () => {
+  let docs = 0, paginas = 0; const saltados = [];
+  for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.pdf')).sort()) {
+    let doc, quiero; try { doc = await abre(f); quiero = await esperado(doc); } catch (e) { saltados.push(f); continue; }
+    docs++; paginas += doc.numPages;
+    for (const modo of ['editable', 'igual']) {
+      const t0 = Date.now(), r = await convertir(doc, modo), ms = Date.now() - t0;
+      const c = await comprobar(Buffer.from(r.bytes)); ok(!c.problemas.length, `${f} (${modo}): ${c.problemas.slice(0, 3).join('; ')}`);
+      const w = await escrito(r.bytes);
+      ok(w.secs.length === doc.numPages, `${f} (${modo}): ${w.secs.length} secciones de ${doc.numPages} páginas`);
+      const malas = quiero.map((q, i) => [i + 1, difiere(q, w.secs[i] ? w.secs[i].texto : '')]).filter(x => x[1]);
+      ok(!malas.length, `${f} (${modo}): texto distinto en ${malas.length} páginas; p. ${malas.slice(0, 3).map(x => x[0] + ' [' + x[1] + ']').join(', ')}`);
+      ok(!WN.falta(r.pags, r.texto).length, `${f} (${modo}): la comprobación interna ve diferencias`);
+      if (f === 'word-30.pdf') { console.log(`30 páginas (${modo}): ${ms} ms, ${(r.bytes.length / 1024).toFixed(0)} KB`); ok(ms < 15000, '30 páginas en < 15 s'); }
+      if (f === 'grande.pdf') console.log(`${doc.numPages} páginas (${modo}): ${ms} ms, ${(r.bytes.length / 1024).toFixed(0)} KB`);
+    }
+  }
+  console.log(`${docs} PDF, ${paginas} páginas, en los dos modos. Sin abrir (cifrados o dañados): ${saltados.join(', ') || 'ninguno'}`);
+
+  { const r = await convertir(await abre('word-informe.pdf'), 'editable'), w = await escrito(r.bytes);
+    ok((w.doc.match(/<w:pStyle w:val="Ttulo1"\/>/g) || []).length === 3 && (w.doc.match(/<w:pStyle w:val="Ttulo2"\/>/g) || []).length === 3, 'títulos como Título 1 y 2');
+    ok((w.doc.match(/<w:numPr>/g) || []).length === 21 && /w:numFmt w:val="decimal"\/><w:lvlText w:val="%1\."/.test(await w.z.file('word/numbering.xml').async('string')) && /lowerLetter"\/><w:lvlText w:val="%1\)"/.test(await w.z.file('word/numbering.xml').async('string')), 'listas reales: numeradas, viñetas y letras');
+    ok(Object.keys(w.z.files).filter(x => /^word\/header\d/.test(x)).length === 3 && /Informe anual/.test(await w.z.file('word/header1.xml').async('string')) && /Página 2 de 3/.test(await w.z.file('word/footer2.xml').async('string')) && !/Informe anual|Página \d de 3/.test(textoDe(w.doc)), 'encabezado y pie de Word, cada página con su texto');
+    ok(/situación económica/.test(textoDe(w.doc)) && r.guiones === 3, 'guion de fin de línea unido y contado');
+    ok(/1\.234,50/.test(textoDe(w.doc)) && /03\/04\/2025/.test(textoDe(w.doc)) && /00123/.test(textoDe(w.doc)), 'cifras, fechas y códigos tal cual'); }
+  { const r = await convertir(await abre('word-columnas.pdf'), 'editable'), x = textoDe((await escrito(r.bytes)).doc);
+    ok(x.indexOf('izquierda 18') < x.indexOf('derecha 1:') && r.avisos.some(a => /columnas/.test(a)), 'columnas: primero una y luego otra, con aviso'); }
+  { const r = await convertir(await abre('word-paginas.pdf'), 'editable'), w = await escrito(r.bytes), tam = w.secs.map(s => /<w:pgSz w:w="(\d+)" w:h="(\d+)"/.exec(s.sect).slice(1, 3).map(Number));
+    ok(JSON.stringify(tam) === '[[8400,11900],[16840,11900],[10000,14000],[11900,16840],[16840,11900]]', 'cada página con su tamaño (girada y recortada incluidas): ' + JSON.stringify(tam));
+    ok(r.avisos.some(a => /girado/.test(a)) && /BORRADOR/.test(textoDe(w.doc)) && !/Escondido/.test(textoDe(w.doc)), 'texto girado incluido y avisado; el que queda fuera del recorte no se copia'); }
+  { const doc = await abre('word-objetos.pdf'), dato = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+    const modelo = await MDX.modelo(await doc.getPage(1), lib, {todo: true}), [a, b] = modelo.imgs;
+    const r = await convertir(doc, 'editable', [a, b].map(q => ({pag: 1, ext: 'png', data: dato.slice(), x0: null, w: 150, h: 100}))), w = await escrito(r.bytes);
+    ok(Object.keys(w.z.files).filter(x => /^word\/media\//.test(x)).length === 1 && (w.doc.match(/<pic:pic>/g) || []).length === 2, 'la misma imagen entra una vez y se ve dos');
+    const fuera = [...w.rels.matchAll(/Target="([^"]+)" TargetMode="External"/g)].map(m => sinXml(m[1]));
+    ok(fuera.length === 2 && fuera.includes('https://ejemplo.invalid/a?b=1&c=2') && fuera.includes('mailto:nadie@ejemplo.invalid'), 'solo enlaces http, https y mailto: ' + fuera);
+    ok(/Ana &lt;López&gt; &amp; &quot;hijos&quot;/.test(w.doc) && /☒/.test(w.doc) && r.avisos.some(a => /formulario/.test(a)), 'campos rellenos como texto, con aviso');
+    const core = await w.z.file('docProps/core.xml').async('string'); ok(/<dc:creator>Mi PDF<\/dc:creator>/.test(core) && !/[A-Z]:\\|Users|<dc:title>/.test(core), 'metadatos sin rutas ni nombres'); }
+  { const r = await convertir(await abre('tabla.pdf'), 'editable'), w = await escrito(r.bytes);
+    ok((w.doc.match(/<w:tbl>/g) || []).length === 3 && /<w:gridSpan w:val="2"\/>/.test(w.doc), 'tres tablas reales, con celdas combinadas'); }
+  { const r = await convertir(await abre('xl-combinadas.pdf'), 'editable'), w = await escrito(r.bytes);
+    ok(/<w:vMerge w:val="restart"\/>/.test(w.doc) && /<w:vMerge\/>/.test(w.doc), 'celdas combinadas hacia abajo'); }
+  { const r = await convertir(await abre('escaneado.pdf'), 'editable'); ok(r.pags.every(p => !p.frags.length), 'escaneado: sin texto (la app ofrece el OCR)'); }
+  console.log(`${n - mal} de ${n} comprobaciones bien`);
+})().catch(e => { console.error(e); process.exit(1); });

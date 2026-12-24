@@ -46,6 +46,8 @@
       "convertir.js",
       "excel.js",
       "excel-nucleo.js",
+      "word.js",
+      "word-nucleo.js",
       "oficina.js",
       "office-main.js",
       "cvoffice.html",

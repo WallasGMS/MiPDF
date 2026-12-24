@@ -1,0 +1,77 @@
+'use strict';
+// Equipo de pruebas de «PDF a Word» (T12): PDF SINTÉTICOS con columnas, listas, encabezados y pies, tamaños y giros, imágenes repetidas, enlaces y campos.
+// Lo llama generar.js (o: node tools/fixtures/generar-word.js <carpeta>).
+const fs = require('fs'), path = require('path'), zlib = require('zlib');
+const PL = require(path.join(__dirname, '..', '..', 'lib', 'pdf-lib.min.js'));
+const fontkit = require(path.join(__dirname, '..', '..', 'lib', 'fontkit.umd.min.js'));
+const {PDFDocument, StandardFonts, rgb, degrees, PDFName, PDFString} = PL;
+
+function png(w, h, color) {                              // PNG liso mínimo, sin dependencias
+  const crc = b => { let c, x = 0xffffffff; for (const v of b) { c = (x ^ v) & 255; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; x = c ^ (x >>> 8); } return (x ^ 0xffffffff) >>> 0; };
+  const trozo = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), l = Buffer.alloc(4), c = Buffer.alloc(4); l.writeUInt32BE(d.length); c.writeUInt32BE(crc(b)); return Buffer.concat([l, b, c]); };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  const fila = Buffer.concat([Buffer.from([0]), Buffer.from(Array(w).fill(color).flat())]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), trozo('IHDR', ih), trozo('IDAT', zlib.deflateSync(Buffer.concat(Array(h).fill(fila)))), trozo('IEND', Buffer.alloc(0))]);
+}
+
+module.exports = async function generarWord(out, guardar) {
+  const nuevo = async () => { const d = await PDFDocument.create(); d.registerFontkit(fontkit); return {d, f: await d.embedFont(StandardFonts.Helvetica), fb: await d.embedFont(StandardFonts.HelveticaBold), t: await d.embedFont(StandardFonts.TimesRoman)}; };
+  const T = (p, s, x, y, size, font, extra) => p.drawText(s, {x, y, size, font, ...extra});
+
+  { // títulos, párrafos con guion al final, listas, encabezado y pie repetidos con número de página
+    const k = await nuevo();
+    for (let n = 1; n <= 3; n++) {
+      const p = k.d.addPage([595, 842]);
+      T(p, 'Informe anual de la cooperativa', 60, 810, 9, k.f); T(p, `Página ${n} de 3`, 270, 28, 9, k.f);
+      T(p, `Capítulo ${n}. Resultados`, 60, 750, 20, k.fb); T(p, 'Resumen del año', 60, 715, 14, k.fb);
+      let y = 690; for (const l of ['La cooperativa reunió a sus socios para explicar la situa-', 'ción económica del año, con cifras sin redondear: 1.234,50', 'y 03/04/2025, además del código 00123.']) { T(p, l, 60, y, 11, k.f); y -= 14; }
+      y -= 12; for (const [i, l] of ['Primer acuerdo', 'Segundo acuerdo', 'Tercer acuerdo'].entries()) { T(p, `${i + 1}.`, 66, y, 11, k.f); T(p, l, 84, y, 11, k.f); y -= 15; }
+      y -= 10; for (const l of ['Manzanas', 'Peras']) { T(p, '•', 66, y, 11, k.f); T(p, l, 84, y, 11, k.f); y -= 15; }
+      y -= 10; for (const [m, l] of [['a)', 'revisar cuentas'], ['b)', 'firmar el acta']]) { T(p, m, 66, y, 11, k.f); T(p, l, 84, y, 11, k.f); y -= 15; }
+      y -= 16; T(p, 'Texto en color', 60, y, 11, k.f, {color: rgb(.8, 0, 0)}); T(p, 'Texto con serifa: canción, pingüino, ¿qué tal?', 60, y - 16, 12, k.t);
+    }
+    guardar('word-informe.pdf', await k.d.save()); }
+
+  { // dos columnas
+    const k = await nuevo(), p = k.d.addPage([612, 792]);
+    T(p, 'Boletín', 60, 740, 18, k.fb);
+    for (let i = 0; i < 18; i++) { T(p, `izquierda ${i + 1}: texto de la primera columna`, 50, 700 - i * 14, 10, k.f); T(p, `derecha ${i + 1}: texto de la segunda columna`, 330, 700 - i * 14, 10, k.f); }
+    guardar('word-columnas.pdf', await k.d.save()); }
+
+  { // tamaños distintos, página girada, CropBox desplazado, página vacía, texto girado y fuera de la parte visible
+    const k = await nuevo();
+    let p = k.d.addPage([420, 595]); T(p, 'Página pequeña A5', 40, 540, 14, k.fb); T(p, 'BORRADOR', 120, 200, 40, k.fb, {rotate: degrees(45), color: rgb(.7, .7, .7)});
+    p = k.d.addPage([595, 842]); p.setRotation(degrees(90)); T(p, 'Página girada noventa grados', 100, 100, 14, k.fb, {rotate: degrees(90)}); T(p, 'Con una segunda línea', 125, 100, 11, k.f, {rotate: degrees(90)});
+    p = k.d.addPage([700, 900]); p.setCropBox(50, 60, 500, 700); T(p, 'Dentro del recorte', 90, 720, 14, k.f); T(p, 'Escondido fuera del recorte', 90, 850, 12, k.f);
+    k.d.addPage([595, 842]);
+    p = k.d.addPage([842, 595]); T(p, 'Última página apaisada', 60, 520, 16, k.fb);
+    guardar('word-paginas.pdf', await k.d.save()); }
+
+  { // la misma imagen dos veces, enlaces buenos y malos, campo de formulario y cuadro de texto, letras de otros alfabetos
+    const k = await nuevo(), p = k.d.addPage([595, 842]), img = await k.d.embedPng(png(60, 40, [30, 120, 200]));
+    const uni = await k.d.embedFont(fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'fonts', 'NotoSans-Regular.ttf')), {subset: true});
+    T(p, 'Objetos', 60, 790, 18, k.fb);
+    p.drawImage(img, {x: 60, y: 660, width: 150, height: 100}); T(p, 'Entre las dos imágenes.', 60, 630, 11, k.f); p.drawImage(img, {x: 60, y: 500, width: 150, height: 100});
+    T(p, 'Ελληνικά, русский, Ấn tượng, 100 € ✓', 60, 470, 11, uni);
+    const enlaces = [['Sitio de ejemplo', 'https://ejemplo.invalid/a?b=1&c=2', 440], ['Correo de ejemplo', 'mailto:nadie@ejemplo.invalid', 420], ['Enlace peligroso', 'javascript:alert(1)', 400], ['Archivo local', 'file:///C:/secreto.txt', 380]];
+    const anots = [];
+    for (const [texto, url, y] of enlaces) { T(p, texto, 60, y, 11, k.f); anots.push(k.d.context.register(k.d.context.obj({Type: 'Annot', Subtype: 'Link', Rect: [58, y - 3, 62 + k.f.widthOfTextAtSize(texto, 11), y + 11], Border: [0, 0, 0], A: {Type: 'Action', S: 'URI', URI: PDFString.of(url)}}))); }
+    for (const a of anots) p.node.addAnnot(a);
+    T(p, 'Nombre:', 60, 340, 11, k.f);
+    const form = k.d.getForm(), campo = form.createTextField('nombre'); campo.setText('Ana <López> & "hijos"'); campo.addToPage(p, {x: 120, y: 332, width: 200, height: 20});
+    const marca = form.createCheckBox('acepto'); marca.addToPage(p, {x: 60, y: 300, width: 14, height: 14}); marca.check();
+    guardar('word-objetos.pdf', await k.d.save()); }
+
+  { // 30 páginas con de todo un poco, para medir el tiempo
+    const k = await nuevo(), img = await k.d.embedPng(png(40, 30, [200, 90, 30]));
+    for (let n = 1; n <= 30; n++) {
+      const p = k.d.addPage([595, 842]); T(p, `Sección ${n}`, 60, 780, 18, k.fb);
+      for (let i = 0; i < 30; i++) T(p, `Línea ${i + 1} de la sección ${n}: el texto se copia sin cambios.`, 60, 750 - i * 15, 11, k.f);
+      p.drawImage(img, {x: 60, y: 200, width: 80, height: 60});
+      const y = 180; [['Mes', 'Ventas'], ['Enero', '1.200'], ['Febrero', '980']].forEach((f, r) => f.forEach((c, j) => T(p, c, 64 + j * 100, y - 14 - r * 18, 10, k.f)));
+      for (let r = 0; r <= 3; r++) p.drawLine({start: {x: 60, y: y - r * 18}, end: {x: 260, y: y - r * 18}, thickness: .6});
+      for (const x of [60, 160, 260]) p.drawLine({start: {x, y}, end: {x, y: y - 54}, thickness: .6});
+    }
+    guardar('word-30.pdf', await k.d.save()); }
+};
+if (require.main === module) module.exports(path.resolve(process.argv[2] || '.'), (n, d) => fs.writeFileSync(path.join(path.resolve(process.argv[2] || '.'), n), d));

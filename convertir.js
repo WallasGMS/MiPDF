@@ -235,13 +235,14 @@ async function cvValida(datos, nDiapos) {
     for (const m of txt[n].matchAll(/<Relationship\s+([^>]*?)\/?>/g)) {
       const a = Object.fromEntries([...m[1].matchAll(/([A-Za-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
       if (vistos.has(a.Id)) return 'Id repetido en ' + n; vistos.add(a.Id);
-      if (a.TargetMode === 'External') continue;
+      if (a.TargetMode === 'External') { ids[base][a.Id] = a.Target; continue; }
       const dest = resuelve(base, a.Target); if (!nombres.includes(dest)) return n + ' apunta a algo que no existe: ' + a.Target;
       ids[base][a.Id] = dest;
     }
     void dueno;
   }
-  for (const n of nombres.filter(x => /^ppt\/.*\.xml$/.test(x))) for (const m of txt[n].matchAll(/r:(?:id|embed)="([^"]+)"/g)) if (!(ids[n] && ids[n][m[1]])) return n + ' usa una relación que no existe';
+  for (const n of nombres.filter(x => /^(ppt|word)\/.*\.xml$/.test(x))) for (const m of txt[n].matchAll(/r:(?:id|embed)="([^"]+)"/g)) if (!(ids[n] && ids[n][m[1]])) return n + ' usa una relación que no existe';
+  if (nDiapos === null) return '';                      // .docx: hasta aquí llega la comprobación común
   const pres = txt['ppt/presentation.xml'] || '', sz = /<p:sldSz\s+cx="(\d+)"\s+cy="(\d+)"/.exec(pres);
   if (!sz || +sz[1] < 914400 || +sz[2] < 914400 || +sz[1] > 51206400 || +sz[2] > 51206400) return 'tamaño de diapositiva fuera de 1–56 pulgadas';
   if ([...pres.matchAll(/<p:sldId\s/g)].length !== nDiapos) return 'número de diapositivas distinto';
