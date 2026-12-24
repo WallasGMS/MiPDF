@@ -1,5 +1,6 @@
 'use strict';
 // «PDF a PDF/A-2b» (T13) en la app real: node tools/pdfa-app.js <carpeta del equipo de pruebas> [carpeta de trabajo]
+// Dos partes que se pueden lanzar por separado (tercer argumento): «casos» (~2 min) y «grande» (300 páginas, mide tiempos: sola). Sin él, las dos.
 // Perfil propio y puerto libre; MIPDF_TEST_SAVE_DIR (solo vale sin empaquetar) evita el diálogo de guardado.
 const {spawn, execSync} = require('child_process'), net = require('net'), fs = require('fs'), path = require('path'), os = require('os');
 const L = require('../lib/pdf-lib.min.js'), PDFA = require('../pdfa.js');
@@ -36,9 +37,14 @@ async function conApp(pdf, salida, fn) {
 const CONTRASTE = sel => `(()=>{const e=document.querySelector('${sel}'), l=c=>{const [r,g,b]=c.match(/[\\d.]+/g).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});return .2126*r+.7152*g+.0722*b}; let f=e; while(f && /rgba?\\(0, 0, 0, 0\\)|transparent/.test(getComputedStyle(f).backgroundColor)) f=f.parentElement; const a=l(getComputedStyle(e).color), b=l(getComputedStyle(f||document.body).backgroundColor); return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)})()`;
 const sale = d => fs.readdirSync(d).filter(x => /\.pdf$/.test(x)).map(x => ({nombre: x, bytes: fs.readFileSync(path.join(d, x))}))[0];
 
+// de tres en tres: cada caso abre su propia app
+const porTandas = async (lista, fn) => { for (let i = 0; i < lista.length; i += 3) await Promise.all(lista.slice(i, i + 3).map(fn)); };
 (async () => {
+  const vera = limpia(path.join(trabajo, 'vera'));
+  const parte = process.argv[4] || '';
+  if (parte !== 'grande') {
   console.log('prohibido: Ctrl+K, teclado, informe, guardar');
-  let out = limpia(path.join(trabajo, 'p'));
+  const out = limpia(path.join(trabajo, 'p'));
   await conApp('pdfa-prohibido.pdf', out, async a => {
     await a.ev("abrirHerr(); pintarHerr('pdfa'); 1");
     ok(await a.ev("[...document.querySelectorAll('.ho')].some(o=>/PDF\\/A/.test(o.textContent) && o.getAttribute('aria-disabled')!=='true')"), 'Ctrl+K lo encuentra');
@@ -57,9 +63,8 @@ const sale = d => fs.readdirSync(d).filter(x => /\.pdf$/.test(x)).map(x => ({nom
     ok(await a.ev("!document.querySelector('dialog#dtool[open]')"), 'el diálogo se cierra');
   });
   // casos con páginas que hay que convertir en imagen
-  for (const [pdf, pags] of [['texto.pdf', 10], ['form.pdf', 2], ['pdfa-cmyk.pdf', 3], ['girado.pdf', 4], ['mixto.pdf', 3], ['anotado.pdf', 2], ['imagenes.pdf', 16], ['patrones.pdf', 1], ['word-fiel.pdf', 1]]) {
-    console.log(pdf);
-    out = limpia(path.join(trabajo, 'o-' + pdf));
+  await porTandas([['texto.pdf', 10], ['form.pdf', 2], ['pdfa-cmyk.pdf', 3], ['girado.pdf', 4], ['mixto.pdf', 3], ['anotado.pdf', 2], ['imagenes.pdf', 16], ['patrones.pdf', 1], ['word-fiel.pdf', 1]], async ([pdf, pags]) => {
+    const out = limpia(path.join(trabajo, 'o-' + pdf));
     await conApp(pdf, out, async a => {
       await a.abre(); await a.pulsa();
       ok(await a.ev(`!${a.$('pa-img-l')}.hidden && ${a.$('pa-res')}.hidden && !${a.$('pa-img')}.checked && document.activeElement.id === 'pa-img'`), 'pregunta antes de convertir en imagen, sin marcar, con el foco en la casilla');
@@ -68,23 +73,26 @@ const sale = d => fs.readdirSync(d).filter(x => /\.pdf$/.test(x)).map(x => ({nom
       const s = await a.ev(`${a.$('pa-sum')}.textContent`); ok(/comprobado por Mi PDF/.test(s) && /se ven igual/.test(s), `${pdf}: ${s}`);
       await a.foto(`${pdf}.png`); await a.pulsa(); await sleep(800);
       const g = sale(out); ok(g && (await PDFA.comprobar(L, g.bytes, csOps)).ok && (await L.PDFDocument.load(g.bytes)).getPageCount() === pags, `${pdf}: guardado, comprobado, ${pags} páginas`);
-      if (g) fs.copyFileSync(path.join(out, g.nombre), path.join(trabajo, pdf));
+      if (g) fs.copyFileSync(path.join(out, g.nombre), path.join(vera, pdf));
     });
-  }
-  console.log('escaneado, unicode (sin imágenes), firmado, restringido, 300 páginas');
-  for (const pdf of ['escaneado.pdf', 'unicode.pdf', 'pdfa-firmado.pdf']) {
-    out = limpia(path.join(trabajo, 'd-' + pdf));
+  });
+  console.log('escaneado, unicode (sin imágenes), firmado, restringido');
+  await porTandas(['escaneado.pdf', 'unicode.pdf', 'pdfa-firmado.pdf'], async pdf => {
+    const out = limpia(path.join(trabajo, 'd-' + pdf));
     await conApp(pdf, out, async a => {
       await a.abre();
       if (/firmado/.test(pdf)) { await a.pulsa(); ok(await a.ev(`/firma/.test(${a.$('terr')}.textContent) && ${a.$('pa-res')}.hidden`), 'firmado: no sigue sin confirmar'); await a.ev(`${a.$('pa-firma')}.click(); 1`); }
       await a.pulsa(); const s = await a.ev(`${a.$('pa-sum')}.textContent`); ok(/comprobado por Mi PDF/.test(s) && /se ven igual/.test(s), `${pdf}: ${s}`);
+      await a.pulsa(); await sleep(800); const g = sale(out); ok(!!g, `${pdf}: guardado`); if (g) fs.copyFileSync(path.join(out, g.nombre), path.join(vera, pdf));
     });
-  }
+  });
   await conApp('restringido.pdf', limpia(path.join(trabajo, 'r')), async a => {
     await a.ev('pdfaCmd(); 1'); await sleep(1500);
     ok(!(await a.ev("!!document.querySelector('dialog#dtool[open]')")) && /no permite copiar/.test(await a.ev(`${a.$('toast')}.textContent`)), 'PDF que no permite copiar: se bloquea');
   });
-  out = limpia(path.join(trabajo, 'g'));
+  }
+  if (parte !== 'casos') {
+  const out = limpia(path.join(trabajo, 'g'));
   await conApp('grande.pdf', out, async a => {
     await a.abre(); await a.pulsa(); await a.ev(`${a.$('pa-img')}.click(); 1`); await a.ev(`${a.$('tform')}.requestSubmit(); 1`);
     const habia = await a.espera(`${a.$('dtarea')}.open`, 5000); await sleep(1000); const t0 = Date.now(); await a.tecla('Escape', 27);
@@ -94,6 +102,13 @@ const sale = d => fs.readdirSync(d).filter(x => /\.pdf$/.test(x)).map(x => ({nom
     const t1 = Date.now(); await a.ev(`${a.$('tform')}.requestSubmit(); 1`); await a.espera(`!${a.$('pa-res')}.hidden`, 400000);
     const s = await a.ev(`${a.$('pa-sum')}.textContent`); ok(/comprobado por Mi PDF/.test(s), `300 páginas en imagen en ${((Date.now() - t1) / 1000).toFixed(1)} s: ${s}`);
     console.log('  hueco máximo de la ventana: ' + Math.round(await a.ev('clearInterval(window.__i); window.__h')) + ' ms');
+    await a.pulsa(); await sleep(1500); const g = sale(out); ok(!!g, '300 páginas: guardado'); if (g) fs.copyFileSync(path.join(out, g.nombre), path.join(vera, 'grande.pdf'));
   });
+  }
+  // todo lo que la app ha dado por bueno, contrastado en una sola llamada con veraPDF (opcional: VERAPDF=<ruta de verapdf.bat>)
+  if (process.env.VERAPDF) {
+    const cuantos = fs.readdirSync(vera).length, r = require('child_process').spawnSync(`"${process.env.VERAPDF}" --flavour 2b --format text "${vera}"`, {shell: true, encoding: 'utf8'});
+    const bien = (r.stdout.match(/^PASS /gm) || []).length; ok(cuantos > 0 && bien === cuantos, `veraPDF: ${bien} de ${cuantos} archivos guardados por la app pasan PDF/A-2b`);
+  } else console.log('veraPDF: NO ejecutado (define VERAPDF=<ruta de verapdf.bat>)');
   console.log(`${n - mal} de ${n} comprobaciones bien. Salida en ${trabajo}`);
 })().catch(e => { console.error(e); process.exit(1); });

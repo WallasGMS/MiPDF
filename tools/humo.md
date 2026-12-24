@@ -106,3 +106,11 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - `node tools/word-prueba.js <equipo>` y `node tools/word-app.js <equipo>` (app real, ~3 min).
 - `word-informe.pdf` → Ctrl+K «PDF a Word»: Intro, mira los avisos, guarda y abre en Word o Google Docs: títulos, listas, encabezado y pie. Prueba también un PDF a dos columnas y lee el orden (pendiente a mano en Word y LibreOffice).
 - `word-objetos.pdf`: dos imágenes iguales, dos enlaces activos y dos que no; `escaneado.pdf` → OCR; `restringido.pdf` → no deja.
+
+## T13: PDF a PDF/A
+
+- `pdfa-prohibido.pdf` → Ctrl+K «PDF/A»: Intro, lee el informe (JavaScript, adjunto, Launch), guarda y abre la copia: se ve igual y no pregunta nada al abrir.
+- `texto.pdf`: pregunta antes de convertir en imagen; sin marcar la casilla no sigue. Marca, guarda, busca una palabra en la copia.
+- `pdfa-firmado.pdf`: no sigue sin confirmar que la firma deja de valer.
+- `restringido.pdf`: se bloquea con mensaje.
+- Si tienes veraPDF: `verapdf.bat --flavour 2b` sobre las copias guardadas.

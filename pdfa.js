@@ -699,7 +699,7 @@ async function pdfaDialogo() {
         <p id="pa-sum" role="status"></p>
         <ul id="pa-cambios" class="of-avisos" tabindex="0" aria-label="Lo que se cambió"></ul>
         <ul id="pa-inf" class="of-avisos pa-inf" tabindex="0" aria-label="Requisito por requisito"></ul>
-        <p class="note">No comprobado: no se ha pasado por un validador certificado (como veraPDF) y algunas reglas finas de la norma no se revisan.</p>
+        <p class="note">No comprobado: no se ha pasado por un validador externo (como veraPDF) y algunas reglas finas de la norma no se revisan.</p>
         <label class="rad" id="pa-dif-l" hidden><input type="checkbox" id="pa-dif"><span>Guardar aunque haya páginas que se ven distintas</span></label>
       </div>`);
   };

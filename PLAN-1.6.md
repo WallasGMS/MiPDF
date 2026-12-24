@@ -560,6 +560,23 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - Informe de comprobación propio (lista de requisitos ✓/✗).
 - **Aceptación**: si es posible, Opus lo valida con **veraPDF** (CLI con Java, solo en la máquina de revisión, no se empaqueta) sobre `texto.pdf`, `form.pdf` y `unicode.pdf`: 0 errores 2b. Sin veraPDF, nota máxima 8 y la etiqueta «comprobado por Mi PDF». Un PDF cifrado o con JS se convierte y el informe lo dice.
 
+**Hecho (T13)** (rama `convertir-1.7`)
+- «PDF a PDF/A (archivar)» en Ctrl+K (`pdfa.js`, carga perezosa; `lib/**` y `pdfa.js` en `build.files`). Siempre crea un archivo nuevo `…-pdfa.pdf`; el original no se toca. Un PDF que no permite copiar se bloquea, como en las demás conversiones; con contraseña se convierte la versión abierta y se avisa de que la copia no la lleva (**no** se usa `conProteccion`: PDF/A prohíbe cifrar). Firmado: pide confirmación y quita la firma.
+- Un mismo recorrido arregla y comprueba; el veredicto sale de **volver a abrir el archivo escrito**. Si queda un requisito sin cumplir o sin poder comprobarse no se guarda nada. El texto dice «comprobado por Mi PDF», nunca «certificado».
+- Perfil ICC v2 sRGB generado en el código (matriz y curva; LittleCMS lo abre y la ida y vuelta a sRGB es exacta). Nada descargado, ninguna licencia nueva.
+- Se quita o corrige: JavaScript, AA, acciones no permitidas, adjuntos (todos: no se puede comprobar que sean PDF/A), XFA, NeedAppearances, TR/HT, interpolación, alternativas y OPI, LZW, marcas de anotaciones, metadatos sueltos; se escriben XMP (parte 2, B), /Info y /ID.
+- Lo que no se puede arreglar en el sitio (fuente sin incrustar o que no se sabe comprobar, CMYK, anotación sin apariencia…) se ofrece **como imagen con el texto invisible debajo** (casilla sin marcar, con el motivo y las páginas). Decisión sobre CMYK: no se convierten los colores uno a uno; la página pasa a imagen sRGB.
+- Antes de guardar compara cada página en píxeles; si alguna se ve distinta lo dice y pide marcar una casilla.
+- **veraPDF 1.30.4** (solo en la máquina de pruebas, no se empaqueta ni está en el repo): todo lo que Mi PDF da por bueno pasa 2b y los casos malos fallan en los dos. Mi PDF es más estricto a propósito en 4 casos (Info distinto del XMP, recurso que no existe, JavaScript guardado en /Names, acción en un campo). Es opcional en las pruebas: variable `VERAPDF`.
+- Pruebas: `node tools/pdfa-prueba.js <equipo> [salida]` y `node tools/pdfa-app.js <equipo> [trabajo] [casos|grande]`.
+
+**Límites conocidos (T13)**
+- Las fuentes Type 1 y CFF (habituales en LaTeX e InDesign) no se saben comprobar: esas páginas solo pasan como imagen. También las fuentes sin incrustar (Arial/Helvetica de muchísimos PDF), CMYK (también con perfil), DeviceN, JPEG 2000 y las TrueType con codificación propia.
+- Las páginas convertidas en imagen pierden el texto editable y vectorial, los campos dejan de rellenarse y pesan más (texto corriente ~85 KB por página). La capa invisible usa Noto Sans: las letras que no trae (CJK, árabe…) no quedan buscables (se cuentan en el informe).
+- Las propiedades propias del documento (fuera de título, autor, asunto, palabras clave, creador y productor) se quitan.
+- La comprobación propia no es un validador completo de la norma: no revisa toda la sintaxis de los programas de fuentes, ni los CMap incrustados, ni las extensiones de XMP (no escribe ninguna).
+- Las cláusulas del informe están contrastadas con veraPDF para los casos de prueba; 6.1.2, 6.1.4, 6.2.11.3 y 6.2.11.6 van de memoria.
+
 **Hecho (T9)**
 - Ctrl+K grupo «Convertir»: «PDF a Markdown o texto» y «PDF a PowerPoint». Se cargan solos al usarse (`tablas.js`, `texto-md.js`, `convertir.js`, `lib/jszip.min.js`); arranque sin cambios, CSP sin cambios, sin red.
 - **Markdown/texto** (`texto-md.js`, núcleo puro; `tablas.js`, detector compartido con T11): tamaño del cuerpo = moda por caracteres; títulos `#`–`###` con k-means (hasta 4 grupos) sobre los tamaños ≥ 1,15× el cuerpo; negrita/cursiva por el nombre de la fuente; listas `•`, `-`, `1.`, `1)`, `a)` (un tipo de marca distinto empieza lista nueva); párrafos por interlineado (≤ 1,35× la mediana), guion de fin de línea unido y párrafo partido entre páginas unido; dos columnas por la franja con hueco vertical (≥ 3 líneas partidas); encabezados y pies repetidos quitados (10 % superior/inferior, números normalizados, en la mitad de las páginas o más); enlaces de las anotaciones; tablas GFM con líneas (rejilla por trazos, celdas combinadas) y sin líneas (alineación de filas y columnas; el texto en 2 columnas y los párrafos NO se toman por tabla).
