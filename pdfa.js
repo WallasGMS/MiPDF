@@ -123,6 +123,7 @@ const PDFA = (() => {
   // un operando de un content stream con un entero o un nombre fuera de los límites (6.1.13)
   const fueraDeLimite = t => {
     if (t.length < 10) return false;
+    if (t.length > 32767 && ((t.match(/\((?:\\[\s\S]|[^\\()])*\)/g) || []).some(c => c.replace(/\\(?:[0-7]{1,3}|\r\n|[\s\S])/g, 'x').length - 2 > 32767) || (t.match(/<[0-9a-fA-F\s]*>/g) || []).some(c => c.replace(/\s/g, '').length - 2 > 65534))) return true;
     const sin = t.replace(/\((?:\\[\s\S]|[^\\()])*\)/g, ' ').replace(/<[0-9a-fA-F\s]*>/g, ' ');
     if ((sin.match(/\/[^\s\/\[\]<>()]+/g) || []).some(n => n.length > 128)) return true;
     return (sin.replace(/\/[^\s\/\[\]<>()]+/g, ' ').match(/[-+]?\d*\.?\d+/g) || []).some(n => n.includes('.') ? Math.abs(+n) > 3.403e38 : Math.abs(+n) > 2147483647);
@@ -272,6 +273,7 @@ const PDFA = (() => {
             if (/true/.test(v.I || v.Interpolate || '')) falla('imagenes', pag, 'imagen en línea con interpolación', via);
             if (((v.F || v.Filter || '').match(/\/[^\/\s\[\]]+/g) || []).some(f => !FILTROS_LINEA.has(decNom(f)))) falla('filtros', pag, 'imagen en línea comprimida de una forma no admitida (LZW u otra)', via);
             if (o.dict.some(fueraDeLimite)) falla('limites', pag, 'un número fuera de los límites de la norma', via);
+            const bpc = v.BPC ?? v.BitsPerComponent; if ((v.IM ?? v.ImageMask) === 'true' ? bpc !== undefined && +bpc !== 1 : ![1, 2, 4, 8].includes(+bpc)) falla('imagenes', pag, 'imagen en línea con una profundidad de color no admitida', via);
             const intento = v.Intent; if (intento && !INTENTOS.has(decNom(intento))) falla('contenido', pag, 'intención de color no admitida', via);
             const cs = v.CS || v.ColorSpace; if (cs) { if (cs[0] === '/') espacio(N(decNom(cs)), res, pag, via); else if (!/^\[\s*\/(I|Indexed)\s*\/(G|RGB|DeviceGray|DeviceRGB)\b/.test(cs)) falla('color', pag, 'imagen en línea con un espacio de color no admitido', via); }
             break;
@@ -334,6 +336,7 @@ const PDFA = (() => {
           const m = de(cx, d, 'CIDToGIDMap');
           if (!m) arregla('cid', 0, 'Se añadió CIDToGIDMap a las fuentes compuestas', () => d.set(N('CIDToGIDMap'), N('Identity')));
           else if (m instanceof U.PDFStream) mapa = U.datos(m);
+          else if (nom(m) !== 'Identity') return enVisibles('cid', `la fuente «${base}» tiene un CIDToGIDMap que no sé comprobar`);
         }
         const dw = num(de(cx, d, 'DW')) ?? 1000, W = new Map(), a = arr(de(cx, d, 'W')).map(x => cx.lookup(x));
         for (let i = 0; i < a.length;) { const c = num(a[i]); if (a[i + 1] instanceof U.PDFArray) { arr(a[i + 1]).forEach((w, k) => W.set(c + k, num(cx.lookup(w)))); i += 2; } else { for (let k = c; k <= num(a[i + 1]); k++) W.set(k, num(a[i + 2])); i += 3; } }
@@ -398,8 +401,14 @@ const PDFA = (() => {
 
     paginas.forEach((p, i) => {
       const pag = i + 1, nodo = p.node;
-      const caja = p.getMediaBox(), w = Math.abs(caja.width), h = Math.abs(caja.height);
-      if (w < 3 || h < 3 || w > 14400 || h > 14400) falla('limites', pag, 'tamaño de página fuera de los límites de la norma');
+      for (const k of ['MediaBox', 'CropBox', 'BleedBox', 'TrimBox', 'ArtBox']) {
+        const v = nodo.get(N(k)) ? de(cx, nodo, k) : nodo.getInheritableAttribute(N(k)) && cx.lookup(nodo.getInheritableAttribute(N(k))); if (!v) continue;
+        const c = arr(v).map(x => num(cx.lookup(x))), w = Math.abs(c[2] - c[0]), h = Math.abs(c[3] - c[1]);
+        if (c.length === 4 && w >= 3 && h >= 3 && w <= 14400 && h <= 14400) continue;
+        // las cajas de imprenta no se ven: se quitan. La página (MediaBox) y el recorte (CropBox) no se pueden cambiar sin que se note
+        if (k === 'MediaBox' || k === 'CropBox') falla('limites', pag, 'tamaño de página o de recorte fuera de los límites de la norma');
+        else arregla('limites', pag, 'Se quitaron cajas de imprenta con un tamaño no admitido', () => nodo.delete(N(k)));
+      }
       quita(nodo, 'PresSteps', 'documento', pag, 'Se quitaron pasos de presentación');
       // recursos (y tamaño y giro) heredados del árbol de páginas: cada página debe llevar los suyos
       if (!nodo.get(N('Resources')) && nodo.Resources() && nodo.Contents()) arregla('contenido', pag, 'Se copiaron los recursos heredados a cada página o formulario', () => nodo.set(N('Resources'), nodo.Resources()));

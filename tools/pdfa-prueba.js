@@ -109,6 +109,17 @@ async function convertir(bytes) {
     const r = await convertir(await d.save({updateFieldAppearances: false})), c = r.cambios.join(' | ');
     ok(r.ok && /XFA/.test(c) && /2 scripts/.test(c) && /3 archivos adjuntos/.test(c) && /1 comentario/.test(c), 'informe: XFA, scripts, adjuntos y comentarios: ' + c); guarda('r23-informe.pdf', r.bytes);
   }
+  for (const [nombre, contenido] of [['imagen en línea de 3 bits', 'BI /W 1 /H 1 /CS /G /BPC 3 ID a EI'], ['cadena enorme en el contenido', '/P <</x (' + 'a'.repeat(33000) + ')>> DP']]) {
+    const {d, cx, p} = await nuevoDoc(); p.node.addContentStream(cx.register(cx.flateStream(contenido)));
+    const r = await convertir(await d.save()); ok(r.raster === 1, `${nombre}: no se da por bueno (${r.raster}, ${r.ok})`);
+  }
+  {   // cajas de página fuera de los límites, y CIDToGIDMap con un nombre raro
+    const {d, cx, p, N} = await nuevoDoc(); p.node.set(N('BleedBox'), cx.obj([0, 0, 20000, 20000])); const r = await convertir(await d.save());
+    ok(r.ok && !(await L.PDFDocument.load(r.bytes)).getPage(0).node.get(N('BleedBox')), 'caja de imprenta enorme: se quita'); guarda('r23-caja.pdf', r.bytes);
+    p.node.set(N('CropBox'), cx.obj([0, 0, 2, 2])); const m = await convertir(await d.save()); ok(!m.ok, 'recorte de 2 puntos: no se da por bueno');
+    const x = await nuevoDoc(); await x.d.flush(); for (const [, o] of x.cx.enumerateIndirectObjects()) if (o.get && String(o.get(x.N('Subtype'))) === '/CIDFontType2') o.set(x.N('CIDToGIDMap'), x.N('Raro'));
+    const n = await convertir(await x.d.save()); ok(n.raster === 1, `CIDToGIDMap raro: no se da por bueno (${n.raster}, ${n.ok})`);
+  }
   { const d = await L.PDFDocument.create(), p = d.addPage([300, 300]); p.drawText('x', {font: await d.embedFont(L.StandardFonts.Helvetica)});
     const v = await PDFA.comprobar(L, await d.save(), csOps), m = v.hallazgos.filter(h => h.regla === 'fuentes' || h.regla === 'anchos'); ok(m.length === 1 && m[0].regla === 'fuentes', 'fuente sin incrustar: un solo mensaje: ' + m.map(h => h.msg)); }
 
