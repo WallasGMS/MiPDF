@@ -94,10 +94,13 @@ const porTandas = async (lista, fn) => { for (let i = 0; i < lista.length; i += 
   if (parte !== 'casos') {
   const out = limpia(path.join(trabajo, 'g'));
   await conApp('grande.pdf', out, async a => {
-    await a.abre(); await a.pulsa(); await a.ev(`${a.$('pa-img')}.click(); 1`); await a.ev(`${a.$('tform')}.requestSubmit(); 1`);
+    // con teclado de verdad: un diálogo abierto por código, sin gesto de la persona, Chromium lo cierra a la vez que el de la barra al pulsar Esc
+    await a.ev("abrirHerr(); pintarHerr('pdfa'); 1"); await sleep(500); await a.tecla('Enter', 13); await a.espera(`!!${a.$('pa-opt')}`);
+    await a.tecla('Enter', 13); await a.espera(`!${a.$('pa-img-l')}.hidden && !${a.$('tok')}.disabled`);
+    await a.ev(`${a.$('pa-img')}.click(); ${a.$('tok')}.focus(); 1`); await a.tecla('Enter', 13);
     const habia = await a.espera(`${a.$('dtarea')}.open`, 5000); await sleep(1000); const t0 = Date.now(); await a.tecla('Escape', 27);
     ok(habia && await a.espera(`!${a.$('dtarea')}.open`, 4000), 'Esc cancela en ' + (Date.now() - t0) + ' ms');
-    ok(!fs.readdirSync(out).length && await a.ev(`${a.$('pa-res')}.hidden`), 'al cancelar no queda nada');
+    ok(!fs.readdirSync(out).length && await a.ev(`!!document.querySelector('dialog#dtool[open]') && ${a.$('pa-res')}.hidden`), 'al cancelar el diálogo sigue abierto y no queda nada');
     await a.ev("window.__h=0; let u=performance.now(); window.__i=setInterval(()=>{const t=performance.now(); window.__h=Math.max(window.__h,t-u); u=t},50); 1");
     const t1 = Date.now(); await a.ev(`${a.$('tform')}.requestSubmit(); 1`); await a.espera(`!${a.$('pa-res')}.hidden`, 400000);
     const s = await a.ev(`${a.$('pa-sum')}.textContent`); ok(/comprobado por Mi PDF/.test(s), `300 páginas en imagen en ${((Date.now() - t1) / 1000).toFixed(1)} s: ${s}`);
