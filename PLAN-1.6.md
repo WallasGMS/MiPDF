@@ -526,6 +526,20 @@ Los destinos con nombre (`/Dests`, `/Names`) se descartan si se quitan páginas 
 - PDF escaneado → OCR antes (botón).
 - **Aceptación**: `texto.pdf` → .docx que docx-preview (T10) vuelve a mostrar con el mismo orden, títulos y tabla; se abre sin reparación en Google Docs/LibreOffice (prueba manual); 30 páginas en < 15 s. Nota honesta: 7–8. Si Opus no le da ≥ 8,5, se publica con la etiqueta «beta» y un texto de límites en el diálogo: «Los diseños complejos (columnas, cuadros, formularios) pueden cambiar».
 
+**Hecho (T12)** (rama `convertir-1.7`)
+- «PDF a Word (beta)» en Ctrl+K (`word.js`, `word-nucleo.js`; carga perezosa). Modos «Editable» (por defecto) e «Igual que el PDF»; páginas: una, todas o rango.
+- **Sin la biblioteca `docx`**: el .docx se escribe a mano con JSZip, como el .pptx. Motivos: ninguna dependencia nueva (0 bytes; la biblioteca habría añadido cientos de KB), control de cada carácter (es la prueba de integridad), y los marcos de posición fija, las secciones y los encabezados por página salen directos. Los cuadros del modo «Igual que el PDF» son marcos de párrafo (`w:framePr`) sobre la página dibujada sin texto.
+- Editable: títulos 1–3, párrafos (saltos de línea intencionados incluidos), negrita, cursiva, tamaño, familia, color aproximado, alineación, listas reales con su misma marca, tablas reales con combinadas, imágenes en línea con su proporción (una sola copia en el zip), una sección por página con su tamaño, encabezado y pie por página con su texto exacto, enlaces solo http, https y mailto.
+- El texto girado, los campos rellenos y los cuadros de texto pasan como texto, con aviso. Antes de guardar se muestran los avisos, y una comprobación cuenta las letras de cada página: si no coinciden, lo dice. Escaneado → botón de OCR; sin permiso de copiar → no deja; con contraseña → avisa.
+- Medido: `node tools/word-prueba.js <equipo>` 475/475 (57 PDF, 709 páginas, los dos modos: el texto coincide letra a letra, sin contar espacios ni guiones); `node tools/word-app.js <equipo>` 39/39; 30 páginas en 1,6 s (editable) y 1,9 s (igual); 300 páginas en 66 s sin parar la ventana (hueco máximo 153 ms); Esc cancela en 59 ms.
+
+**Límites conocidos (T12)**
+- No se ha abierto en Word, Google Docs ni LibreOffice (no hay ninguno en el equipo de pruebas): la vuelta se comprobó con docx-preview y `ooxml-check`. El modo «Igual que el PDF» no se ha visto dibujado en ningún programa (docx-preview no coloca los marcos).
+- La comprobación de texto ignora espacios y guiones: no detecta una palabra mal separada ni el orden. Las columnas quedan una detrás de otra; los recuadros, fondos y dibujos no se copian en «Editable».
+- El color se toma de la página dibujada (aproximado); el texto claro sobre fondo oscuro queda en negro. La fuente es Arial, Times New Roman o Courier New: los saltos de línea pueden variar.
+- Las imágenes de página completa no se copian. Los sellos y otras anotaciones gráficas tampoco. Imágenes CMYK pueden verse con otros colores.
+- Las palabras partidas con guion al final de línea se unen (se dice cuántas).
+
 #### T13 · PDF a PDF/A (PDF/A-2b, el más compatible)
 - Pasos (`pdfa.js`):
   - Descifrar; quitar JS (`/Names/JavaScript`, `/OpenAction` JS, `/AA`), adjuntos que no sean PDF/A, `/NeedAppearances`, transparencias de grupo no válidas en anotaciones y acciones Launch/Sound/Movie.

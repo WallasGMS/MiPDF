@@ -88,6 +88,10 @@ async function convertir(doc, modo, imagenes = []) {
     ok(Object.keys(w.z.files).filter(x => /^word\/header\d/.test(x)).length === 3 && /Informe anual/.test(await w.z.file('word/header1.xml').async('string')) && /Página 2 de 3/.test(await w.z.file('word/footer2.xml').async('string')) && !/Informe anual|Página \d de 3/.test(textoDe(w.doc)), 'encabezado y pie de Word, cada página con su texto');
     ok(/situación económica/.test(textoDe(w.doc)) && r.guiones === 3, 'guion de fin de línea unido y contado');
     ok(/1\.234,50/.test(textoDe(w.doc)) && /03\/04\/2025/.test(textoDe(w.doc)) && /00123/.test(textoDe(w.doc)), 'cifras, fechas y códigos tal cual'); }
+  { const r = await convertir(await abre('word-objetos.pdf'), 'editable'), w = await escrito(r.bytes);
+    ok(/Sitio de ejemplo<\/w:t><\/w:r><\/w:hyperlink><w:r><w:br\/><\/w:r>/.test(w.doc), 'líneas cortas seguidas: se conservan los saltos de línea'); }
+  { const r = await convertir(await abre('word-informe.pdf'), 'igual'), w = await escrito(r.bytes), m = /<w:framePr [^>]*w:x="(\d+)" w:y="(\d+)"/.exec(w.doc);
+    ok(m && +m[1] === 1200 && Math.abs(+m[2] / 20 - (842 - 810 - 9 * .92)) < 1, 'igual que el PDF: el primer marco está donde la línea del PDF: ' + (m && m.slice(1))); }
   { const r = await convertir(await abre('word-columnas.pdf'), 'editable'), x = textoDe((await escrito(r.bytes)).doc);
     ok(x.indexOf('izquierda 18') < x.indexOf('derecha 1:') && r.avisos.some(a => /columnas/.test(a)), 'columnas: primero una y luego otra, con aviso'); }
   { const r = await convertir(await abre('word-paginas.pdf'), 'editable'), w = await escrito(r.bytes), tam = w.secs.map(s => /<w:pgSz w:w="(\d+)" w:h="(\d+)"/.exec(s.sect).slice(1, 3).map(Number));

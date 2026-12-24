@@ -102,6 +102,17 @@
     if (lineas.length >= 3 && lineas.slice(0, -1).every(l => Math.abs(l.x1 - b.x1) < s * .25) && b.x1 > R - s) return 'both';
     return '';
   };
+  // Saltos de línea que el autor puso a propósito: la línea anterior acaba tan lejos del margen que la palabra siguiente cabía
+  function renglones(frags, R) {
+    const lineas = []; for (const f of frags) { if (f.nl || !lineas.length) lineas.push([f]); else lineas[lineas.length - 1].push(f); }
+    const grupos = [[...(lineas[0] || [])]];
+    for (let i = 1; i < lineas.length; i++) {
+      const fin = Math.max(...lineas[i - 1].map(f => f.x1)), f = lineas[i][0], txt = f.t.trim(), palabra = (f.x1 - f.x0) * (txt.split(/\s+/)[0].length + 1) / Math.max(1, f.t.length);
+      if (fin + palabra < R - f.s) grupos.push([...lineas[i]]); else grupos[grupos.length - 1].push(...lineas[i]);
+    }
+    return grupos;
+  }
+  const parrafo = (P, b, R, e) => renglones(b.frags, R).map(g => runs(P, unidos(P, g).map(r => ({...r, s: r.s * e})))).filter(Boolean).join('<w:r><w:br/></w:r>');
   function numerar(P, b, lista) {                         // listas de Word con la MISMA marca que en el PDF
     const orig = b.orig, nivel = lista.nivel, num = /^(\(?)(\d+|[a-zA-Z])([.)])$/.exec(orig);
     const valor = num ? (/\d/.test(num[2]) ? +num[2] : num[2].toLowerCase().charCodeAt(0) - 96) : 0;
@@ -181,13 +192,13 @@
           while (bases.length && b.x0 < bases[bases.length - 1] - 2) bases.pop(); if (!bases.length || b.x0 > bases[bases.length - 1] + 6) bases.push(b.x0);
           lista.nivel = Math.min(8, bases.length - 1);
           const np = numerar(P, b, lista), sangria = Math.max(0, b.xt - L) * e, marca = Math.max(9, b.xt - b.x0) * e;
-          xml2 += par(runs(P, unidos(P, b.frags)), `<w:pStyle w:val="Prrafodelista"/>${np}${esp}<w:ind w:left="${tw(sangria)}" w:hanging="${tw(Math.min(marca, sangria || marca))}"/>`);
+          xml2 += par(parrafo(P, b, R, e), `<w:pStyle w:val="Prrafodelista"/>${np}${esp}<w:ind w:left="${tw(sangria)}" w:hanging="${tw(Math.min(marca, sangria || marca))}"/>`);
         } else {
           bases = []; lista.abiertas.clear();
           if (b.tipo === 'h' || b.tipo === 'p') {
             const jc = alineacion(b, L, R), sang = !jc && b.x0 - L > 6 ? `<w:ind w:left="${tw((b.x0 - L) * e)}"/>` : '';
-            const trozos = unidos(P, b.frags).map(r => ({...r, s: r.s * e}));
-            if (trozos.length) xml2 += par(runs(P, trozos), `${b.tipo === 'h' ? `<w:pStyle w:val="Ttulo${Math.min(3, b.nivel)}"/>` : ''}${esp}${sang}${jc ? `<w:jc w:val="${jc}"/>` : ''}`);
+            const trozos = b.tipo === 'h' ? runs(P, unidos(P, b.frags).map(r => ({...r, s: r.s * e}))) : parrafo(P, b, R, e);
+            if (trozos) xml2 += par(trozos, `${b.tipo === 'h' ? `<w:pStyle w:val="Ttulo${Math.min(3, b.nivel)}"/>` : ''}${esp}${sang}${jc ? `<w:jc w:val="${jc}"/>` : ''}`);
           } else if (b.tipo === 'tabla') { if (prevY !== null) xml2 += par('', `<w:spacing w:before="0" w:after="0" w:line="${tw(Math.max(2, antes * e))}" w:lineRule="exact"/>`); xml2 += tabla(P, b, ancho); ultimoTabla = true; }
           else {
             const q = imgPag.find(i => !usadas.has(i) && i.x0 !== null && Math.abs(i.x0 - b.x0) < 1 && Math.abs(i.y0 - b.y0) < 1);

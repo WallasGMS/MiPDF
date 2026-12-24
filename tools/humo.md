@@ -101,3 +101,8 @@ Marca cada línea en tema claro y en oscuro. Cualquier fallo aquí es suspenso a
 - `escaneado.pdf` → botón «Reconocer texto (OCR)»; `restringido.pdf` → no deja.
 - Revisión 17: dibuja un recuadro desde un hueco (las tapadas se desmarcan) y Ctrl+Z; mira los avisos de todas las tablas antes de guardar.
 - Revisión 18: dos tablas con un título entre ellas salen separadas; unión dudosa entre páginas: aviso y botón «Separar».
+
+## T12: PDF a Word
+- `node tools/word-prueba.js <equipo>` y `node tools/word-app.js <equipo>` (app real, ~3 min).
+- `word-informe.pdf` → Ctrl+K «PDF a Word»: Intro, mira los avisos, guarda y abre en Word o Google Docs: títulos, listas, encabezado y pie. Repite con «Igual que el PDF» (pendiente a mano en Word y LibreOffice).
+- `word-objetos.pdf`: dos imágenes iguales, dos enlaces activos y dos que no; `escaneado.pdf` → OCR; `restringido.pdf` → no deja.

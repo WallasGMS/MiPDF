@@ -78,14 +78,14 @@ async function wordDialogo() {
       if (sacadas === null) return false;
       for (const m of modelos) {
         const conTexto = m.frags.length > 0, entera = r => (r.x1 - r.x0) * (r.y1 - r.y0) > m.w * m.h * .85;
-        const fondoPag = conTexto && m.imgs.some(entera), sitio = new Map(m.imgs.filter(r => r.archivo).map(r => [r.archivo, r]));
-        for (const im of sacadas.filter(i => i.pag === m.n)) {
-          const r = sitio.get(im.nombre);
-          if (r ? conTexto && entera(r) : fondoPag) continue;
-          if (r) imagenes.push({pag: m.n, ext: im.ext, data: im.data, x0: r.x0, y0: r.y0, rot: r.rot || 0});
-          else {
-            try { const b = await createImageBitmap(new Blob([im.data])); imagenes.push({pag: m.n, ext: im.ext, data: im.data, x0: null, w: b.width * 72 / 150, h: b.height * 72 / 150}); b.close(); sinImagen++; } catch {}
-          }
+        const fondoPag = conTexto && m.imgs.some(entera), mias = sacadas.filter(i => i.pag === m.n), usadas = new Set();
+        for (const r of m.imgs) {                        // una entrada por cada vez que se dibuja (la misma imagen puede salir dos veces)
+          const im = r.archivo && mias.find(i => i.nombre === r.archivo); if (!im) continue;
+          usadas.add(im);
+          if (!(conTexto && entera(r))) imagenes.push({pag: m.n, ext: im.ext, data: im.data, x0: r.x0, y0: r.y0, rot: r.rot || 0});
+        }
+        for (const im of mias) if (!usadas.has(im) && !fondoPag) {
+          try { const b = await createImageBitmap(new Blob([im.data])); imagenes.push({pag: m.n, ext: im.ext, data: im.data, x0: null, w: b.width * 72 / 150, h: b.height * 72 / 150}); b.close(); sinImagen++; } catch {}
         }
       }
     }
