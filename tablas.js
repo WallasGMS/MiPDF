@@ -43,7 +43,7 @@
   TAB.partir = partir;
 
   // ---------- tablas con líneas ----------
-  function conLineas(frags, segs, ancho) {
+  function conLineas(frags, segs, ancho, todas) {   // todas: también las anidadas, con su texto (Excel: cada una es una hoja que se elige)
     const H = [], V = [];
     for (const s of segs) {
       const w = Math.abs(s.x1 - s.x0), h = Math.abs(s.y1 - s.y0);
@@ -72,13 +72,15 @@
     // marco alto y casi tan ancho como la página, de una columna y pocas franjas. Su texto se queda como texto corriente.
     const conTexto = c => frags.some(f => { const x = (f.x0 + f.x1) / 2, y = f.y - f.s * .3; return f.t.trim() && x > c.x0 && x < c.x1 && y > c.y0 && y < c.y1; });
     const area = c => (c.x1 - c.x0) * (c.y1 - c.y0);
-    // la celda de «a» donde cae «b» ocupa la mitad o más de «a»: es un marco; si no, «a» es una tabla con una tablita en una celda
-    const tramo = (arr, u, v) => { let i = arr.length - 2, j = 1; while (i > 0 && arr[i] > u + 2.5) i--; while (j < arr.length - 1 && arr[j] < v - 2.5) j++; return arr[j] - arr[i]; };
-    const grande = (a, b) => tramo(a.xs, b.x0, b.x1) * tramo(a.ys, b.y0, b.y1) >= area(a) * .5;
-    const envuelve = a => out.some(b => b !== a && b.x0 >= a.x0 - 2.5 && b.x1 <= a.x1 + 2.5 && b.y0 >= a.y0 - 2.5 && b.y1 <= a.y1 + 2.5
-      && (b.xs.length + b.ys.length >= 5 || area(b) >= area(a) * .25) && conTexto(b) && grande(a, b));       // una casilla suelta en una celda no cuenta
+    // ¿Quién manda, la trama de fuera o las de dentro? La que tenga más celdas con texto propio: un marco (de página, de cuadrantes, con cabecera y pie)
+    // apenas tiene (una fila suelta de casillas cuenta como un solo dato); una tabla con una tablita, un NIF en casillas o un «Sí/No» en una celda, sí. En empate, la de fuera.
+    const dentroDe = (a, b) => b !== a && b.x0 >= a.x0 - 2.5 && b.x1 <= a.x1 + 2.5 && b.y0 >= a.y0 - 2.5 && b.y1 <= a.y1 + 2.5;
+    const llenas = (c, menos) => { const cel = new Set(), quita = new Set(); for (const f of frags) { const x = (f.x0 + f.x1) / 2, y = f.y - f.s * .3; if (!f.t.trim() || x <= c.x0 || x >= c.x1 || y <= c.y0 || y >= c.y1) continue;
+      const k = c.xs.findIndex((v, i) => x < c.xs[i + 1]) + ',' + c.ys.findIndex((v, i) => y < c.ys[i + 1]); cel.add(k); if (menos.some(b => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1)) quita.add(k); } return [...cel].filter(k => !quita.has(k)).length; };
+    const envuelve = a => { const bs = out.filter(b => dentroDe(a, b) && (b.xs.length + b.ys.length >= 5 || area(b) >= area(a) * .25) && conTexto(b)), fuera = bs.filter(b => !bs.some(c => dentroDe(c, b)));
+      return bs.length > 0 && llenas(a, bs) < fuera.reduce((n, b) => n + (b.ys.length > 2 ? llenas(b, []) : 1), 0); };
     const marco = c => c.xs.length === 2 && c.ys.length <= 4 && c.x1 - c.x0 >= ancho * .7 && c.y1 - c.y0 >= ancho * .6;
-    for (const c of out.filter(c => !envuelve(c) && !marco(c)).sort((a, b) => area(b) - area(a))) {
+    for (const c of todas ? out : out.filter(c => !envuelve(c) && !marco(c)).sort((a, b) => area(b) - area(a))) {
       const R = c.ys.length - 1, C = c.xs.length - 1;
       const cubre = (x, ya, yb) => c.vs.some(v => Math.abs(v.x - x) <= 3 && v.y0 <= ya + 3 && v.y1 >= yb - 3);   // ¿hay una línea vertical en x que cubra esta fila?
       // filas sin línea entre ellas (solo marco, cabecera y columnas): si en una franja hay varias líneas de texto alineadas en varias columnas, son filas
@@ -116,7 +118,7 @@
         celdas[r][kk].fr.push(f); dentro.push(f.id);
       }
       if (!dentro.length) continue;
-      for (const id of dentro) tomados.add(id);
+      if (!todas) for (const id of dentro) tomados.add(id);
       tablas.push({x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, conLineas: true, cols: c.xs, lim: c.xs, rows: ys, ids: dentro,
         filas: celdas.map(f => f.map(z => ({t: celdaTexto(z.fr), ids: z.fr.map(q => q.id), span: z.span, ...(z.rs > 1 ? {rs: z.rs} : {})})))});
     }
@@ -255,9 +257,9 @@
     return tablas;
   }
 
-  TAB.detectar = (frags, segs, ancho) => {
+  TAB.detectar = (frags, segs, ancho, todas) => {
     const usados = new Set(), res = [];
-    for (const t of conLineas(frags, segs || [], ancho || 600)) { res.push(t); for (const id of t.ids) usados.add(id); }
+    for (const t of conLineas(frags, segs || [], ancho || 600, todas)) { res.push(t); for (const id of t.ids) usados.add(id); }
     const libres = new Set(frags.filter(x => !usados.has(x.id)).map(x => x.id));
     for (const t of sinLineas(frags, libres, ancho || 600)) {
       // no solapar con las de líneas

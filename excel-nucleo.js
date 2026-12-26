@@ -9,7 +9,7 @@
   // m = {w, h, frags, segs} (MDX.modelo). -> [{pag, x0, y0, x1, y1, conLineas, lim, filas: [[{t, span, rs}]], titulo}]
   XN.pagina = (m, pag) => {
     const frags = m.frags.map((f, id) => ({...f, id}));
-    const {tablas, usados} = TAB.detectar(frags, m.segs, m.w);
+    const {tablas, usados} = TAB.detectar(frags, m.segs, m.w, true);
     const libres = frags.filter(f => !usados.has(f.id) && f.t.trim());
     const buenas = tablas.filter(t => t.filas.length * t.filas[0].length > 1 && !indice(t, XN.tituloDe(libres, t)));
     const porId = new Map(frags.map(f => [f.id, f]));

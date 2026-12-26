@@ -156,7 +156,13 @@ async function convertir(doc, modo, imagenes = []) {
     ok(JSON.stringify(t) === JSON.stringify(['Lunes|Martes|Jueves', 'Primero|Segundo|Tercero|Cuarto', [larga(0, 0), larga(0, 1), larga(1, 0), larga(1, 1)].join('|'), 'Aviso: este recuadro es una tabla de una sola celda.']), 'una fila, una columna, celdas largas y recuadro siguen siendo tablas: ' + JSON.stringify(t));
     const a = celdas((await escrito((await convertir(await abre('word-tablas-anidadas.pdf'), 'editable')).bytes)).doc).map(x => x.replace(/ /g, ''));
     const piezas = 'Codigo|Pieza|Precio|Estado|' + Array.from({length: 12}, (_, i) => `R${i + 1}|Recambio${i + 1}|${i + 3},50|${i === 4 ? 'A7' : 'Bien'}`).join('|');
-    ok(JSON.stringify(a) === JSON.stringify([piezas, 'Nombre|AnaPrueba|NIF|00000000T|Ciudad|Lugo']), 'tablita y casillas dentro de una celda: la tabla de fuera sigue entera y nada se repite: ' + JSON.stringify(a)); }
+    ok(JSON.stringify(a) === JSON.stringify([piezas, 'Nombre|AnaPrueba|NIF|00000000T|Ciudad|Lugo']), 'tablita y casillas dentro de una celda: la tabla de fuera sigue entera y nada se repite: ' + JSON.stringify(a));
+    const Z = 'Zona|Visitas|Norte|14|Sur|9', E = 'Equipo|Altas|Rojo|7|Verde|5';
+    for (const [f, tiene, no] of [['pagina', [Z], ['Procedimiento']], ['cuadrantes', [Z, Z, E, E], ['Tercero']], ['ficha', ['Cliente|', 'Fecha|Marzo', 'Total|32,80', 'Pago|Contado'], []], ['triple', ['Proyecto|Norte', 'Estado|Abierto'], []]]) {
+      const doc = await abre(`word-anidada-${f}.pdf`), r = await convertir(doc, 'editable'), w = await escrito(r.bytes), t = celdas(w.doc), todo = t.join('//');
+      ok(tiene.every(x => todo.split(x).length - 1 >= tiene.filter(y => y === x).length) && !no.some(x => todo.includes(x)), `anidada ${f}: ${JSON.stringify(t)}`);
+      const q = (await esperado(doc))[0].replace(/\s/g, ''), s = textoDe(w.doc).replace(/\s/g, ''); ok([...q].sort().join('') === [...s].sort().join(''), `anidada ${f}: ni una letra de más o de menos`);
+    } }
   { const r = await convertir(await abre('escaneado.pdf'), 'editable'); ok(r.pags.every(p => !p.frags.length), 'escaneado: sin texto (la app ofrece el OCR)'); }
   console.log(`${n - mal} de ${n} comprobaciones bien`);
 })().catch(e => { console.error(e); process.exit(1); });

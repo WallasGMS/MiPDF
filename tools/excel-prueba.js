@@ -192,12 +192,14 @@ function puntua(wb, esperadas) {
     const {wb} = await convertir(`word-marco-${f}.pdf`);
     const hojas = (wb ? wb.worksheets : []).map(ws => { const v = []; ws.eachRow(r => r.eachCell(c => { if (c.master === c && c.value !== null) v.push(String(c.value)); })); return v.join('|'); });
     const quiero = ['Zona|Visitas|Horas|Norte|14|62|Sur|9|41|Centro|21|88', 'Equipo|Altas|Bajas|Rojo|7|2|Verde|5|3'].slice(0, esperadas);
-    ok(JSON.stringify(hojas) === JSON.stringify(quiero), `marco ${f}: en Excel solo las tablas de verdad: ${JSON.stringify(hojas).slice(0, 200)}`);
+    ok(f === 'banda' ? quiero.every(q => hojas.includes(q)) : JSON.stringify(hojas) === JSON.stringify(quiero), `marco ${f}: en Excel, las tablas de verdad: ${JSON.stringify(hojas).slice(0, 200)}`);
   }
 
-  { // tablita dentro de una celda (ronda 26): la tabla de fuera llega entera
-    const {wb} = await convertir('word-tablas-anidadas.pdf'), h = wb ? wb.worksheets : [];
-    ok(h.length === 2 && h[0].rowCount === 13 && h[0].columnCount === 4 && h[1].rowCount === 3, 'tablas con casillas dentro: 13×4 y 3 filas, sin hojas de más: ' + h.map(w => w.rowCount + '×' + w.columnCount)); }
+  // tablas dentro de tablas (rondas 26 y 27): en Excel cada una es una hoja que el usuario elige; no puede faltar ninguna
+  for (const [f, tiene] of [['tablas-anidadas', ['Codigo|Pieza|Precio|Estado', 'Nombre|Ana Prueba']], ['anidada-pagina', ['Zona|Visitas|Norte|14|Sur|9']], ['anidada-cuadrantes', ['Zona|Visitas|Norte', 'Equipo|Altas|Rojo']], ['anidada-ficha', ['Cliente|Muebles', 'Zona|Visitas|Norte']], ['anidada-triple', ['Proyecto|Norte', 'Fase|Uno', 'Equipo|Altas']]]) {
+    const {wb} = await convertir(`word-${f}.pdf`), hojas = (wb ? wb.worksheets : []).map(ws => { const v = []; ws.eachRow(r => r.eachCell(c => { if (c.master === c && c.value !== null) v.push(String(c.value)); })); return v.join('|'); });
+    ok(tiene.every(x => hojas.some(h => h.startsWith(x))), `${f}: ninguna tabla falta en Excel: ${JSON.stringify(hojas).slice(0, 400)}`);
+  }
 
   // nombres de hoja
   const u = new Set();

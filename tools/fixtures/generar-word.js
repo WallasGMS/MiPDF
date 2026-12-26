@@ -200,7 +200,17 @@ async function generarWord(out, guardar) {
     rejilla([676, 662], [450, 480, 510], [['A', '7']], 8);
     rejilla([440, 414, 388, 362], [60, 200, 480], [['Nombre', 'Ana Prueba'], ['NIF', ''], ['Ciudad', 'Lugo']]);
     rejilla([410, 392], Array.from({length: 10}, (_, i) => 210 + 18 * i), [[...'00000000T']], 9);
-    guardar('word-tablas-anidadas.pdf', await k.d.save()); }
+    guardar('word-tablas-anidadas.pdf', await k.d.save());
+    // ¿manda la trama de fuera o la de dentro? (ronda 27). Coordenadas desde arriba.
+    const Z = [['Zona', 'Visitas'], ['Norte', '14'], ['Sur', '9']], E = [['Equipo', 'Altas'], ['Rojo', '7'], ['Verde', '5']];
+    const hoja = async (nombre, fn) => { const q = await nuevo(), g = q.d.addPage([595, 842]), l = (a, b, c, d) => g.drawLine({start: {x: a, y: 842 - b}, end: {x: c, y: 842 - d}, thickness: .8});
+      fn((xs, ys, D) => { for (const y of ys) l(xs[0], y, xs[xs.length - 1], y); for (const x of xs) l(x, ys[0], x, ys[ys.length - 1]); D.forEach((r, j) => r.forEach((s, i) => s && T(g, s, xs[i] + 4, 842 - ys[j] - 14, 10, q.f))); });
+      guardar(nombre, await q.d.save()); };
+    const mini = (rej, x, y, D) => rej([x, x + 90, x + 180], [y, y + 20, y + 40, y + 60], D);
+    await hoja('word-anidada-pagina.pdf', r => { r([35, 150, 440, 560], [35, 200], [['ACME', 'Procedimiento', 'PC-04']]); r([35, 560], [200, 580], []); r([35, 300, 560], [580, 800], [['Elaborado', 'Aprobado']]); mini(r, 60, 300, Z); });
+    await hoja('word-anidada-cuadrantes.pdf', r => { r([35, 297, 560], [40, 420, 800], [['Primero', 'Segundo'], ['Tercero', 'Cuarto']]); mini(r, 50, 80, Z); mini(r, 310, 80, E); mini(r, 50, 460, E); mini(r, 310, 460, Z); });
+    await hoja('word-anidada-ficha.pdf', r => { r([50, 150, 545], [80, 105, 130, 450, 475, 500], [['Cliente', 'Muebles'], ['Fecha', 'Marzo'], ['Lineas', ''], ['Total', '32,80'], ['Pago', 'Contado']]); mini(r, 165, 145, Z); });
+    await hoja('word-anidada-triple.pdf', r => { r([40, 140, 555], [70, 95, 400, 425, 450, 475], [['Proyecto', 'Norte'], ['Detalle', ''], ['Fecha', 'Marzo'], ['Coste', '300'], ['Estado', 'Abierto']]); r([150, 250, 540], [105, 130, 250, 275], [['Fase', 'Uno'], ['Horas', ''], ['Jefe', 'Marta']]); mini(r, 260, 140, E); }); }
 };
 module.exports = Object.assign(generarWord, {pal});
 if (require.main === module) generarWord(path.resolve(process.argv[2] || '.'), (n, d) => fs.writeFileSync(path.join(path.resolve(process.argv[2] || '.'), n), d));
