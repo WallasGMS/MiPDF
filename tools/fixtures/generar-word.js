@@ -192,6 +192,15 @@ async function generarWord(out, guardar) {
     rejilla([600, 540, 480], [60, 300, 535]); [0, 1].forEach(j => [0, 1].forEach(i => ['una celda con bastante texto repartido', `en varias lineas, la numero ${j}${i} del cuadro`].forEach((s, q) => T(p, s, 66 + 240 * i, 586 - 60 * j - 14 * q, 10, k.f))));
     rejilla([440, 400], [60, 535]); T(p, 'Aviso: este recuadro es una tabla de una sola celda.', 66, 415, 11, k.f);
     guardar('word-tablas-reales.pdf', await k.d.save()); }
+
+  { // una tablita o unas casillas DENTRO de una celda (ronda 26): la tabla de fuera es de verdad y no puede deshacerse
+    const k = await nuevo(), p = k.d.addPage([595, 842]), linea = (x0, y0, x1, y1) => p.drawLine({start: {x: x0, y: y0}, end: {x: x1, y: y1}, thickness: .8});
+    const rejilla = (ys, xs, D, s = 10) => { for (const y of ys) linea(xs[0], y, xs[xs.length - 1], y); for (const x of xs) linea(x, ys[0], x, ys[ys.length - 1]); D.forEach((r, j) => r.forEach((t, i) => t && T(p, t, xs[i] + 5, ys[j + 1] + 5, s, k.f))); };
+    rejilla(Array.from({length: 14}, (_, i) => 790 - 22 * i), [50, 150, 350, 440, 545], [['Codigo', 'Pieza', 'Precio', 'Estado'], ...Array.from({length: 12}, (_, i) => [`R${i + 1}`, `Recambio ${i + 1}`, `${i + 3},50`, i === 4 ? '' : 'Bien'])]);
+    rejilla([676, 662], [450, 480, 510], [['A', '7']], 8);
+    rejilla([440, 414, 388, 362], [60, 200, 480], [['Nombre', 'Ana Prueba'], ['NIF', ''], ['Ciudad', 'Lugo']]);
+    rejilla([410, 392], Array.from({length: 10}, (_, i) => 210 + 18 * i), [[...'00000000T']], 9);
+    guardar('word-tablas-anidadas.pdf', await k.d.save()); }
 };
 module.exports = Object.assign(generarWord, {pal});
 if (require.main === module) generarWord(path.resolve(process.argv[2] || '.'), (n, d) => fs.writeFileSync(path.join(path.resolve(process.argv[2] || '.'), n), d));

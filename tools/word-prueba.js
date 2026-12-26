@@ -153,7 +153,10 @@ async function convertir(doc, modo, imagenes = []) {
       ok(!difiere(q.replace(/[#*|\\]/g, ''), md), `${f}: Markdown, letra por letra: ${difiere(q.replace(/[#*|\\]/g, ''), md)}`);
     }
     const t = celdas((await escrito((await convertir(await abre('word-tablas-reales.pdf'), 'editable')).bytes)).doc), larga = (j, i) => `una celda con bastante texto repartido en varias lineas, la numero ${j}${i} del cuadro`;
-    ok(JSON.stringify(t) === JSON.stringify(['Lunes|Martes|Jueves', 'Primero|Segundo|Tercero|Cuarto', [larga(0, 0), larga(0, 1), larga(1, 0), larga(1, 1)].join('|'), 'Aviso: este recuadro es una tabla de una sola celda.']), 'una fila, una columna, celdas largas y recuadro siguen siendo tablas: ' + JSON.stringify(t)); }
+    ok(JSON.stringify(t) === JSON.stringify(['Lunes|Martes|Jueves', 'Primero|Segundo|Tercero|Cuarto', [larga(0, 0), larga(0, 1), larga(1, 0), larga(1, 1)].join('|'), 'Aviso: este recuadro es una tabla de una sola celda.']), 'una fila, una columna, celdas largas y recuadro siguen siendo tablas: ' + JSON.stringify(t));
+    const a = celdas((await escrito((await convertir(await abre('word-tablas-anidadas.pdf'), 'editable')).bytes)).doc).map(x => x.replace(/ /g, ''));
+    const piezas = 'Codigo|Pieza|Precio|Estado|' + Array.from({length: 12}, (_, i) => `R${i + 1}|Recambio${i + 1}|${i + 3},50|${i === 4 ? 'A7' : 'Bien'}`).join('|');
+    ok(JSON.stringify(a) === JSON.stringify([piezas, 'Nombre|AnaPrueba|NIF|00000000T|Ciudad|Lugo']), 'tablita y casillas dentro de una celda: la tabla de fuera sigue entera y nada se repite: ' + JSON.stringify(a)); }
   { const r = await convertir(await abre('escaneado.pdf'), 'editable'); ok(r.pags.every(p => !p.frags.length), 'escaneado: sin texto (la app ofrece el OCR)'); }
   console.log(`${n - mal} de ${n} comprobaciones bien`);
 })().catch(e => { console.error(e); process.exit(1); });

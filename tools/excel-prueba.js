@@ -195,6 +195,10 @@ function puntua(wb, esperadas) {
     ok(JSON.stringify(hojas) === JSON.stringify(quiero), `marco ${f}: en Excel solo las tablas de verdad: ${JSON.stringify(hojas).slice(0, 200)}`);
   }
 
+  { // tablita dentro de una celda (ronda 26): la tabla de fuera llega entera
+    const {wb} = await convertir('word-tablas-anidadas.pdf'), h = wb ? wb.worksheets : [];
+    ok(h.length === 2 && h[0].rowCount === 13 && h[0].columnCount === 4 && h[1].rowCount === 3, 'tablas con casillas dentro: 13×4 y 3 filas, sin hojas de más: ' + h.map(w => w.rowCount + '×' + w.columnCount)); }
+
   // nombres de hoja
   const u = new Set();
   ok(XN.nombreHoja('Ventas: 2024/2025 [final]?*', u) === 'Ventas 2024 2025 final', 'quita los caracteres prohibidos');
