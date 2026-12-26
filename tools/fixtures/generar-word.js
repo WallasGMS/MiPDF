@@ -166,6 +166,32 @@ async function generarWord(out, guardar) {
       for (const x of [60, 160, 260]) p.drawLine({start: {x, y}, end: {x, y: y - 54}, thickness: .6});
     }
     guardar('word-30.pdf', await k.d.save()); }
+
+  // marcos de página (ronda 25): el marco no es una tabla, y ningún texto puede salir dos veces
+  for (const [nombre, v] of Object.entries({marco: {marco: 1, tablas: 1}, 'sin-tabla': {marco: 1, tablas: 0}, parcial: {parcial: 1, tablas: 1}, banda: {marco: 1, banda: 1, tablas: 1}, doble: {marco: 2, tablas: 1}, 'dos-tablas': {marco: 1, tablas: 2}})) {
+    const k = await nuevo(), p = k.d.addPage([595, 842]), linea = (x0, y0, x1, y1) => p.drawLine({start: {x: x0, y: y0}, end: {x: x1, y: y1}, thickness: .8});
+    const caja = (x, y, width, height) => p.drawRectangle({x, y, width, height, borderWidth: 1, borderColor: rgb(0, 0, 0)});
+    const tabla = (y, D) => { for (let j = 0; j <= D.length; j++) linea(60, y - 20 * j, 400, y - 20 * j); for (const x of [60, 200, 300, 400]) linea(x, y, x, y - 20 * D.length); D.forEach((r, j) => r.forEach((s, i) => T(p, s, [66, 206, 306][i], y - 14 - 20 * j, 11, k.f))); };
+    T(p, 'Informe de seguimiento', 60, 780, 18, k.f);
+    ['Este informe resume la actividad del trimestre en la zona norte.', 'Las visitas se hicieron en las fechas previstas y sin incidencias.', 'La siguiente revision se hara en abril.'].forEach((s, i) => T(p, s, 60, 745 - 16 * i, 11, k.f));
+    if (v.tablas) tabla(680, [['Zona', 'Visitas', 'Horas'], ['Norte', '14', '62'], ['Sur', '9', '41'], ['Centro', '21', '88']]);
+    if (v.tablas > 1) tabla(530, [['Equipo', 'Altas', 'Bajas'], ['Rojo', '7', '2'], ['Verde', '5', '3']]);
+    T(p, 'Fin del informe trimestral.', 60, 420, 11, k.f);
+    if (v.marco) caja(30, 30, 535, 790);
+    if (v.marco === 2) caja(36, 36, 523, 778);
+    if (v.parcial) caja(50, 540, 495, 215);
+    if (v.banda) linea(30, 770, 565, 770);
+    guardar(`word-marco-${nombre}.pdf`, await k.d.save()); }
+
+  { // tablas reales que NO deben perderse: una sola fila, una sola columna, celdas con mucho texto y un recuadro de aviso
+    const k = await nuevo(), p = k.d.addPage([595, 842]), linea = (x0, y0, x1, y1) => p.drawLine({start: {x: x0, y: y0}, end: {x: x1, y: y1}, thickness: .8});
+    const rejilla = (ys, xs) => { for (const y of ys) linea(xs[0], y, xs[xs.length - 1], y); for (const x of xs) linea(x, ys[0], x, ys[ys.length - 1]); };
+    T(p, 'Cuatro tablas de verdad', 60, 790, 16, k.fb);
+    rejilla([760, 740], [60, 200, 340, 480]); ['Lunes', 'Martes', 'Jueves'].forEach((s, i) => T(p, s, 66 + 140 * i, 746, 11, k.f));
+    rejilla([710, 690, 670, 650, 630], [60, 300]); ['Primero', 'Segundo', 'Tercero', 'Cuarto'].forEach((s, i) => T(p, s, 66, 696 - 20 * i, 11, k.f));
+    rejilla([600, 540, 480], [60, 300, 535]); [0, 1].forEach(j => [0, 1].forEach(i => ['una celda con bastante texto repartido', `en varias lineas, la numero ${j}${i} del cuadro`].forEach((s, q) => T(p, s, 66 + 240 * i, 586 - 60 * j - 14 * q, 10, k.f))));
+    rejilla([440, 400], [60, 535]); T(p, 'Aviso: este recuadro es una tabla de una sola celda.', 66, 415, 11, k.f);
+    guardar('word-tablas-reales.pdf', await k.d.save()); }
 };
 module.exports = Object.assign(generarWord, {pal});
 if (require.main === module) generarWord(path.resolve(process.argv[2] || '.'), (n, d) => fs.writeFileSync(path.join(path.resolve(process.argv[2] || '.'), n), d));

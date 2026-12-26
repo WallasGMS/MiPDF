@@ -43,7 +43,7 @@
   TAB.partir = partir;
 
   // ---------- tablas con líneas ----------
-  function conLineas(frags, segs) {
+  function conLineas(frags, segs, ancho) {
     const H = [], V = [];
     for (const s of segs) {
       const w = Math.abs(s.x1 - s.x0), h = Math.abs(s.y1 - s.y0);
@@ -67,15 +67,22 @@
       const y0 = Math.min(...vs.map(l => l.y0), ...hs.map(l => l.y)), y1 = Math.max(...vs.map(l => l.y1), ...hs.map(l => l.y));
       out.push({x0, y0, x1, y1, ys, xs, vs, hs});
     }
-    const tablas = [];
-    for (const c of out) {
+    const tablas = [], tomados = new Set();             // cada trozo de texto va como mucho a UNA tabla: ningún texto puede salir dos veces
+    // Una trama que encierra otra con texto no es una tabla (es un marco de página, o un recuadro alrededor de tablas); tampoco un
+    // marco alto y casi tan ancho como la página, de una columna y pocas franjas. Su texto se queda como texto corriente.
+    const conTexto = c => frags.some(f => { const x = (f.x0 + f.x1) / 2, y = f.y - f.s * .3; return f.t.trim() && x > c.x0 && x < c.x1 && y > c.y0 && y < c.y1; });
+    const area = c => (c.x1 - c.x0) * (c.y1 - c.y0);
+    const envuelve = a => out.some(b => b !== a && b.x0 >= a.x0 - 2.5 && b.x1 <= a.x1 + 2.5 && b.y0 >= a.y0 - 2.5 && b.y1 <= a.y1 + 2.5
+      && (b.xs.length + b.ys.length >= 5 || area(b) >= area(a) * .25) && conTexto(b));       // una casilla suelta en una celda no cuenta
+    const marco = c => c.xs.length === 2 && c.ys.length <= 4 && c.x1 - c.x0 >= ancho * .7 && c.y1 - c.y0 >= ancho * .6;
+    for (const c of out.filter(c => !envuelve(c) && !marco(c)).sort((a, b) => area(a) - area(b))) {
       const R = c.ys.length - 1, C = c.xs.length - 1;
       const cubre = (x, ya, yb) => c.vs.some(v => Math.abs(v.x - x) <= 3 && v.y0 <= ya + 3 && v.y1 >= yb - 3);   // ¿hay una línea vertical en x que cubra esta fila?
       // filas sin línea entre ellas (solo marco, cabecera y columnas): si en una franja hay varias líneas de texto alineadas en varias columnas, son filas
       const buscar = (v, arr) => { for (let i = 0; i < arr.length - 1; i++) if (v >= arr[i] - 1 && v < arr[i + 1] + 1) return i; return -1; };
       const centro = f => [(f.x0 + f.x1) / 2, f.y - f.s * .3];
       // primero se parten los trozos que cruzan una línea vertical (solo en las filas donde esa línea existe)
-      const propios = frags.flatMap(f => { const [, cy] = centro(f), r = buscar(cy, c.ys); return r < 0 || f.x1 < c.xs[0] || f.x0 > c.xs[C] ? [] : partir(f, c.xs.slice(1, -1).filter(x => cubre(x, c.ys[r], c.ys[r + 1]))); })
+      const propios = frags.filter(f => !tomados.has(f.id)).flatMap(f => { const [, cy] = centro(f), r = buscar(cy, c.ys); return r < 0 || f.x1 < c.xs[0] || f.x0 > c.xs[C] ? [] : partir(f, c.xs.slice(1, -1).filter(x => cubre(x, c.ys[r], c.ys[r + 1]))); })
         .filter(f => buscar(centro(f)[0], c.xs) >= 0);
       const ys = [c.ys[0]], sueltas = new Set();            // sueltas: bordes puestos por el texto, no por una línea
       for (let r = 0; r < R; r++) {
@@ -106,6 +113,7 @@
         celdas[r][kk].fr.push(f); dentro.push(f.id);
       }
       if (!dentro.length) continue;
+      for (const id of dentro) tomados.add(id);
       tablas.push({x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, conLineas: true, cols: c.xs, lim: c.xs, rows: ys, ids: dentro,
         filas: celdas.map(f => f.map(z => ({t: celdaTexto(z.fr), ids: z.fr.map(q => q.id), span: z.span, ...(z.rs > 1 ? {rs: z.rs} : {})})))});
     }
@@ -246,7 +254,7 @@
 
   TAB.detectar = (frags, segs, ancho) => {
     const usados = new Set(), res = [];
-    for (const t of conLineas(frags, segs || [])) { res.push(t); for (const id of t.ids) usados.add(id); }
+    for (const t of conLineas(frags, segs || [], ancho || 600)) { res.push(t); for (const id of t.ids) usados.add(id); }
     const libres = new Set(frags.filter(x => !usados.has(x.id)).map(x => x.id));
     for (const t of sinLineas(frags, libres, ancho || 600)) {
       // no solapar con las de líneas

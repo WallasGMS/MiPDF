@@ -187,6 +187,14 @@ function puntua(wb, esperadas) {
     ok(!q.some(c => c.tipo === 'num' && ['1.234', '12.500', '3.780'].includes(c.t)) && pegada.some(x => x.q.avisos.some(a => /miles o decimales/.test(a))), 'cabecera en negrita muy pegada: su columna no hereda el formato de la de arriba');
   }
 
+  // marcos de página (ronda 25): al Excel solo van las tablas de verdad, cada dato una vez
+  for (const [f, esperadas] of [['marco', 1], ['sin-tabla', 0], ['parcial', 1], ['banda', 1], ['doble', 1], ['dos-tablas', 2]]) {
+    const {wb} = await convertir(`word-marco-${f}.pdf`);
+    const hojas = (wb ? wb.worksheets : []).map(ws => { const v = []; ws.eachRow(r => r.eachCell(c => { if (c.master === c && c.value !== null) v.push(String(c.value)); })); return v.join('|'); });
+    const quiero = ['Zona|Visitas|Horas|Norte|14|62|Sur|9|41|Centro|21|88', 'Equipo|Altas|Bajas|Rojo|7|2|Verde|5|3'].slice(0, esperadas);
+    ok(JSON.stringify(hojas) === JSON.stringify(quiero), `marco ${f}: en Excel solo las tablas de verdad: ${JSON.stringify(hojas).slice(0, 200)}`);
+  }
+
   // nombres de hoja
   const u = new Set();
   ok(XN.nombreHoja('Ventas: 2024/2025 [final]?*', u) === 'Ventas 2024 2025 final', 'quita los caracteres prohibidos');

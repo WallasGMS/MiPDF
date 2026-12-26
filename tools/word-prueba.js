@@ -24,7 +24,8 @@ async function esperado(doc) {
       if (girado || (cx > -1 && cx < vp.width + 1 && cy > -1 && cy < vp.height + 1)) s.push(it.str.replace(/\u0000/g, '\ufffd')); }
     for (const a of await p.getAnnotations({intent: 'display'})) {
       if (a.subtype === 'FreeText') s.push((a.contentsObj && a.contentsObj.str) || '');
-      if (a.subtype === 'Widget') s.push(a.checkBox || a.radioButton ? ((a.checkBox ? a.fieldValue && a.fieldValue !== 'Off' : a.fieldValue === a.buttonValue) ? '\u2612' : '\u2610') : a.fieldType === 'Tx' && !(a.fieldFlags & 8192) ? String(a.fieldValue || '') : a.fieldType === 'Ch' ? [].concat(a.fieldValue || []).join(', ') : '');
+      if (a.subtype === 'Widget' && !(a.annotationFlags & 34)) s.push(     // los ocultos (Hidden, NoView) no se ven: no se esperan
+        a.checkBox || a.radioButton ? ((a.checkBox ? a.fieldValue && a.fieldValue !== 'Off' : a.fieldValue === a.buttonValue) ? '\u2612' : '\u2610') : a.fieldType === 'Tx' && !(a.fieldFlags & 8192) ? String(a.fieldValue || '') : a.fieldType === 'Ch' ? [].concat(a.fieldValue || []).join(', ') : '');
     }
     out.push(s.join(' '));
   }
@@ -142,6 +143,17 @@ async function convertir(doc, modo, imagenes = []) {
     ok((w.doc.match(/<w:tbl>/g) || []).length === 3 && /<w:gridSpan w:val="2"\/>/.test(w.doc), 'tres tablas reales, con celdas combinadas'); }
   { const r = await convertir(await abre('xl-combinadas.pdf'), 'editable'), w = await escrito(r.bytes);
     ok(/<w:vMerge w:val="restart"\/>/.test(w.doc) && /<w:vMerge\/>/.test(w.doc), 'celdas combinadas hacia abajo'); }
+  // marcos de página (ronda 25): solo salen como tabla las tablas de verdad, y el texto sale una vez, en Word y en Markdown
+  { const celdas = x => [...x.matchAll(/<w:tbl>[\s\S]*?<\/w:tbl>/g)].map(t => [...t[0].matchAll(/<w:tc>[\s\S]*?<\/w:tc>/g)].map(c => textoDe(c[0])).join('|'));
+    const zona = 'Zona|Visitas|Horas|Norte|14|62|Sur|9|41|Centro|21|88', equipo = 'Equipo|Altas|Bajas|Rojo|7|2|Verde|5|3';
+    for (const [f, esperadas] of [['marco', [zona]], ['sin-tabla', []], ['parcial', [zona]], ['banda', [zona]], ['doble', [zona]], ['dos-tablas', [zona, equipo]]].map(([a, b]) => [`word-marco-${a}.pdf`, b])) {
+      const doc = await abre(f), r = await convertir(doc, 'editable'), w = await escrito(r.bytes), t = celdas(w.doc);
+      ok(JSON.stringify(t) === JSON.stringify(esperadas), `${f}: las tablas son las de verdad: ${JSON.stringify(t).slice(0, 200)}`);
+      const md = MDX.aMarkdown(MDX.analizar(r.pags.map(p => ({...p})), {tablas: true}), {}).replace(/[#*|\\]|-{3,}|:-+|-+:/g, ''), q = (await esperado(doc))[0];
+      ok(!difiere(q.replace(/[#*|\\]/g, ''), md), `${f}: Markdown, letra por letra: ${difiere(q.replace(/[#*|\\]/g, ''), md)}`);
+    }
+    const t = celdas((await escrito((await convertir(await abre('word-tablas-reales.pdf'), 'editable')).bytes)).doc), larga = (j, i) => `una celda con bastante texto repartido en varias lineas, la numero ${j}${i} del cuadro`;
+    ok(JSON.stringify(t) === JSON.stringify(['Lunes|Martes|Jueves', 'Primero|Segundo|Tercero|Cuarto', [larga(0, 0), larga(0, 1), larga(1, 0), larga(1, 1)].join('|'), 'Aviso: este recuadro es una tabla de una sola celda.']), 'una fila, una columna, celdas largas y recuadro siguen siendo tablas: ' + JSON.stringify(t)); }
   { const r = await convertir(await abre('escaneado.pdf'), 'editable'); ok(r.pags.every(p => !p.frags.length), 'escaneado: sin texto (la app ofrece el OCR)'); }
   console.log(`${n - mal} de ${n} comprobaciones bien`);
 })().catch(e => { console.error(e); process.exit(1); });
