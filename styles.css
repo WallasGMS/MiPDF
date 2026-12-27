@@ -7,8 +7,8 @@
   --paper:#222730; --desk:#101318; --panel:#1A1E25; --ink:#E9ECF1; --muted:#9AA3B2; --line:#2B313B; --hover:#242A33;
   --shadow:0 1px 2px #0008,0 6px 18px #0007;
 }
-html{color-scheme:light}
-[data-theme=dark]{color-scheme:dark}
+html{color-scheme:light;scrollbar-color:#A9B1BE transparent}
+[data-theme=dark]{color-scheme:dark;scrollbar-color:#4B5462 transparent}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{font:14px/1.4 var(--ui);background:var(--desk);color:var(--ink);display:flex;flex-direction:column;overflow:hidden}
@@ -21,7 +21,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 /* top bar */
 #top{display:flex;align-items:center;gap:10px;height:52px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
 .logo{display:flex;align-items:center;gap:9px;font-weight:700;letter-spacing:-.01em}
-.logo span{background:linear-gradient(transparent 58%,var(--mark) 58% 92%,transparent 92%);padding:0 3px}
+.logo span{background:linear-gradient(var(--mark),var(--mark)) 0 100%/100% 3px no-repeat;padding:0 1px 3px}
 #fname{flex:1;display:flex;align-items:center;justify-content:center;min-width:0;color:var(--muted)}
 #fn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #dot{flex:none;width:9px;height:9px;margin-right:8px;border-radius:50%;background:var(--mark);box-shadow:0 0 0 1.5px var(--ink)}
@@ -184,16 +184,19 @@ input.sw-c::-webkit-color-swatch{border:1px solid #0004;border-radius:50%}
 #hint:empty{display:none}
 
 /* empty state */
-#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:22px;text-align:center;z-index:3;background:var(--desk);overflow:auto;padding:24px}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:safe center;flex-direction:column;gap:22px;text-align:center;z-index:3;background:var(--desk);overflow:auto;padding:24px}
 #empty h1{margin:0;font-size:26px;letter-spacing:-.02em}
 #empty p{margin:0;color:var(--muted);max-width:360px}
-#empty .drop{padding:38px 56px;border:2px dashed var(--line);border-radius:18px;display:flex;flex-direction:column;align-items:center;gap:14px}
+#empty>*{flex:none;width:min(504px,100%)}
+#empty:has(#recent:not([hidden])) .drop{padding-block:26px}
+#empty .drop{padding:38px 40px;border:2px dashed var(--line);border-radius:18px;display:flex;flex-direction:column;align-items:center;gap:14px}
 body.over #empty .drop{border-color:var(--mark);background:#FFD23F22}
 body.loaded #empty{display:none}
-body:not(.loaded) #side header{visibility:hidden}
+body:not(.loaded) #side,body:not(.loaded) #bsave,body:not(.loaded) #bsaveas{display:none}   /* sin documento no hay páginas ni nada que guardar */
+body:not(.loaded) #toast{bottom:24px}
 body.loaded #viewer{padding-left:112px}       /* hueco para la barra lateral de herramientas (#rail) */
 body:not(.loaded) #rail,body:not(.loaded) #opts,body:not(.loaded) #tools,body:not(.loaded) #hint,body:not(.loaded) #nav,body:not(.loaded) #find{display:none}
-#recent{width:min(460px,100%);text-align:left}
+#recent{text-align:left}
 #recent[hidden]{display:none}
 #recent h2{margin:0 0 6px 4px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
 #recent ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
@@ -248,7 +251,7 @@ dialog::backdrop{background:#0008}
 dialog h2{margin:0;padding:18px 22px 6px;font-size:18px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 22px;border-top:1px solid var(--line)}
 .row small{display:block;color:var(--muted)}
-select,input[type=text],input[type=number]{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:inherit}
+select,input[type=text],input[type=search],input[type=password],input[type=number]{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:inherit}
 input[type=text]{width:170px}input[type=number]{width:64px}
 dialog footer{padding:14px 22px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);color:var(--muted)}
 #dkeys{width:600px;max-width:calc(100% - 32px)}
@@ -331,7 +334,7 @@ kbd{font:600 11.5px var(--mono);padding:2px 7px;border-radius:5px;background:var
 .fld{display:flex;flex-direction:column;gap:5px}
 .fld>span,.fs legend{font-weight:600;font-size:12.5px}
 .fld small{color:var(--muted);font-size:12.5px}
-.fld input[type=text],.fld input[type=number],.fld select{width:100%;height:34px}
+.fld input[type=text],.fld input[type=password],.fld input[type=number],.fld select{width:100%;height:34px}
 .two,.three{display:grid;gap:12px}.two{grid-template-columns:1fr 1fr}.three{grid-template-columns:1fr 1fr 1fr}
 fieldset.fs{border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}
 fieldset.fs legend{padding:0;margin-bottom:4px}

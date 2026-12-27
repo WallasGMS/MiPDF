@@ -369,7 +369,7 @@ function pintarSel() {
   hookSel && hookSel();
   document.querySelectorAll('.thumb').forEach(t => t.classList.toggle('sel', sel.has(+t.dataset.i)));
   const n = sel.size, total = pdf ? pdf.numPages : 0;
-  $('selinfo').textContent = n ? `${n} de ${total} elegidas` : `${total} páginas`;
+  $('selinfo').textContent = n ? `${n} de ${total} elegidas` : total === 1 ? '1 página' : `${total} páginas`;
   $('ball').textContent = n === total && n ? 'Ninguna' : 'Todas';
   const ro = !!soloLectura;
   for (const id of ['brot', 'bdel', 'bext']) $(id).disabled = !n || ro;
@@ -3884,7 +3884,7 @@ document.addEventListener('keydown', e => {
 
 // ---------- actualizaciones ----------
 // La cabecera solo muestra el botón cuando hay una versión nueva; buscar a mano está en Ajustes.
-let up = {state: 'idle'};
+let up = {state: 'idle'}, upManual = false;      // la búsqueda automática al abrir solo avisa si hay versión nueva
 function pintarUp() {
   const s = up.state, nueva = s === 'available' || s === 'downloading' || s === 'ready';
   const txt = s === 'available' ? `Descargar ${up.version}` : s === 'downloading' ? `Descargando ${up.percent}%` : s === 'ready' ? 'Reiniciar e instalar' : 'Actualizar';
@@ -3896,14 +3896,15 @@ function pintarUp() {
 async function accionUp() {
   if (up.state === 'available') api.updateDownload();
   else if (up.state === 'ready') { if (await confirmarCambios()) api.updateInstall(); }   // el aviso va antes: no frena la instalación
-  else api.updateCheck(cfg.repo);
+  else { upManual = true; api.updateCheck(cfg.repo); }
 }
 $('bupd').onclick = $('supd').onclick = accionUp;
 api.onUpdate(s => {
-  up = s; pintarUp();
-  if (s.state === 'none') toast('Ya tienes la versión más reciente');
-  if (s.state === 'error') toast(s.msg);
+  const antes = up.state; up = s; pintarUp();
+  if (s.state === 'none' && upManual) toast('Ya tienes la versión más reciente');
+  if (s.state === 'error' && (upManual || antes === 'downloading')) toast(s.msg);
   if (s.state === 'available') toast(`Hay una versión nueva: ${s.version}`, 'Ver', () => $('bupd').focus());
+  if (s.state === 'none' || s.state === 'error') upManual = false;
   if (s.state === 'none' || s.state === 'error') setTimeout(() => { up = {state: 'idle'}; pintarUp(); }, 6000);
 });
 if (cfg.auto) setTimeout(() => api.updateCheck(cfg.repo), 4000);     // sin prisa: que no compita con abrir el documento
