@@ -292,7 +292,8 @@ function restaurar(a) {
   if (pg) v.scrollTop = pg.offsetTop + a.f * pg.offsetHeight - LECTURA;
 }
 
-const abrirPdfjs = b => pdfjsLib.getDocument({data: b.slice(), password: claveLect, isEvalSupported: false}).promise;
+// _de: los bytes de los que salió (para medir sin pedírselos de vuelta al hilo de pdf.js, que los duplica)
+const abrirPdfjs = b => pdfjsLib.getDocument({data: b.slice(), password: claveLect, isEvalSupported: false}).promise.then(d => (d._de = b, d));
 let hookCargar = null, hookSel = null;                  // la vista de cuadrícula (unir.js) se redibuja y repinta la selección con ellos
 let anclaPend = null;                                  // 'inicio' hasta que termine de dibujarse un documento recién abierto
 async function cargar(b, o = {}) {
@@ -315,6 +316,7 @@ async function cargar(b, o = {}) {
   if (my !== seq) { doc.destroy(); return; }
   formN = fi.n; formJS = fi.js; modoCanvas = modoForms();
   const prev = pdf; pdf = doc; prev && prev.destroy().catch(() => {});
+  soltarLector();
   sel = new Set([...sel].filter(i => i < doc.numPages));
   let vp1; try { vp1 = (await doc.getPage(1)).getViewport({scale: 1}); } catch { vp1 = {width: 612, height: 792, rotation: 0}; }   // tamaño provisional de todas las páginas
   if (my !== seq) return;
@@ -555,7 +557,7 @@ async function recargaLigera(out, pags) {
   try { doc = await pdfjsLib.getDocument({data: out.slice(), password: claveLect, isEvalSupported: false}).promise; } catch { return false; }
   if (bytes !== de || !pdf || doc.numPages !== pdf.numPages) { doc.destroy(); return false; }
   const prev = pdf, cs = [...document.querySelectorAll('#viewer canvas, #thumbs canvas')];
-  pdf = doc; bytes = out; seq++;
+  doc._de = out; pdf = doc; bytes = out; seq++;
   for (const c of cs) c._doc = doc;
   for (const i of pags) for (const c of [$('p' + i)?.querySelector('canvas'), document.querySelector(`.thumb[data-i="${i}"] canvas`)]) c && redibujar(c);
   prev.destroy().catch(() => {});
@@ -1888,10 +1890,26 @@ function rectas(t, s, e) {                            // rectángulos (a escala 
 // getTextContent solo da el ancho de cada trozo; repartirlo midiendo con otra letra dejaba a la vista parte de lo que se quería ocultar.
 // Aquí se rehace la cuenta de pdf.js al dibujar (ancho de cada signo de la fuente, espaciados, escala, TJ, matrices) sobre su lista de operaciones.
 // Lo que no se pueda emparejar con seguridad se queda sin medida, y al ocultar se tapa el trozo entero (rectasTapar).
+// La lista de operaciones se pide a un segundo documento de pdf.js que no decodifica imágenes (en un escaneo eran gigas):
+// nace al medir, se suelta al poco de dejar de usarse (también si se cancela) y al cambiar de documento.
+let lector = null;                                   // {de: documento, doc: promesa del segundo, usos, reloj}
+function soltarLector() { const m = lector; if (!m) return; lector = null; clearTimeout(m.reloj); m.doc.then(d => d.destroy()).catch(() => {}); }
+async function conLector(de, fn) {
+  if (lector?.de !== de) {
+    soltarLector();
+    lector = {de, usos: 0, doc: Promise.resolve(de._de?.slice() || de.getData()).then(data => pdfjsLib.getDocument({data, password: claveLect, isEvalSupported: false, maxImageSize: 1, disableFontFace: true}).promise)};
+  }
+  const m = lector; clearTimeout(m.reloj); m.usos++;
+  try { return await fn(await m.doc); }
+  catch (e) { if (m === lector) soltarLector(); throw e; }
+  finally { if (!--m.usos && m === lector) m.reloj = setTimeout(soltarLector, 1500); }
+}
 async function medidas(doc, n, t) {                  // deja en cada trozo it.cx = [[desde, hasta] de cada letra, a lo largo del renglón]
   return t.med ||= (async () => {
     let g = [];
-    try { const p = await doc.getPage(n); g = await glifos(p, await p.getOperatorList({annotationMode: pdfjsLib.AnnotationMode.DISABLE})); } catch {}
+    try {
+      await conLector(doc, async d => { const p = await d.getPage(n); g = await glifos(p, await p.getOperatorList({annotationMode: pdfjsLib.AnnotationMode.DISABLE})); p.cleanup(); });
+    } catch { t.med = null; }                         // no se pudo: sin medida (se tapa entero) y se vuelve a intentar la próxima vez
     for (const it of t.items) casar(it, g);
   })();
 }
@@ -1921,14 +1939,15 @@ async function glifos(page, ol) {                    // todos los signos de la p
     else if (fn === O.setTextRise) g.rise = a[0];
     else if (fn === O.setTextRenderingMode) g.modo = a[0];
     else if (fn === O.showText && g.fs) {
-      const fm = g.f?.fontMatrix || [.001], vertical = !!(g.f?.vertical || fm[1]), em = fm[0], h = g.th * g.dir, m = mul(g.ctm, g.tm);
+      const fm = g.f?.fontMatrix || [.001], vertical = !!(g.f?.vertical || fm[1]), em = fm[0], h = g.th * g.dir, m = mul(g.ctm, g.tm), alLargo = Math.hypot(m[2], m[3]);
       let x = 0;
       for (const c of a[0]) {
-        if (typeof c === 'number') { x += (vertical ? 1 : -1) * c * g.fs / 1000; continue; }
+        if (typeof c === 'number') { x += (vertical ? 1 : -1) * c * g.fs / 1000; if (vertical) out.extra = (out.extra || 0) + Math.abs(c) * g.fs / 1000 * alLargo; continue; }
         if (!c) continue;
         const w = c.width * g.fs * em;
         if (g.f && !vertical) out.push({u: c.unicode, oculto: g.modo % 4 === 3, a: en(m, g.x + x * h, g.y + g.rise), b: en(m, g.x + (x + w) * h, g.y + g.rise)});
         x += w + ((c.isSpace ? g.tw : 0) + g.tc) * g.dir;
+        if (vertical) out.extra = (out.extra || 0) + (Math.abs(g.tc) + (c.isSpace ? Math.abs(g.tw) : 0)) * alLargo;
       }
       g.x += x * h;
     }
@@ -1937,7 +1956,7 @@ async function glifos(page, ol) {                    // todos los signos de la p
 }
 const liso = s => s.normalize('NFKC').replace(/\s+/g, '');
 function casar(it, todos) {                           // los signos que caen en este trozo; si dicen exactamente lo mismo, cada letra recibe su sitio
-  it.cx = null; it.hueco = null;
+  it.cx = null; it.hueco = null; it.extra = todos.extra || 0;        // lo que los espaciados pueden alargar un texto vertical
   const [a, b, , , ox, oy] = it.transform, largo = Math.hypot(a, b), alto = Math.hypot(it.transform[2], it.transform[3]);
   if (!it.str.trim() || !largo || !alto) return;
   const dx = a / largo, dy = b / largo, mios = [];
@@ -1966,8 +1985,8 @@ function casar(it, todos) {                           // los signos que caen en 
 function cajaReal(t, it, a, b, largo) {              // rectángulo de las letras a..b de un trozo; sin medida (solo al ocultar), el trozo entero
   const vertical = t.styles?.[it.fontName]?.vertical, alto = Math.hypot(it.transform[2], it.transform[3]) || largo;
   let u0, u1, v0 = -.2, v1 = 1;
-  if (it.cx) { const l = it.cx.slice(a, b); u0 = Math.min(...l.map(c => c[0])); u1 = Math.max(...l.map(c => c[1])); }
-  else if (vertical) { u0 = -alto; u1 = alto; v0 = -(it.height || it.width) / alto - .2; }
+  if (it.cx && !vertical) { const l = it.cx.slice(a, b); u0 = Math.min(...l.map(c => c[0])); u1 = Math.max(...l.map(c => c[1])); }
+  else if (vertical) { u0 = -alto; u1 = alto; v0 = -(Math.max(it.height || it.width, [...it.str].length * alto) + (it.extra || 0)) / alto - .2; }   // pdf.js se queda corto si la fuente no trae medidas verticales
   else { [u0, u1] = it.hueco || [0, it.width]; u0 -= alto * .25; u1 += alto * .25; }
   const m = pdfjsLib.Util.transform(t.vp.transform, it.transform), xs = [], ys = [];
   for (const [u, v] of [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]) { const x = u / largo; xs.push(m[0] * x + m[2] * v + m[4]); ys.push(m[1] * x + m[3] * v + m[5]); }
