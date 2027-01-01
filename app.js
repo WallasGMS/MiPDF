@@ -3302,6 +3302,7 @@ function dondeEsta(fuga, nd) {                        // «(página 6, en un sel
 async function aplicarRed() {
   const pgs = [...new Set(red.map(m => m.i))].sort((a, b) => a - b);
   if (!pgs.length) return;
+  const de = docN;                                      // las zonas son de ESTE documento: si llega otro con el cuadro abierto, no se aplican al nuevo
   const perd = [], meta = [], extra = []; let rep = [];
   try {                                                 // qué se pierde en este documento concreto (se prueba todo sobre una copia)
     const src = await leerPdf(bytes, {updateMetadata: false}), cat = src.catalog, nm = cat.lookupMaybe(N('Names'), PDFDict);
@@ -3332,11 +3333,11 @@ async function aplicarRed() {
     $('r-r').textContent = (pp.length ? `Parte del texto tapado aparece también en ${pp.length === 1 ? 'la página' : 'las páginas'} ${pp.slice(0, 5).join(', ')} (por ejemplo «${rep0.t.slice(0, 40)}»). Si debe ocultarse, tapa también esa parte.` : '')
       + (con.length ? (pp.length ? ' ' : '') + con.slice(0, 3).map(r => `«${r.t.slice(0, 40)}» también aparece en la página ${r.pagina} (${r.donde}), que no se tapa.`).join(' ') : '');
   }, ok: async () => {
-    const de = docN;
     const marcas = red.slice(), n = pgs.length, sinMeta = $('r-meta').checked, conOcr = $('r-ocr').checked;
     let avisoF = '', abortar = false, aviso0 = '';
     if (conOcr) { await ocrCargar(); $('tcancel').disabled = false; dtAbort = () => { abortar = true; api.ocrCancel(); }; }
     const ocultos = conOcr ? await textosOcultos(marcas, pgs) : [];
+    if (docN !== de) return 'Se abrió otro documento: estas zonas eran del anterior. No se ocultó nada.';
     const hecho = await editar(async d0 => {
       const total = d0.getPageCount(), nd = await crearPdf(), limpias = [...Array(total).keys()].filter(i => !pgs.includes(i));
       const js = leerJS(d0);
