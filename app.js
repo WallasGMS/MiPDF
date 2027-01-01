@@ -1870,7 +1870,7 @@ const LETRA = /[\p{L}\p{N}_]/u;
 
 function textoPagina(doc, n) {                        // texto y medidas de cada página, guardados mientras sea el mismo documento
   if (tc.doc !== doc) tc = {doc, p: []};            // clave = el documento de pdf.js: al recargarse se destruye y sus promesas no resolverían
-  return tc.p[n] ??= doc.getPage(n).then(async p => ({vp: p.getViewport({scale: 1}), items: (await p.getTextContent()).items.filter(it => it.str !== undefined)}));
+  return tc.p[n] ??= doc.getPage(n).then(async p => { const c = await p.getTextContent(); return {vp: p.getViewport({scale: 1}), items: c.items.filter(it => it.str !== undefined), styles: c.styles}; });   // styles: dice si la letra es vertical
 }
 const medir = (() => { const x = document.createElement('canvas').getContext('2d'); x.font = '100px Arial, Helvetica, sans-serif'; return str => x.measureText(str).width; })();
 function rectas(t, s, e) {                            // rectángulos (a escala 1) de las letras s..e de la página
