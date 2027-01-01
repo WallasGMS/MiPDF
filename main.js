@@ -41,8 +41,31 @@ function pdfDeArgv(argv, cwd) {
   return null;
 }
 
+// MIPDF_TEST_PANTALLA=2 (solo pruebas, sin empaquetar): la ventana va a una pantalla que no sea la principal y nunca toma el foco;
+// los cuadros del sistema no se muestran y no se abre nada fuera de la app
+const otraPantalla = !app.isPackaged && process.env.MIPDF_TEST_PANTALLA === '2';
+if (otraPantalla) {
+  dialog.showMessageBox = () => new Promise(() => {});      // como un aviso que nadie contesta
+  dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+  dialog.showSaveDialog = async () => ({ canceled: true });
+  shell.openExternal = async () => {};
+}
+// Con MIPDF_TEST_PANTALLA=2 y una sola pantalla las pruebas caerían encima de quien usa el equipo: mejor no arrancar
+function sinSegundaPantalla() {
+  if (!otraPantalla || !process.env.MIPDF_TEST_UNA_PANTALLA && require('electron').screen.getAllDisplays().length > 1) return false;
+  process.stderr.write('Mi PDF (pruebas): MIPDF_TEST_PANTALLA=2 y no hay segunda pantalla. Conéctala o quita la variable.\n');
+  app.exit(2); return true;
+}
+function sitio(w, h) {
+  if (!otraPantalla) return {};
+  const { screen } = require('electron'), principal = screen.getPrimaryDisplay();
+  const a = (screen.getAllDisplays().find(d => d.id !== principal.id) || principal).workArea;
+  return { x: a.x + Math.max(0, Math.round((a.width - w) / 2)), y: a.y + Math.max(0, Math.round((a.height - h) / 2)), focusable: false };
+}
+
 function createWindow() {
   win = new BrowserWindow({
+    ...sitio(1320, 840),
     width: 1320, height: 840, minWidth: 900, minHeight: 600,
     title: 'Mi PDF', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
     show: false, backgroundColor: temaFondo(),
@@ -50,8 +73,11 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false }
   });
   win.on('enter-full-screen', () => send('fullscreen-changed', true)); win.on('leave-full-screen', () => send('fullscreen-changed', false));
-  win.once('ready-to-show', () => win.show());          // sin ventana en blanco: se muestra cuando ya hay algo pintado
-  setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible()) win.show(); }, 4000).unref();
+  const mostrar = () => { if (otraPantalla) win.showInactive(); else win.show(); };
+  win.once('ready-to-show', mostrar);          // sin ventana en blanco: se muestra cuando ya hay algo pintado
+  setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible()) mostrar(); }, 4000).unref();
+  // en pruebas la ventana nunca tiene el foco: se le hace creer a la página que sí
+  if (otraPantalla) try { win.webContents.debugger.attach(); win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {}); } catch {}
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));      // nada abre ventanas nuevas
   win.webContents.on('will-navigate', e => e.preventDefault());           // ni sale de index.html (p. ej. al soltar un archivo fuera de la zona)
   win.webContents.setVisualZoomLevelLimits(1, 1);   // el zoom lo maneja la app, no el navegador
@@ -83,12 +109,13 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv, cwd) => {
-    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    if (win && !otraPantalla) { if (win.isMinimized()) win.restore(); win.focus(); }
     const p = pdfDeArgv(argv, cwd);
     if (!p) return;
     if (win && !win.webContents.isLoading()) send('open-request', p); else pendingOpen = p;
   });
   app.whenReady().then(() => {
+    if (sinSegundaPantalla()) return;
     Menu.setApplicationMenu(null);                  // sin menú: sus atajos (zoom, recargar) chocarían con los de la app
     pendingOpen = pdfDeArgv(process.argv);
     createWindow();
@@ -499,6 +526,7 @@ ipcMain.handle('print', async () => {
     try { fs.writeFileSync(aPdf, await wc.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { marginType: 'none' } })); return { ok: true }; }
     catch (e) { return { error: String(e.message || e) }; }
   }
+  if (otraPantalla) return { ok: false, cancelado: true };
   return new Promise(res => wc.print({ silent: false, printBackground: true }, (ok, why) => res(ok || why === 'cancelled' || why === 'Print job canceled' ? { ok, cancelado: !ok } : { error: 'No se pudo imprimir: ' + why })));
 });
 
