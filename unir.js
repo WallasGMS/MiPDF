@@ -208,11 +208,13 @@ function unirDialogo() {
       toast(msg(res), 'Deshacer', deshacer); return;
     }
     const res = await uConstruir(v, o, null, null);
-    const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;     // documento nuevo: nada de lo anterior se hereda
-    try { await nuevo(res.data, 'Unidos.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
-    cif = null; cifSucio = false; rutaAbierta = null;
-    await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();     // sin ruta: Ctrl+S pedirá «Guardar como»
-    toast(msg(res) + '. Guárdalo con Ctrl+S');
+    await enTurno(async () => {
+      const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;     // documento nuevo: nada de lo anterior se hereda
+      try { await nuevo(res.data, 'Unidos.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
+      cif = null; cifSucio = false; rutaAbierta = null;
+      await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();     // sin ruta: Ctrl+S pedirá «Guardar como»
+      toast(msg(res) + '. Guárdalo con Ctrl+S');
+    });
   }});
 }
 

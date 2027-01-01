@@ -55,11 +55,14 @@ async function oficinaDialogo() {
     if (hechos.length === 1 && !varios) {                   // un archivo: se abre como documento nuevo sin ruta
       const h = hechos[0];
       if (!await confirmarCambios()) return false;
-      const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;
-      try { await nuevo(h.pdf.slice(), ofPdf(h.name)); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
-      cif = null; cifSucio = false; rutaAbierta = null;
-      await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();
-      toast('PDF creado. Guárdalo con Ctrl+S'); return;
+      await enTurno(async () => {
+        const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;
+        try { await nuevo(h.pdf.slice(), ofPdf(h.name)); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
+        cif = null; cifSucio = false; rutaAbierta = null;
+        await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();
+        toast('PDF creado. Guárdalo con Ctrl+S');
+      });
+      return;
     }
     const ini = await api.saveGenIni(hechos.length, {tipo: 'propio', base: hechos[0].name, ext: 'pdf'});
     if (ini.error) return ini.error; if (!ini.ok) return false;

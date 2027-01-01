@@ -298,15 +298,16 @@ let anclaPend = null;                                  // 'inicio' hasta que ter
 async function cargar(b, o = {}) {
   // Un documento nuevo fija su estado AQUÍ, antes del primer await: así ninguna recarga (zoom, edición)
   // que lo releve a medias puede dejarlo "modificado" ni conservar el deshacer del documento anterior.
-  const antes = {bytes, name, savedBytes, undo, sel, last, sucio};
+  const antes = {bytes, name, savedBytes, undo, sel, last, sucio, docN};
   bytes = b; if (o.nombre) name = o.nombre;
+  if (o.nuevo) docN++;
   if (o.nuevo) { $('toast').classList.remove('show'); clearTimeout(toast.t);   // el «Deshacer» de un documento anterior (p. ej. una redacción) no debe poder tocar el nuevo
     undo = []; undoMem = 0; sel = new Set(); last = -1; savedBytes = b; sucio = false; cifSucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
   const ancla = anclaPend || o.ancla || anclaActual(), my = ++seq;
   let doc;
   try { doc = await abrirPdfjs(b); }
   catch (e) {                                          // no se pudo abrir: volver al documento anterior tal cual
-    if (bytes === b) { ({bytes, name, savedBytes, undo, sel, last, sucio} = antes); if (o.nuevo) anclaPend = null; }
+    if (bytes === b) { ({bytes, name, savedBytes, undo, sel, last, sucio, docN} = antes); if (o.nuevo) anclaPend = null; }
     throw e;
   }
   if (my !== seq) { doc.destroy(); return; }
@@ -508,12 +509,13 @@ addEventListener('resize', () => { cerrarMenu(false); if (!$('opts').hidden) pin
 // Las ediciones se ejecutan de una en una: cada una parte de los bytes más recientes (mantener Ctrl+R o pulsar dos veces un botón no pisa nada).
 let colaEd = Promise.resolve();
 async function editar(fn, ok, o = {}) {              // lo pendiente (caja, trazos, valores) se aplica ANTES de entrar en la cola: aplicar llama a editar y, dentro de la cola, se bloquearía a sí mismo
+  const n = docN;
   if (!o.sinPend && !soloLectura && !(red.length && !o.redaccion)) {
     editar.err = '';
     if (!await aplicarTodo()) { editar.err = editar.err || 'No se pudo aplicar lo pendiente.'; return false; }
     cancelarColocar();
   }
-  const p = colaEd.then(() => editarAhora(fn, ok, {...o, pendHecho: true})); colaEd = p.catch(() => {}); return p;
+  const p = colaEd.then(() => editarAhora(fn, ok, {...o, n, pendHecho: true})); colaEd = p.catch(() => {}); return p;
 }
 async function editarAhora(fn, ok, o) {
   editar.err = '';
@@ -522,15 +524,19 @@ async function editarAhora(fn, ok, o) {
     editar.err = 'Tienes zonas marcadas en «Ocultar». Aplica la redacción o quita las marcas antes de hacer otros cambios.';
     toast(editar.err); return false;
   }
+  const otro = () => cargandoDoc || docN !== o.n;
+  if (otro()) { editar.err = 'Se estaba abriendo otro documento: ese cambio no se aplicó.'; toast(editar.err); return false; }
   busy = true;
   try {
     const doc = await leerPdf(bytes);
     const r = await fn(doc);
     const out = r instanceof Uint8Array ? r : await doc.save({updateFieldAppearances: false});   // pdf-lib redibujaría TODOS los campos (con Helvetica): cada acción redibuja solo el suyo
+    const deOtro = () => { if (otro()) throw aviso('Se abrió otro documento mientras tanto: ese cambio no se aplicó.'); };
+    deOtro();
     const b0 = bytes; guardarUndo(b0);
     try {
       if (o.ligera && !formN && tool !== 'formulario' && await recargaLigera(out, o.ligera)) { /* solo se redibujan las páginas tocadas */ }
-      else await cargar(out);
+      else { deOtro(); await cargar(out); }
     } catch (e) { if (undo[undo.length - 1] === b0) { undo.pop(); undoMem -= b0.length; } throw e; }   // no cambió nada: que Deshacer no devuelva el mismo documento
     toast(ok, 'Deshacer', deshacer);
     return true;
@@ -545,9 +551,9 @@ function guardarUndo(b) {
 }
 // Tras una edición que solo toca algunas páginas (trazo, texto, nota, firma): no se rehace el visor, solo esas páginas. false = hay que cargar todo.
 async function recargaLigera(out, pags) {
-  let doc;
+  let doc; const de = bytes;
   try { doc = await pdfjsLib.getDocument({data: out.slice(), password: claveLect, isEvalSupported: false}).promise; } catch { return false; }
-  if (!pdf || doc.numPages !== pdf.numPages) { doc.destroy(); return false; }
+  if (bytes !== de || !pdf || doc.numPages !== pdf.numPages) { doc.destroy(); return false; }
   const prev = pdf, cs = [...document.querySelectorAll('#viewer canvas, #thumbs canvas')];
   pdf = doc; bytes = out; seq++;
   for (const c of cs) c._doc = doc;
@@ -804,6 +810,8 @@ $('bundo').onclick = deshacer;
 // ---------- guardar ----------
 async function guardar(como) {                        // true si el archivo quedó guardado
   if (!bytes) return false;
+  if (cargandoDoc) { toast('El documento todavía se está abriendo.'); return false; }
+  const n = docN;
   if (red.length) { toast('Tienes zonas marcadas sin aplicar. Pulsa «Aplicar redacción» o quita las marcas antes de guardar.'); return false; }   // guardarlo así dejaría el texto a la vista
   if (!await aplicarTodo()) return false;
   if (sucio && jsListo && scripts && !await editar(d => ponerJS(d, scripts), 'Scripts aplicados al PDF')) return false;   // el JS editado se guarda con el archivo
@@ -816,9 +824,11 @@ async function guardar(como) {                        // true si el archivo qued
     if (!e || !e.data) { toast(e && e.error || 'No se pudo proteger el PDF. Inténtalo otra vez o guárdalo sin contraseña.'); return false; }
     salida = new Uint8Array(e.data);
   }
+  if (docN !== n) { toast('Se abrió otro documento y no se guardó nada.'); return false; }
   const r = await (como ? api.saveDocAs(salida, name) : api.saveDoc(salida, name));
   if (!r) return false;                               // canceló el diálogo
   if (r.error) { toast(r.error); return false; }
+  if (docN !== n) { await api.setPath(rutaAbierta); toast('Guardado ' + r.name); return true; }   // se abrió otro con el cuadro de guardar a la vista: la ruta vuelve a ser la suya
   if (cif && cif.mantener === false) cif = null;
   cifSucio = false; name = r.name; savedBytes = data; titulo();
   toast('Guardado ' + r.name + (formAviso ? '. ' + formAviso : '')); formAviso = '';
@@ -3576,6 +3586,7 @@ function pedirClave(nombre, incorrecta) {              // texto de la contraseñ
     let hecho = false; const fin = v => { if (hecho) return; hecho = true; if (DC.open) DC.close(); res(v); };
     $('clform').onsubmit = e => { e.preventDefault(); if (!pw.value) { $('clerr').textContent = 'Escribe la contraseña.'; pw.setAttribute('aria-invalid', 'true'); pw.focus(); return; } fin(pw.value); };
     $('clno').onclick = () => fin(null); DC.oncancel = () => fin(null);
+    if (pedirClave.fin) pedirClave.fin(null); pedirClave.fin = fin;
     DC.showModal(); pw.focus();
   });
 }
@@ -3718,11 +3729,17 @@ async function guardarMini(ruta, doc) {               // miniatura de la primera
 }
 
 // ---------- abrir ----------
+// Las aperturas van de una en una. Si dos se pisaban, la que perdía seguía como si hubiera ganado y dejaba SU ruta y SU contraseña puestas
+// sobre el documento de la otra: Ctrl+S escribía un PDF dentro de otro.
+let turno = Promise.resolve(), cargandoDoc = 0, docN = 0;   // docN: cambia con cada documento nuevo, no al recargar o editar el mismo
+function enTurno(fn) { const p = turno.then(fn); turno = p.catch(() => {}); return p; }   // nada que esté dentro de un turno puede pedir otro
 function nuevo(data, nombre) {                        // si abrir tarda, se dice (un PDF grande puede tardar en leerse)
   const av = $('abriendo'), t = setTimeout(() => { av.textContent = 'Abriendo «' + nombre + '»…'; av.hidden = false; }, 250);
-  return cargar(data, {nombre, ancla: 'inicio', nuevo: true}).finally(() => { clearTimeout(t); av.hidden = true; });
+  cargandoDoc++;
+  return cargar(data, {nombre, ancla: 'inicio', nuevo: true}).finally(() => { cargandoDoc--; clearTimeout(t); av.hidden = true; });
 }
-async function abrirFichero(f) {                      // f = {name, data, path|null}
+const abrirFichero = f => enTurno(() => abrirFicheroYa(f));
+async function abrirFicheroYa(f) {                    // f = {name, data, path|null}
   if (ocrEspera(() => abrirFichero(f))) return;
   if (!await confirmarCambios()) return;
   guardarPos();
@@ -3757,7 +3774,8 @@ async function abrirFichero(f) {                      // f = {name, data, path|n
   }
   await api.setPath(f.path); pintarRecientes();
 }
-async function abrirImagen(f) {
+const abrirImagen = f => enTurno(() => abrirImagenYa(f));
+async function abrirImagenYa(f) {
   if (ocrEspera(() => abrirImagen(f))) return;                       // una foto o captura abierta como documento: PDF nuevo de una página, sin ruta (se guarda con «Guardar como»)
   if (!await confirmarCambios()) return;
   try {

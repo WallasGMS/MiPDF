@@ -249,11 +249,13 @@ async function imgsAPdf(anadir) {
     if (cada) return imPorSeparado(items, o);
     if (!await confirmarCambios()) return false;
     const d = await crearPdf(); await imConstruir(d, items, o);
-    const out = await d.save(), prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;     // es un documento nuevo: nada del anterior (protección, solo lectura, ruta) se hereda
-    try { await nuevo(out, n === 1 ? imSinExt(items[0].name) + '.pdf' : 'Imágenes.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
-    cif = null; cifSucio = false; rutaAbierta = null;
-    await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();     // documento nuevo sin ruta: Ctrl+S pedirá «Guardar como»
-    toast(n === 1 ? 'PDF creado. Guárdalo con Ctrl+S' : `PDF creado con ${n} páginas. Guárdalo con Ctrl+S`);
+    await enTurno(async () => {
+      const out = await d.save(), prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;     // es un documento nuevo: nada del anterior (protección, solo lectura, ruta) se hereda
+      try { await nuevo(out, n === 1 ? imSinExt(items[0].name) + '.pdf' : 'Imágenes.pdf'); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
+      cif = null; cifSucio = false; rutaAbierta = null;
+      await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();     // documento nuevo sin ruta: Ctrl+S pedirá «Guardar como»
+      toast(n === 1 ? 'PDF creado. Guárdalo con Ctrl+S' : `PDF creado con ${n} páginas. Guárdalo con Ctrl+S`);
+    });
   }});
 }
 // Un PDF por imagen: cada uno se guarda al terminar (carpeta pedida una sola vez); no toca el documento abierto.

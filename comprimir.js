@@ -313,9 +313,11 @@ function repInforme(inf) {
 }
 // Abre el resultado como documento nuevo, sin ruta (Ctrl+S pide «Guardar como»)
 async function repAbrir(data, nombre, ocr) {
-  const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;
-  try { await nuevo(data, nombre); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
-  cif = null; cifSucio = false; rutaAbierta = null; await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();
+  await enTurno(async () => {
+    const prev = {soloLectura, claveLect}; soloLectura = ''; claveLect = undefined;
+    try { await nuevo(data, nombre); } catch (e) { ({soloLectura, claveLect} = prev); throw e; }
+    cif = null; cifSucio = false; rutaAbierta = null; await api.setPath(null); savedBytes = null; titulo(); pintarSel(); pintarAviso();
+  });
   if (ocr) setTimeout(() => ocrAbrir(), 300);
 }
 const repNombre = n => n.replace(/\.pdf$/i, '') + '-reparado.pdf';
