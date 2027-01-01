@@ -81,7 +81,7 @@ li[aria-expanded=true]>.mk-row .tg svg{transform:rotate(90deg)}
 #viewer{flex:1;position:relative;overflow:auto;padding:100px 24px 90px;scroll-padding-top:72px}
 .page{position:relative;margin:0 auto 18px;width:max-content;box-shadow:var(--shadow);background:#fff}
 .page canvas{display:block}
-.page canvas.vacio,.thumb canvas.vacio{background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.8) 50%,transparent 65%) -100% 0/60% 100% no-repeat,repeating-linear-gradient(#fff 0 18px,#E6E9EF 18px 26px) 50% 50%/78% 84% no-repeat,#fff;animation:esqueleto 1.4s linear infinite}
+.page canvas.vacio,.thumb canvas.vacio{background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.8) 50%,transparent 65%) -100% 0/60% 100% no-repeat,repeating-linear-gradient(#fff 0 18px,#E6E9EF 18px 26px) 50% 50%/78% 84% no-repeat,#fff;animation:esqueleto 1.4s linear 6}
 @keyframes esqueleto{to{background-position:220% 0,50% 50%}}
 #abriendo{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:10px;padding:8px 16px;border-radius:999px;background:var(--paper);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow);font-size:14px}
 #abriendo::before{content:'';width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:girar .8s linear infinite}
@@ -690,7 +690,7 @@ dialog.cmp::backdrop{background:#000}
 [data-theme=dark] .cmp-est.nueva,[data-theme=dark] .cmp-est.igual{border-color:#6EE7A0;color:#6EE7A0}
 .cmp-pag{position:relative;background:#fff;box-shadow:var(--shadow);max-width:100%}
 .cmp-pag canvas{display:block}
-.cmp-pag canvas.vacio{background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.8) 50%,transparent 65%) -100% 0/60% 100% no-repeat,repeating-linear-gradient(#fff 0 18px,#E6E9EF 18px 26px) 50% 50%/78% 84% no-repeat,#fff;animation:esqueleto 1.4s linear infinite}
+.cmp-pag canvas.vacio{background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.8) 50%,transparent 65%) -100% 0/60% 100% no-repeat,repeating-linear-gradient(#fff 0 18px,#E6E9EF 18px 26px) 50% 50%/78% 84% no-repeat,#fff;animation:esqueleto 1.4s linear 6}
 .cmp-sup canvas.cmp-dif{position:absolute;left:0;top:0}
 .cmp-hls{position:absolute;inset:0;pointer-events:none}
 .cmp-hl{position:absolute;display:block;box-sizing:border-box;border-radius:2px}
