@@ -644,6 +644,7 @@ body.gridv #rail,body.gridv #opts{display:none}
 #obus .obo{display:flex;gap:16px;flex-wrap:wrap}
 #obus .obb,#obus .obs{display:flex;gap:8px;align-items:center}
 #ob-n{color:var(--muted);font-size:12.5px}
+#ob-aviso{margin:0}
 #ob-list{list-style:none;margin:0;padding:0;max-height:min(34vh,260px);overflow:auto;border:1px solid var(--line);border-radius:8px}
 #ob-list li{display:flex;gap:6px;align-items:flex-start;padding:4px 6px}
 #ob-list li+li{border-top:1px solid var(--line)}
