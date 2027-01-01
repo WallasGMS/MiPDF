@@ -98,7 +98,15 @@ function boCambio() {
 }
 // margen fijo según el cuerpo de letra: 1 pt + un poco de em, para cursivas que sobresalen, tildes, la Ñ y las colas de g y j
 function boRects(i, m) { return m.rects.map(r => { const x = 1 + .12 * r.em, y = 1 + .12 * r.em; return {x: r.x - x, y: r.y - y, w: r.w + 2 * x, h: r.h + 2 * y}; }); }
-const boYaMarcado = (i, r) => red.some(z => z.i === i && Math.abs(Math.min(z.a.x, z.b.x) - r.x) < .6 && Math.abs(Math.min(z.a.y, z.b.y) - r.y) < .6);
+// «Marcada» no se recuerda: sale de las zonas que hay ahora. Vale una zona (puesta por aquí o a mano) que tape la caja entera
+const boYaMarcado = (i, r) => red.some(z => z.i === i && Math.min(z.a.x, z.b.x) <= r.x + .6 && Math.min(z.a.y, z.b.y) <= r.y + .6 && Math.max(z.a.x, z.b.x) >= r.x + r.w - .6 && Math.max(z.a.y, z.b.y) >= r.y + r.h - .6);
+const boHecha = m => (!m.nota || red.some(z => z.nota && z.i === m.page && z.t === m.hit)) && m.rects.every(r => boYaMarcado(m.page, r));
+function boZonas() {                                     // lo llama app.js cada vez que repinta las zonas; lo que queda sin tapar vuelve marcado
+  let cambio = false;
+  for (const m of BO.res) { const h = boHecha(m); if (h !== m.hecho) { m.hecho = h; m.on = !h; cambio = true; } }
+  if (!cambio) return;
+  boPintarLista(); if (!$('obus').hidden) boPintarResaltes();
+}
 
 async function boBuscar(repetir) {                      // repetir: la búsqueda anterior, sobre el documento cambiado
   if (!pdf) return;
@@ -124,7 +132,7 @@ async function boBuscar(repetir) {                      // repetir: la búsqueda
       if (hay.length) { await medidas(doc, n, t); if (my !== BO.seq || doc !== pdf) return; }
       for (const h of hay) {
         const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: rectasTapar(t, h.s, h.e)}; if (!m.rects.length) continue;
-        m.rects = boRects(n - 1, m); m.hecho = m.rects.every(r => boYaMarcado(n - 1, r)); m.on = !m.hecho; BO.res.push(m);
+        m.rects = boRects(n - 1, m); m.hecho = boHecha(m); m.on = !m.hecho; BO.res.push(m);
       }
       try {                                                     // notas y campos de la página: también llevan texto que puede ser privado
         const pg = await doc.getPage(n), vp1 = pg.getViewport({scale: 1});
@@ -135,7 +143,7 @@ async function boBuscar(repetir) {                      // repetir: la búsqueda
             for (const h of boCore(v, terminos, pats, o)) {
               // la caja de la nota o del campo se tapa en negro
               const rr = an.rect && vp1.convertToViewportRectangle(an.rect), caja = rr ? {x: Math.min(rr[0], rr[2]), y: Math.min(rr[1], rr[3]), w: Math.abs(rr[2] - rr[0]), h: Math.abs(rr[3] - rr[1])} : null;
-              const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: caja && caja.w > 0 && caja.h > 0 ? [{x: caja.x - 1, y: caja.y - 1, w: caja.w + 2, h: caja.h + 2}] : [], nota: quien}; m.hecho = red.some(z => z.nota && z.i === n - 1 && z.t === h.hit); m.on = !m.hecho; BO.res.push(m);
+              const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: caja && caja.w > 0 && caja.h > 0 ? [{x: caja.x - 1, y: caja.y - 1, w: caja.w + 2, h: caja.h + 2}] : [], nota: quien}; m.hecho = boHecha(m); m.on = !m.hecho; BO.res.push(m);
             }
           }
         }

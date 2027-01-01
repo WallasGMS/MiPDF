@@ -3186,6 +3186,7 @@ function svgRed(it, k, op = 1) {
 function pintarRed() {
   document.querySelectorAll('.ov .red').forEach(g => g.replaceChildren());
   for (const it of red) { if (it.nota) continue; const ov = $('p' + it.i)?._ov; if (ov) ov.querySelector('.red').appendChild(svgRed(it, ov._k)); }
+  if (typeof boZonas === 'function') boZonas();
 }
 function marcarRed(ctx, e) {
   e.preventDefault();
