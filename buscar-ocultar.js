@@ -76,19 +76,43 @@ function boCore(txt, terminos, pats, o) {                // busca en un texto (c
   });
 }
 
-const BO = {res: [], seq: 0, cur: -1, id: 0};
+// Los resultados son de unos bytes concretos (BO.de): tras girar, mover, borrar, deshacer… sus zonas ya no están sobre el dato.
+const BO = {res: [], seq: 0, cur: -1, id: 0, de: null, doc: null, n: 0, q: null, off: null, buscando: false};
+const boVigente = () => !!pdf && bytes === BO.de && pdf._de === BO.de;
+const boClave = m => [m.kind, m.hit, m.ctx.join('\u0001'), m.nota || ''].join('\u0001');
+// lo desmarcado: por texto y contexto, cuántos había y cuántos estaban sin marcar
+function boResumen(res) { const r = new Map(); for (const m of res) { const k = boClave(m), x = r.get(k) || r.set(k, {n: 0, off: 0}).get(k); x.n++; if (!m.on && !m.hecho) x.off++; } return r; }
+function boVaciar() {
+  BO.seq++; BO.res = []; BO.cur = -1; BO.buscando = false; $('ob-buscar').disabled = false; $('ob-n').textContent = '';
+  boPintarLista(); boPintarResaltes();
+}
+// El documento cambió (lo llama app.js al recargar): si la búsqueda ya no vale, o se quedó esperando al documento anterior, se repite sola
+function boCambio() {
+  if (!BO.q || $('obus').hidden) return;                 // cerrado: se comprueba al volver a abrir
+  if (boVigente() && !(BO.buscando && BO.doc !== pdf)) return boPintarResaltes();
+  const q = BO.q, otro = BO.n !== docN;
+  if (!BO.buscando) BO.off = boResumen(BO.res);          // a medias no hay de dónde: lo de la última lista entera
+  boVaciar();
+  if (otro) { BO.q = BO.off = null; return; }            // es otro documento: no se busca solo
+  boBuscar(q);
+}
 // margen fijo según el cuerpo de letra: 1 pt + un poco de em, para cursivas que sobresalen, tildes, la Ñ y las colas de g y j
 function boRects(i, m) { return m.rects.map(r => { const x = 1 + .12 * r.em, y = 1 + .12 * r.em; return {x: r.x - x, y: r.y - y, w: r.w + 2 * x, h: r.h + 2 * y}; }); }
 const boYaMarcado = (i, r) => red.some(z => z.i === i && Math.abs(Math.min(z.a.x, z.b.x) - r.x) < .6 && Math.abs(Math.min(z.a.y, z.b.y) - r.y) < .6);
 
-async function boBuscar() {
+async function boBuscar(repetir) {                      // repetir: la búsqueda anterior, sobre el documento cambiado
   if (!pdf) return;
-  const my = ++BO.seq, doc = pdf, o = {caso: $('ob-caso').checked, palabra: $('ob-pal').checked};
-  const terminos = [...new Set($('ob-t').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))].slice(0, 80);
-  const pats = Object.keys(BO_PAT).filter(id => document.querySelector(`#obus [data-p="${id}"]`).checked);
-  cfg.obus = {caso: o.caso, palabra: o.palabra, pats}; saveCfg();
-  if (!terminos.length && !pats.length) { BO.res = []; $('ob-n').textContent = 'Escribe qué buscar o marca un tipo de dato.'; $('ob-res').hidden = true; return; }
-  $('ob-buscar').disabled = true; BO.res = []; BO.cur = -1;
+  let q = repetir;
+  if (!q) {
+    q = {o: {caso: $('ob-caso').checked, palabra: $('ob-pal').checked},
+      terminos: [...new Set($('ob-t').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))].slice(0, 80),
+      pats: Object.keys(BO_PAT).filter(id => document.querySelector(`#obus [data-p="${id}"]`).checked)};
+    cfg.obus = {caso: q.o.caso, palabra: q.o.palabra, pats: q.pats}; saveCfg(); BO.off = null;
+  }
+  const my = ++BO.seq, doc = pdf, {o, terminos, pats} = q;
+  if (!terminos.length && !pats.length) { BO.q = null; BO.res = []; BO.buscando = false; $('ob-buscar').disabled = false; $('ob-n').textContent = 'Escribe qué buscar o marca un tipo de dato.'; $('ob-res').hidden = true; return; }
+  BO.q = q; BO.de = doc._de; BO.doc = doc; BO.n = docN; BO.buscando = true;
+  $('ob-buscar').disabled = true; BO.res = []; BO.cur = -1; boPintarLista(); boPintarResaltes();
   let hayTexto = false;
   try {
     for (let n = 1; n <= doc.numPages && BO.res.length < 3000; n++) {
@@ -118,8 +142,14 @@ async function boBuscar() {
       } catch {}
       if (n % 8 === 0) await new Promise(r => setTimeout(r));
     }
-  } catch { return; }
-  finally { if (my === BO.seq) $('ob-buscar').disabled = false; }
+  } catch { if (my === BO.seq) $('ob-n').textContent = 'No se pudo terminar la búsqueda. Vuelve a pulsar «Buscar».'; return; }
+  finally { if (my === BO.seq && doc === pdf) { $('ob-buscar').disabled = false; BO.buscando = false; } }   // si el documento ya es otro, sigue «buscando» hasta que boCambio la repita
+  if (!boVigente()) {                                    // cambió mientras se buscaba
+    if (bytes === pdf._de) return boCambio();
+    BO.buscando = true; BO.res = []; boPintarLista();    // a medio recargar: app.js avisa al acabar (repetir aquí sería dar vueltas sin soltar el hilo)
+    $('ob-n').textContent = 'El documento está cambiando…'; return;
+  }
+  if (BO.off) { const hay = boResumen(BO.res); for (const m of BO.res) { const k = boClave(m), a = BO.off.get(k); if (a && a.off === a.n && a.n === hay.get(k).n && !m.hecho) m.on = false; } }   // ante la duda, marcado
   const k = BO.res.length;
   $('ob-n').textContent = !hayTexto ? 'Este PDF no tiene texto que buscar (son imágenes). Pasa antes el reconocimiento de texto (OCR).' : !k ? 'Sin coincidencias.' : `${k >= 3000 ? '3000+' : k} ${k === 1 ? 'coincidencia' : 'coincidencias'} en ${new Set(BO.res.map(m => m.page)).size === 1 ? '1 página' : new Set(BO.res.map(m => m.page)).size + ' páginas'}.`;
   boPintarLista(); boPintarResaltes();
@@ -159,12 +189,15 @@ function boPintarResaltes() {
   });
 }
 function boIr(k) {
+  if (!boVigente()) return boCambio();
   BO.cur = k; boPintarResaltes();
   document.querySelectorAll('#ob-list .obg[aria-current]').forEach(e => e.removeAttribute('aria-current'));
   document.querySelector(`#ob-list .obg[data-k="${k}"]`)?.setAttribute('aria-current', 'true');
   (document.querySelector(`.mk.ob[data-k="${k}"]`) || $('p' + BO.res[k].page))?.scrollIntoView({block: 'center', inline: 'center'});
 }
 function boMarcar() {
+  if (busy) return toast('Espera a que termine el cambio en el documento.');
+  if (!boVigente()) return boCambio();                   // nunca se marca sobre un documento distinto del buscado
   let z = 0, n = 0;
   for (const m of BO.res) {
     if (!m.on || m.hecho) continue;
@@ -184,10 +217,14 @@ function boAbrir() {
   P.querySelectorAll('[data-p]').forEach(c => { c.checked = (cf.pats || []).includes(c.dataset.p); });
   const o = $('opts'); P.style.top = o.hidden ? '' : o.offsetTop + o.offsetHeight + 8 + 'px';
   $('ob-t').focus();
+  boCambio();
 }
-function boCerrar() { $('obus').hidden = true; BO.seq++; document.querySelectorAll('.hl.bo').forEach(e => e.remove()); }
+function boCerrar() {
+  if (BO.buscando) { BO.q = null; boVaciar(); }          // a medias: se empieza de nuevo
+  $('obus').hidden = true; BO.seq++; document.querySelectorAll('.hl.bo').forEach(e => e.remove());
+}
 $('ob-close').onclick = () => { boCerrar(); $('o-rbus').focus(); };
-$('ob-buscar').onclick = boBuscar;
+$('ob-buscar').onclick = () => boBuscar();
 $('ob-t').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); boBuscar(); } };
 $('obus').onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); $('ob-close').click(); } };
 $('ob-todas').onclick = () => { BO.res.forEach(m => { if (!m.hecho) m.on = true; }); boPintarLista(); };

@@ -337,6 +337,7 @@ async function cargar(b, o = {}) {
   document.body.classList.add('loaded');
   titulo(); pintarSel(); actualizarPagina(); pintarAviso();
   if (!$('find').hidden) buscar(false);
+  if (typeof boCambio === 'function') boCambio();
   if (jsBytes !== b) { jsBytes = b; sucio = false; scripts = []; jsListo = false; if ($('jsp').classList.contains('open')) cargarJS(); if (formN) revisarForm(); }
   corregirTamanos(doc, my); pintarMarcadores(doc); ocrDetectar(doc, my);     // en segundo plano
   setTimeout(revisarVisibles, 600);
@@ -563,6 +564,7 @@ async function recargaLigera(out, pags) {
   prev.destroy().catch(() => {});
   jsBytes = out; tc = {doc: null, p: []};
   titulo(); pintarSel();
+  if (typeof boCambio === 'function') boCambio();
   if (!$('find').hidden) buscar(false);
   return true;
 }
@@ -3189,7 +3191,7 @@ function marcarRed(ctx, e) {
   e.preventDefault();
   const a = vistaDe(ctx, e), live = ctx.ov.querySelector('.live'), K = ctx.c._k; let b = a;
   gesto(ctx, e, ev => { b = vistaDe(ctx, ev); live.replaceChildren(svgRed({a, b}, K, .55)); }, ev => {
-    live.replaceChildren(); if (!ev) return;
+    live.replaceChildren(); if (!ev || busy || !ctx.pg.isConnected) return;   // la página se rehízo a mitad del arrastre
     b = vistaDe(ctx, ev);
     if (Math.abs(b.x - a.x) * K < 4 || Math.abs(b.y - a.y) * K < 4) return;
     red.push({i: ctx.i, a, b}); pintarRed(); pintarSel(); titulo();
