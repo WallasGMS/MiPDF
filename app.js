@@ -300,7 +300,7 @@ async function cargar(b, o = {}) {
   // que lo releve a medias puede dejarlo "modificado" ni conservar el deshacer del documento anterior.
   const antes = {bytes, name, savedBytes, undo, sel, last, sucio, docN};
   bytes = b; if (o.nombre) name = o.nombre;
-  if (o.nuevo) docN++;
+  if (o.nuevo) docN = ++cuenta;
   if (o.nuevo) { $('toast').classList.remove('show'); clearTimeout(toast.t);   // el «Deshacer» de un documento anterior (p. ej. una redacción) no debe poder tocar el nuevo
     undo = []; undoMem = 0; sel = new Set(); last = -1; savedBytes = b; sucio = false; cifSucio = false; anclaPend = 'inicio'; pend = []; caja = null; liberar(); red = []; fv = new Map(); fvPila = []; fSel = null; fpend = null; avisadoForm = false; winAvisado = false; }
   const ancla = anclaPend || o.ancla || anclaActual(), my = ++seq;
@@ -877,6 +877,8 @@ function quitarProteccion() {
   toast('Al guardar, el PDF quedará sin contraseña', 'Deshacer', () => { cif = ant; cifSucio = antS; titulo(); pintarSel(); });
 }
 async function confirmarCambios() {                   // true si se puede seguir (guardó o descartó)
+  // lo que se está aplicando (Ctrl+S con un trazo) ya no está ni pendiente ni escrito: se espera a la cola antes de mirar. Nunca llamar desde dentro de una edición.
+  let cola; do { cola = colaEd; await cola; await new Promise(r => setTimeout(r)); } while (cola !== colaEd);
   await aplicarTodo();                                // si algo no se pudo escribir se pregunta igual: así se puede descartar
   if (!cambios()) return true;
   const r = await api.confirmUnsaved(name);
@@ -1006,9 +1008,9 @@ async function aplicarTodo() {                        // caja de firma/imagen, t
 }
 async function aplicarPend() {                        // true si no quedó nada pendiente o se aplicó bien
   if (!pend.length) return true;
-  const items = pend, n = items.length; pend = []; pintarPend(); pintarSel();
+  const items = pend, n = items.length, de = docN; pend = []; pintarPend(); pintarSel();
   const ok = await aplicarItems(items, n === 1 ? 'Trazo añadido' : `${n} trazos añadidos`, {sinPend: true});
-  if (!ok) { pend = items; pintarPend(); pintarSel(); titulo(); }
+  if (!ok && docN === de) { pend = items; pintarPend(); pintarSel(); titulo(); }   // si ya es otro documento, esos trazos no son suyos
   return ok;
 }
 function descartarPend() {
@@ -1289,7 +1291,7 @@ function pintarCaja(foco) {
   pos(); pg.appendChild(b); if (foco) b.focus({preventScroll: true});
 }
 async function aplicarCaja() {                          // true si quedó aplicada
-  const B = caja, R = colocar; if (!B || !R) return true;
+  const B = caja, R = colocar, de = docN; if (!B || !R) return true;
   const msg0 = R.kind === 'imagen' ? 'Imagen añadida' : SG_TIPOS[R.kind] ? SG_TIPOS[R.kind].msg : 'Firma añadida', n = pdf.numPages;
   let lista = [B.i];
   if (n > 1 && cajaDonde !== 'esta') {
@@ -1298,8 +1300,8 @@ async function aplicarCaja() {                          // true si quedó aplica
   }
   const msg = lista.length > 1 ? `${msg0} en ${lista.length} páginas` : msg0;
   caja = null; pintarCaja();
-  const vp0 = (await pdf.getPage(B.i + 1)).getViewport({scale: 1}), fx = B.x / vp0.width, fy = B.y / vp0.height;     // posición relativa a la página de referencia
   const ok = await editar(async d => {
+    const vp0 = (await pdf.getPage(B.i + 1)).getViewport({scale: 1}), fx = B.x / vp0.width, fy = B.y / vp0.height;     // posición relativa a la página de referencia
     const im = R.tipo === 'jpg' ? await d.embedJpg(R.bytes) : await d.embedPng(R.bytes);
     for (const j of lista) {
       const vp = (await pdf.getPage(j + 1)).getViewport({scale: 1});
@@ -1310,7 +1312,7 @@ async function aplicarCaja() {                          // true si quedó aplica
     }
   }, msg, {sinPend: true, ligera: lista});
   if (ok) { if (colocar === R) liberar(); if (tool === 'firmar' || tool === 'imagen') setTool(null); }
-  else if (tool === 'firmar' || tool === 'imagen') { caja = B; pintarCaja(); }
+  else if (docN === de && (tool === 'firmar' || tool === 'imagen')) { caja = B; pintarCaja(); }
   return ok;
 }
 
@@ -3330,6 +3332,7 @@ async function aplicarRed() {
     $('r-r').textContent = (pp.length ? `Parte del texto tapado aparece también en ${pp.length === 1 ? 'la página' : 'las páginas'} ${pp.slice(0, 5).join(', ')} (por ejemplo «${rep0.t.slice(0, 40)}»). Si debe ocultarse, tapa también esa parte.` : '')
       + (con.length ? (pp.length ? ' ' : '') + con.slice(0, 3).map(r => `«${r.t.slice(0, 40)}» también aparece en la página ${r.pagina} (${r.donde}), que no se tapa.`).join(' ') : '');
   }, ok: async () => {
+    const de = docN;
     const marcas = red.slice(), n = pgs.length, sinMeta = $('r-meta').checked, conOcr = $('r-ocr').checked;
     let avisoF = '', abortar = false, aviso0 = '';
     if (conOcr) { await ocrCargar(); $('tcancel').disabled = false; dtAbort = () => { abortar = true; api.ocrCancel(); }; }
@@ -3405,7 +3408,7 @@ async function aplicarRed() {
       red = [];                                       // ya verificado: cargar() no debe volver a pintar las marcas
       return out;
     }, n === 1 ? 'Información oculta en 1 página' : `Información oculta en ${n} páginas`, {redaccion: true});
-    if (!hecho) { if (!red.length) red = marcas; return editar.err || 'No se pudo aplicar la redacción.'; }
+    if (!hecho) { if (!red.length && docN === de) red = marcas; return editar.err || 'No se pudo aplicar la redacción.'; }
     pintarRed(); pintarSel(); titulo(); if (tool === 'ocultar') setTool(null);
     avisoF += aviso0;
     if (avisoF) toast((n === 1 ? 'Información oculta en 1 página.' : `Información oculta en ${n} páginas.`) + avisoF, 'Deshacer', deshacer);
@@ -3731,7 +3734,7 @@ async function guardarMini(ruta, doc) {               // miniatura de la primera
 // ---------- abrir ----------
 // Las aperturas van de una en una. Si dos se pisaban, la que perdía seguía como si hubiera ganado y dejaba SU ruta y SU contraseña puestas
 // sobre el documento de la otra: Ctrl+S escribía un PDF dentro de otro.
-let turno = Promise.resolve(), cargandoDoc = 0, docN = 0;   // docN: cambia con cada documento nuevo, no al recargar o editar el mismo
+let turno = Promise.resolve(), cargandoDoc = 0, docN = 0, cuenta = 0;   // docN: cambia con cada documento nuevo, no al recargar o editar el mismo; cuenta solo sube: ningún número se repite
 function enTurno(fn) { const p = turno.then(fn); turno = p.catch(() => {}); return p; }   // nada que esté dentro de un turno puede pedir otro
 function nuevo(data, nombre) {                        // si abrir tarda, se dice (un PDF grande puede tardar en leerse)
   const av = $('abriendo'), t = setTimeout(() => { av.textContent = 'Abriendo «' + nombre + '»…'; av.hidden = false; }, 250);
