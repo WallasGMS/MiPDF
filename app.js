@@ -1873,6 +1873,7 @@ function rectas(t, s, e) {                            // rectángulos (a escala 
   const out = []; let st = 0;
   for (const it of t.items) {
     const L = it.str.length, a = Math.max(s, st), b = Math.min(e, st + L), fs = Math.hypot(it.transform[0], it.transform[1]);
+    if (L && b > a && fs && (it.cx || t.tapar)) { out.push(cajaReal(t, it, a - st, b - st, fs)); st += L; if (st >= e) break; continue; }
     if (L && b > a && fs) {
       const m = pdfjsLib.Util.transform(t.vp.transform, it.transform), W = it.width / fs, tot = medir(it.str) || 1, u0 = medir(it.str.slice(0, a - st)) / tot * W, u1 = medir(it.str.slice(0, b - st)) / tot * W, xs = [], ys = [];   // reparto por anchura de letra (aprox.: la fuente real puede variar)
       for (const [u, v] of [[u0, -.2], [u1, -.2], [u1, 1], [u0, 1]]) { xs.push(m[0] * u + m[2] * v + m[4]); ys.push(m[1] * u + m[3] * v + m[5]); }
@@ -1883,6 +1884,97 @@ function rectas(t, s, e) {                            // rectángulos (a escala 
   }
   return out;
 }
+// ---------- dónde está de verdad cada letra ----------
+// getTextContent solo da el ancho de cada trozo; repartirlo midiendo con otra letra dejaba a la vista parte de lo que se quería ocultar.
+// Aquí se rehace la cuenta de pdf.js al dibujar (ancho de cada signo de la fuente, espaciados, escala, TJ, matrices) sobre su lista de operaciones.
+// Lo que no se pueda emparejar con seguridad se queda sin medida, y al ocultar se tapa el trozo entero (rectasTapar).
+async function medidas(doc, n, t) {                  // deja en cada trozo it.cx = [[desde, hasta] de cada letra, a lo largo del renglón]
+  return t.med ||= (async () => {
+    let g = [];
+    try { const p = await doc.getPage(n); g = await glifos(p, await p.getOperatorList({annotationMode: pdfjsLib.AnnotationMode.DISABLE})); } catch {}
+    for (const it of t.items) casar(it, g);
+  })();
+}
+async function glifos(page, ol) {                    // todos los signos de la página: {u: texto, a: [x, y] donde empieza, b: donde acaba}, en coordenadas del PDF
+  const O = pdfjsLib.OPS, mul = pdfjsLib.Util.transform, en = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], out = [], pila = [], fuentes = new Map();
+  let g = {ctm: [1, 0, 0, 1, 0, 0], tm: [1, 0, 0, 1, 0, 0], x: 0, y: 0, lx: 0, ly: 0, ld: 0, tc: 0, tw: 0, th: 1, rise: 0, fs: 0, dir: 1, f: null, modo: 0};
+  const fuente = id => fuentes.get(id) || fuentes.set(id, new Promise(ok => { const no = setTimeout(ok, 2000, null); try { page.commonObjs.get(id, f => { clearTimeout(no); ok(f); }); } catch { ok(null); } })).get(id);
+  const letra = async (id, tam) => { g.f = await fuente(id); g.fs = Math.abs(tam); g.dir = tam < 0 ? -1 : 1; };
+  const mover = (x, y) => { g.x = g.lx += x; g.y = g.ly += y; };
+  for (let k = 0; k < ol.fnArray.length; k++) {
+    const fn = ol.fnArray[k], a = ol.argsArray[k];
+    if (fn === O.save) pila.push({...g});
+    else if (fn === O.restore || fn === O.paintFormXObjectEnd) g = pila.pop() || g;
+    else if (fn === O.transform) g.ctm = mul(g.ctm, a);
+    else if (fn === O.paintFormXObjectBegin) { pila.push({...g}); if (a && a[0]) g.ctm = mul(g.ctm, a[0]); }
+    else if (fn === O.setGState) { for (const [c, v] of a[0]) if (c === 'Font') await letra(v[0], v[1]); }
+    else if (fn === O.beginText) { g.tm = [1, 0, 0, 1, 0, 0]; g.x = g.y = g.lx = g.ly = 0; }
+    else if (fn === O.setFont) await letra(a[0], a[1]);
+    else if (fn === O.setTextMatrix) { g.tm = [...a]; g.x = g.y = g.lx = g.ly = 0; }
+    else if (fn === O.moveText) mover(a[0], a[1]);
+    else if (fn === O.setLeadingMoveText) { g.ld = a[1]; mover(a[0], a[1]); }
+    else if (fn === O.setLeading) g.ld = -a[0];
+    else if (fn === O.nextLine) mover(0, g.ld);
+    else if (fn === O.setCharSpacing) g.tc = a[0];
+    else if (fn === O.setWordSpacing) g.tw = a[0];
+    else if (fn === O.setHScale) g.th = a[0] / 100;
+    else if (fn === O.setTextRise) g.rise = a[0];
+    else if (fn === O.setTextRenderingMode) g.modo = a[0];
+    else if (fn === O.showText && g.fs) {
+      const fm = g.f?.fontMatrix || [.001], vertical = !!(g.f?.vertical || fm[1]), em = fm[0], h = g.th * g.dir, m = mul(g.ctm, g.tm);
+      let x = 0;
+      for (const c of a[0]) {
+        if (typeof c === 'number') { x += (vertical ? 1 : -1) * c * g.fs / 1000; continue; }
+        if (!c) continue;
+        const w = c.width * g.fs * em;
+        if (g.f && !vertical) out.push({u: c.unicode, oculto: g.modo % 4 === 3, a: en(m, g.x + x * h, g.y + g.rise), b: en(m, g.x + (x + w) * h, g.y + g.rise)});
+        x += w + ((c.isSpace ? g.tw : 0) + g.tc) * g.dir;
+      }
+      g.x += x * h;
+    }
+  }
+  return out;
+}
+const liso = s => s.normalize('NFKC').replace(/\s+/g, '');
+function casar(it, todos) {                           // los signos que caen en este trozo; si dicen exactamente lo mismo, cada letra recibe su sitio
+  it.cx = null; it.hueco = null;
+  const [a, b, , , ox, oy] = it.transform, largo = Math.hypot(a, b), alto = Math.hypot(it.transform[2], it.transform[3]);
+  if (!it.str.trim() || !largo || !alto) return;
+  const dx = a / largo, dy = b / largo, mios = [];
+  for (const g of todos) {
+    const u0 = (g.a[0] - ox) * dx + (g.a[1] - oy) * dy, u1 = (g.b[0] - ox) * dx + (g.b[1] - oy) * dy, v = (g.a[1] - oy) * dx - (g.a[0] - ox) * dy, c = (u0 + u1) / 2;
+    if (Math.abs(v) < alto * .3 && c > -alto * .1 && c < it.width + alto * .1) mios.push({s: liso(g.u || ''), oculto: g.oculto, u0: Math.min(u0, u1), u1: Math.max(u0, u1)});
+  }
+  if (!mios.length) return;
+  mios.sort((p, q) => p.u0 - q.u0);
+  it.hueco = [Math.min(0, mios[0].u0), Math.max(it.width, ...mios.map(m => m.u1))];       // para tapar el trozo entero, con lo que de verdad ocupa
+  let dicho = ''; const de = [];                                                          // de[i] = signo al que pertenece la letra i de «dicho»
+  for (const m of mios) { dicho += m.s; for (let i = 0; i < m.s.length; i++) de.push(m); }
+  if (dicho !== liso(it.str)) return;
+  const cx = []; let i = 0, fin = 0;
+  for (const letra of it.str) {
+    const n = liso(letra).length, suyos = de.slice(i, i + n); i += n;
+    const c = n && suyos.length ? [Math.min(...suyos.map(m => m.u0)), Math.max(...suyos.map(m => m.u1))] : [fin, null];
+    for (let k = 0; k < letra.length; k++) cx.push(c);
+    if (c[1] !== null) fin = c[1];
+  }
+  for (let k = cx.length - 1, ini = it.width; k >= 0; k--) { if (cx[k][1] === null) cx[k] = [cx[k][0], Math.max(cx[k][0], ini)]; else ini = cx[k][0]; }   // los espacios llegan hasta la letra siguiente
+  // texto invisible (la capa de OCR de un escaneo): lo que se ve es la imagen y las posiciones son aproximadas; cada letra vale por su palabra entera
+  if (mios.some(m => m.oculto)) for (const m of it.str.matchAll(/\S+/g)) { const p = cx.slice(m.index, m.index + m[0].length), w = [Math.min(...p.map(c => c[0])), Math.max(...p.map(c => c[1]))]; cx.fill(w, m.index, m.index + m[0].length); }
+  it.cx = cx;
+}
+function cajaReal(t, it, a, b, largo) {              // rectángulo de las letras a..b de un trozo; sin medida (solo al ocultar), el trozo entero
+  const vertical = t.styles?.[it.fontName]?.vertical, alto = Math.hypot(it.transform[2], it.transform[3]) || largo;
+  let u0, u1, v0 = -.2, v1 = 1;
+  if (it.cx) { const l = it.cx.slice(a, b); u0 = Math.min(...l.map(c => c[0])); u1 = Math.max(...l.map(c => c[1])); }
+  else if (vertical) { u0 = -alto; u1 = alto; v0 = -(it.height || it.width) / alto - .2; }
+  else { [u0, u1] = it.hueco || [0, it.width]; u0 -= alto * .25; u1 += alto * .25; }
+  const m = pdfjsLib.Util.transform(t.vp.transform, it.transform), xs = [], ys = [];
+  for (const [u, v] of [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]) { const x = u / largo; xs.push(m[0] * x + m[2] * v + m[4]); ys.push(m[1] * x + m[3] * v + m[5]); }
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return {x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, em: alto * t.vp.scale};
+}
+const rectasTapar = (t, s, e) => rectas({...t, tapar: true}, s, e);       // para ocultar: nunca de menos
 function trozo(t, a, b) {                             // texto de las letras a..b de la página; pdf.js parte las líneas en trozos sin espacio: se añade uno donde acaba una línea
   let r = '', st = 0;
   for (const it of t.items) {
@@ -1891,6 +1983,19 @@ function trozo(t, a, b) {                             // texto de las letras a..
     st += L; if (st >= b) break;
   }
   return r.replace(/\s+/g, ' ');
+}
+// el resalte sale al momento con el cálculo aproximado y se ajusta a la letra real después, empezando por la página que se ve
+async function afinar(doc, out, my) {
+  const porPag = new Map(); for (const m of out) (porPag.get(m.page) || porPag.set(m.page, []).get(m.page)).push(m);
+  const orden = [...porPag.keys()].sort((a, b) => Math.abs(a - curPage) - Math.abs(b - curPage));
+  try {
+    for (const [k, i] of orden.entries()) {
+      const t = await textoPagina(doc, i + 1); await medidas(doc, i + 1, t);
+      if (my !== bt) return;
+      for (const m of porPag.get(i)) m.rects = rectas(t, m.de, m.a);
+      if (k === 0 || k === 3 || k === orden.length - 1) pintarResaltes();
+    }
+  } catch {}                                          // el documento cambió: cargar() repite la búsqueda
 }
 async function buscar(saltar) {
   const q = $('fq').value, my = ++bt;
@@ -1906,7 +2011,7 @@ async function buscar(saltar) {
         const fin = at + fq.length;
         if (o.palabra && ((at > 0 && LETRA.test(orig[at - 1])) || (fin < orig.length && LETRA.test(orig[fin])))) continue;   // solo palabras completas
         const a0 = Math.max(0, at - 34), b0 = Math.min(orig.length, fin + 50);
-        out.push({page: n - 1, rects: rectas(t, at, fin), ctx: [(a0 > 0 ? '…' : '') + trozo(t, a0, at), trozo(t, at, fin).trim(), trozo(t, fin, b0) + (b0 < orig.length ? '…' : '')]});
+        out.push({page: n - 1, de: at, a: fin, rects: rectas(t, at, fin), ctx: [(a0 > 0 ? '…' : '') + trozo(t, a0, at), trozo(t, at, fin).trim(), trozo(t, fin, b0) + (b0 < orig.length ? '…' : '')]});
       }
     }
   } catch { return; }                                 // el documento cambió durante la búsqueda: cargar() la repite
@@ -1914,6 +2019,7 @@ async function buscar(saltar) {
   S.cur = !out.length ? -1 : saltar ? Math.max(0, out.findIndex(m => m.page >= curPage)) : Math.min(Math.max(S.cur, 0), out.length - 1);
   pintarResaltes(); pintarConteo(); pintarResultados();
   if (saltar) irAResalte();
+  afinar(doc, out, my);
 }
 // panel con todas las coincidencias: página y un trozo del texto alrededor; pulsar una salta a ella
 const MAXRES = 400;

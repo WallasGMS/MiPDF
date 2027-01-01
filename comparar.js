@@ -94,7 +94,7 @@ function cmPagina(vp, items) {
 }
 async function cmLeerDoc(D, i, ctl) {
   const p = await D.doc.getPage(i + 1), vp = p.getViewport({scale: 1}), tc = await p.getTextContent();
-  D.pags[i] = cmPagina(vp, tc.items); D.pags[i].v = p.view; D.pags[i].rot = p.rotate || 0; p.cleanup();
+  D.pags[i] = cmPagina(vp, tc.items); D.pags[i].t.styles = tc.styles; D.pags[i].v = p.view; D.pags[i].rot = p.rotate || 0; p.cleanup();
 }
 // Lee los dos documentos con la barra «Página X de N» (Cancelar o Esc paran y no queda nada abierto). Luego compara.
 async function cmAnalizar(c) {

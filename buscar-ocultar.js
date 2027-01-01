@@ -1,7 +1,7 @@
 // «Buscar qué ocultar» (Ocultar información): busca palabras y datos con forma conocida (correo, teléfono, DNI/NIE, IBAN, tarjeta, fecha, importe)
 // y los marca como zonas de redacción (`red`, con el texto en `t`). Lo demás lo hace aplicarRed() de app.js.
 // Se carga la primera vez que se usa (boCargar en app.js) y comparte el ámbito global con app.js (textoPagina, rectas, red, pintarRed…).
-// La geometría es la de Ctrl+F (rectas sobre el texto de pdf.js) con 1 pt de holgura por cada lado.
+// La geometría es la de Ctrl+F pero sin quedarse corta (rectasTapar: ancho real de cada signo, o el trozo entero) y con margen por los cuatro lados.
 
 const BO_D = String.raw`(?:0?[1-9]|[12]\d|3[01])`, BO_M = String.raw`(?:0?[1-9]|1[0-2])`;
 const BO_MES = 'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre';
@@ -77,7 +77,8 @@ function boCore(txt, terminos, pats, o) {                // busca en un texto (c
 }
 
 const BO = {res: [], seq: 0, cur: -1, id: 0};
-function boRects(i, m) { return m.rects.map(r => ({x: r.x - 1, y: r.y - 1, w: r.w + 2, h: r.h + 2})); }     // 1 pt de holgura
+// margen fijo según el cuerpo de letra: 1 pt + un poco de em, para cursivas que sobresalen, tildes, la Ñ y las colas de g y j
+function boRects(i, m) { return m.rects.map(r => { const x = 1 + .12 * r.em, y = 1 + .12 * r.em; return {x: r.x - x, y: r.y - y, w: r.w + 2 * x, h: r.h + 2 * y}; }); }
 const boYaMarcado = (i, r) => red.some(z => z.i === i && Math.abs(Math.min(z.a.x, z.b.x) - r.x) < .6 && Math.abs(Math.min(z.a.y, z.b.y) - r.y) < .6);
 
 async function boBuscar() {
@@ -95,8 +96,10 @@ async function boBuscar() {
       const t = await textoPagina(doc, n);
       if (my !== BO.seq || doc !== pdf) return;
       if (t.items.some(it => it.str.trim())) hayTexto = true;
-      for (const h of boBuscarPagina(t, terminos, pats, o)) {
-        const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: rectas(t, h.s, h.e)}; if (!m.rects.length) continue;
+      const hay = boBuscarPagina(t, terminos, pats, o);
+      if (hay.length) { await medidas(doc, n, t); if (my !== BO.seq || doc !== pdf) return; }
+      for (const h of hay) {
+        const m = {page: n - 1, kind: h.kind, hit: h.hit, ctx: h.ctx, rects: rectasTapar(t, h.s, h.e)}; if (!m.rects.length) continue;
         m.rects = boRects(n - 1, m); m.hecho = m.rects.every(r => boYaMarcado(n - 1, r)); m.on = !m.hecho; BO.res.push(m);
       }
       try {                                                     // notas y campos de la página: también llevan texto que puede ser privado
